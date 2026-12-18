@@ -5,6 +5,8 @@ type Props = AvatarLook & {
   walking?: boolean;
   typing?: boolean;
   sad?: boolean;
+  /** Hand up: waiting for the owner's approval. */
+  raising?: boolean;
   className?: string;
 };
 
@@ -19,7 +21,7 @@ const CAP =
   "M9.5 25 C9 13 16.5 8.5 24 8.5 C31.5 8.5 39 13 38.5 25 C35.5 19.5 30.5 17.5 24 18 C17.5 17.5 12.5 19.5 9.5 25 Z";
 
 /** Original chibi character, drawn in a 48×64 box with the feet at the bottom. */
-export function Avatar({ skin, hair, hair_style, shirt, size = 48, walking, typing, sad, className }: Props) {
+export function Avatar({ skin, hair, hair_style, shirt, size = 48, walking, typing, sad, raising, className }: Props) {
   const hairDark = darken(hair);
   const shirtDark = darken(shirt);
   return (
@@ -45,7 +47,15 @@ export function Avatar({ skin, hair, hair_style, shirt, size = 48, walking, typi
         {/* arms */}
         <g className="avatar-arms">
           <ellipse className="arm-l" cx="13.5" cy="43" rx="3.2" ry="5" fill={shirt} stroke={shirtDark} strokeWidth="0.8" />
-          <ellipse className="arm-r" cx="34.5" cy="43" rx="3.2" ry="5" fill={shirt} stroke={shirtDark} strokeWidth="0.8" />
+          {raising ? (
+            // hand up: "I have a question!" (waiting for the owner's approval)
+            <g className="arm-raise">
+              <ellipse cx="37" cy="31" rx="3.2" ry="6" transform="rotate(20 37 31)" fill={shirt} stroke={shirtDark} strokeWidth="0.8" />
+              <circle cx="39.5" cy="23.5" r="3" fill={skin} />
+            </g>
+          ) : (
+            <ellipse className="arm-r" cx="34.5" cy="43" rx="3.2" ry="5" fill={shirt} stroke={shirtDark} strokeWidth="0.8" />
+          )}
         </g>
         {/* head */}
         <circle cx="24" cy="24" r="14.5" fill={skin} />

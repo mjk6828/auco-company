@@ -2,10 +2,23 @@
 
 import { useState } from "react";
 import { Avatar, MODELS, PERMISSIONS, roleEmoji, staffApi, type Employee } from "@/features/staff";
-import { TaskCard, activeRoutine, useEmployeeTasks, workApi } from "@/features/work";
+import { type Approval, ApprovalCard, TaskCard, activeRoutine, useEmployeeTasks, workApi } from "@/features/work";
 
-/** Side drawer for one employee: profile, work order form, work log. Mount keyed by employee id. */
-export function EmployeePanel({ employee, onClose, onEdit }: { employee: Employee; onClose: () => void; onEdit: () => void }) {
+/** Side drawer for one employee: open questions first, then profile, work order form, work log. Keyed by employee id. */
+export function EmployeePanel({
+  employee,
+  approvals,
+  onDecided,
+  onClose,
+  onEdit,
+}: {
+  employee: Employee;
+  /** This employee's open approval requests (usually at most one). */
+  approvals: Approval[];
+  onDecided: (approvalId: number) => void;
+  onClose: () => void;
+  onEdit: () => void;
+}) {
   const { tasks, openId, setOpenId, liveEvents } = useEmployeeTasks(employee.id);
   const [prompt, setPrompt] = useState("");
   const [fresh, setFresh] = useState(false);
@@ -82,6 +95,15 @@ export function EmployeePanel({ employee, onClose, onEdit }: { employee: Employe
         </div>
         <button className="absolute right-3 top-2 text-2xl text-ink-soft hover:text-ink" onClick={onClose} aria-label="닫기">×</button>
       </div>
+
+      {/* questions waiting for the owner come first */}
+      {approvals.length > 0 && (
+        <div className="space-y-2 border-t-2 border-line px-4 pt-3">
+          {approvals.map((a) => (
+            <ApprovalCard key={a.id} approval={a} name={employee.name} onDecided={onDecided} />
+          ))}
+        </div>
+      )}
 
       {/* default work */}
       <div className="border-t-2 border-line px-4 pt-3">

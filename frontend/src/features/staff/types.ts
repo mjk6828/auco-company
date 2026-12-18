@@ -16,6 +16,8 @@ export interface Employee extends AvatarLook {
   persona: string;
   /** Default work order, run with "▶ 기본 업무". Empty means none. */
   routine: string;
+  /** "항상 허용" rules saved from approvals, e.g. "Bash(npm test)". Passed to claude as --allowedTools. */
+  allowed_tools: string[];
   model: string;
   permission_mode: PermissionMode;
   desk: number;

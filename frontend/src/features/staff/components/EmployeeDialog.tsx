@@ -53,6 +53,9 @@ export function EmployeeDialog({
   );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // "항상 허용" rules: the owner can only take them away here (they are added by approving with 📌)
+  const [allowed, setAllowed] = useState<string[]>(() => employee?.allowed_tools ?? []);
+  const allowedChanged = !!employee && allowed.length !== employee.allowed_tools.length;
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
 
   // Switching role swaps in that role's texts, but never overwrites (or refills) text the user edited themselves.
@@ -86,6 +89,7 @@ export function EmployeeDialog({
       hair: form.hair,
       hair_style: form.hair_style,
       shirt: form.shirt,
+      ...(allowedChanged ? { allowed_tools: allowed } : {}),
     };
     try {
       onSaved(employee ? await staffApi.update(employee.id, body) : await staffApi.hire(officeId, body));
@@ -192,6 +196,30 @@ export function EmployeeDialog({
             </div>
           </div>
           {perm && <p className="-mt-2 text-xs text-ink-soft">{perm.hint}</p>}
+          {employee && employee.allowed_tools.length > 0 && (
+            <div>
+              <span className="label">📌 묻지 않고 바로 하는 것 (항상 허용)</span>
+              {allowed.length === 0 ? (
+                <p className="text-xs text-ink-soft">모두 지웠어요. 저장하면 다음부터 다시 물어봐요.</p>
+              ) : (
+                <ul className="max-h-36 space-y-1 overflow-y-auto">
+                  {allowed.map((rule) => (
+                    <li key={rule} className="flex items-center gap-2 rounded-xl bg-[#f6f4fa] px-2 py-1">
+                      <span className="min-w-0 flex-1 truncate font-mono text-xs" title={rule}>{rule}</span>
+                      <button
+                        type="button"
+                        className="text-ink-soft hover:text-ink"
+                        onClick={() => setAllowed((list) => list.filter((r) => r !== rule))}
+                        aria-label={`${rule} 항상 허용 지우기`}
+                      >
+                        ×
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
           {error && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-600">{error}</p>}
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" className="btn btn-ghost" onClick={onClose}>취소</button>

@@ -18,14 +18,18 @@ export const EVENT_ICON: Record<TaskEvent["kind"], string> = {
 };
 
 /** Speech bubble shown over a character on the office floor. */
-export type Bubble = { text: string; tone: "work" | "done" | "error" };
+export type Bubble = { text: string; tone: "work" | "done" | "error" | "ask" };
 
 export function bubbleFromEvent(ev: TaskEvent): Bubble {
   const tone = ev.kind === "result" ? "done" : ev.kind === "error" ? "error" : "work";
   return { text: `${EVENT_ICON[ev.kind]} ${ev.summary}`, tone };
 }
 
-/** Server timestamps are UTC, sometimes without a zone suffix. */
+/** Server timestamps are UTC, sometimes without a zone suffix. Milliseconds since the epoch. */
+export function parseServerTime(iso: string): number {
+  return Date.parse(/(Z|[+-]\d\d:\d\d)$/.test(iso) ? iso : iso + "Z");
+}
+
 export function clockTime(iso: string) {
-  return new Date(iso.endsWith("Z") ? iso : iso + "Z").toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
+  return new Date(parseServerTime(iso)).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
 }

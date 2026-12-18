@@ -3,22 +3,27 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { theme as getTheme } from "@/features/office";
 import { Avatar, roleEmoji, type Employee } from "@/features/staff";
-import type { Bubble } from "@/features/work";
+import type { Approval, Bubble } from "@/features/work";
 import { DESKS, DOOR, H, SEAT, TILE, W, WALL, randomLoungeSpot } from "../model/layout";
 
 /* ---------- one walking character ---------- */
 
 function Walker({
   emp,
-  bubble,
+  bubble: workBubble,
+  asking,
   selected,
   onClick,
 }: {
   emp: Employee;
   bubble?: Bubble;
+  /** An approval request waiting for the owner: hand up, ❗, and the question as the bubble. */
+  asking?: Approval;
   selected: boolean;
   onClick: () => void;
 }) {
+  // short on purpose: neighbours' bubbles must not cover each other; the request itself is in the panel
+  const bubble: Bubble | undefined = asking ? { text: "🙋 확인해 주세요!", tone: "ask" } : workBubble;
   const [pos, setPos] = useState(DOOR);
   const [dur, setDur] = useState(0);
   const [walking, setWalking] = useState(false);
@@ -68,7 +73,8 @@ function Walker({
     };
   }, [working, emp.desk]);
 
-  const seated = working && !walking;
+  // asking: stand up at the desk with a hand raised, in front of it so the hand shows
+  const seated = working && !walking && !asking;
   return (
     <div
       className="absolute cursor-pointer"
@@ -85,12 +91,16 @@ function Walker({
       {bubble && (
         <div
           key={bubble.text}
-          className={`bubble absolute bottom-full left-1/2 mb-1 w-max max-w-[220px] rounded-2xl border-2 px-2.5 py-1.5 text-[11px] leading-snug shadow-sm ${
-            bubble.tone === "done"
-              ? "border-[#bfe8cf] bg-[#effbf3]"
-              : bubble.tone === "error"
-                ? "border-[#f5c6c6] bg-[#fff2f2]"
-                : "border-line bg-white"
+          className={`bubble absolute bottom-full left-1/2 w-max max-w-[220px] rounded-2xl border-2 px-2.5 py-1.5 text-[11px] leading-snug shadow-sm ${
+            asking ? "mb-7" : "mb-1"
+          } ${
+            bubble.tone === "ask"
+              ? "border-[#ffd36e] bg-[#fffaf0] font-semibold"
+              : bubble.tone === "done"
+                ? "border-[#bfe8cf] bg-[#effbf3]"
+                : bubble.tone === "error"
+                  ? "border-[#f5c6c6] bg-[#fff2f2]"
+                  : "border-line bg-white"
           }`}
           style={{ transform: "translateX(-50%)" }}
         >
@@ -98,11 +108,27 @@ function Walker({
           <span className="absolute -bottom-[7px] left-1/2 h-3 w-3 -translate-x-1/2 rotate-45 border-b-2 border-r-2 border-inherit bg-inherit" />
         </div>
       )}
+      {asking && (
+        <div
+          className="ask-mark absolute bottom-full left-1/2 mb-0.5 flex h-6 w-6 items-center justify-center rounded-full bg-[#ffb020] font-display text-sm text-white shadow-[0_2px_0_#d88a00]"
+          style={{ transform: "translateX(-50%)" }}
+          aria-label={`${emp.name} 승인 대기`}
+        >
+          !
+        </div>
+      )}
       <div
         className={`rounded-full transition ${selected ? "drop-shadow-[0_0_6px_#ff8f70]" : ""}`}
         style={{ transform: facingLeft ? "scaleX(-1)" : undefined }}
       >
-        <Avatar {...emp} size={44} walking={walking} typing={seated} sad={emp.status === "error"} />
+        <Avatar
+          {...emp}
+          size={44}
+          walking={walking}
+          typing={seated}
+          raising={!!asking && !walking}
+          sad={emp.status === "error"}
+        />
       </div>
       <div
         className={`absolute left-1/2 top-full mt-0.5 -translate-x-1/2 whitespace-nowrap rounded-full px-2 py-[1px] text-[11px] text-white ${
@@ -185,6 +211,7 @@ export function OfficeMap({
   themeKey,
   employees,
   bubbles,
+  asking,
   selectedId,
   onSelect,
 }: {
@@ -192,6 +219,8 @@ export function OfficeMap({
   themeKey: string;
   employees: Employee[];
   bubbles: Record<number, Bubble | undefined>;
+  /** The first open approval request of each employee, by employee id. */
+  asking: Map<number, Approval>;
   selectedId: number | null;
   onSelect: (id: number | null) => void;
 }) {
@@ -253,7 +282,14 @@ export function OfficeMap({
           <Lounge />
           {/* people */}
           {employees.map((e) => (
-            <Walker key={e.id} emp={e} bubble={bubbles[e.id]} selected={selectedId === e.id} onClick={() => onSelect(e.id)} />
+            <Walker
+              key={e.id}
+              emp={e}
+              bubble={bubbles[e.id]}
+              asking={asking.get(e.id)}
+              selected={selectedId === e.id}
+              onClick={() => onSelect(e.id)}
+            />
           ))}
           {employees.length === 0 && (
             <div className="absolute inset-0 flex items-center justify-center" style={{ zIndex: 999 }}>
