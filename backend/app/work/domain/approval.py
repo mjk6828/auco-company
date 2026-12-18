@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from enum import Enum
 from typing import Any, Optional
 from urllib.parse import urlparse
@@ -169,6 +169,11 @@ class ApprovalRequest:
             expires_at=now + wait,
             created_at=now,
         )
+
+    def seconds_left(self, now: datetime) -> float:
+        """Time until it expires (never negative). Stored times come back without a zone: they are UTC."""
+        expires = self.expires_at if self.expires_at.tzinfo else self.expires_at.replace(tzinfo=UTC)
+        return max((expires - now).total_seconds(), 0.0)
 
     @property
     def is_pending(self) -> bool:

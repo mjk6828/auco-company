@@ -144,9 +144,13 @@ def approval_server_name() -> str:
     return f"auco_{secrets.token_hex(6)}"
 
 
-def mcp_config(server_name: str, url: str, token: str) -> str:
-    """The --mcp-config file content. Holds the run token, so it goes in a private file, never in argv."""
-    server = {"type": "http", "url": url, "headers": {"Authorization": f"Bearer {token}"}}
+def mcp_config(server_name: str, url: str, token: str, timeout_ms: int) -> str:
+    """The --mcp-config file content. Holds the run token, so it goes in a private file, never in argv.
+
+    `timeout` is the server's own limit for a silent call. Without it claude drops a call that sends nothing for
+    ~5 minutes ("sent no response or progress"), whatever MCP_TOOL_TIMEOUT says, and an approval the owner has not
+    answered yet is exactly such a call."""
+    server = {"type": "http", "url": url, "headers": {"Authorization": f"Bearer {token}"}, "timeout": timeout_ms}
     return json.dumps({"mcpServers": {server_name: server}})
 
 
@@ -219,7 +223,7 @@ class ClaudeCliRunner:
             name = approval_server_name()
             fd, config_path = tempfile.mkstemp(prefix="auco-mcp-", suffix=".json")  # 0600, only this user
             with os.fdopen(fd, "w") as f:
-                f.write(mcp_config(name, self.mcp_url, request.approval_token))
+                f.write(mcp_config(name, self.mcp_url, request.approval_token, self.mcp_timeout_ms))
             args += ["--mcp-config", config_path, "--permission-prompt-tool", f"mcp__{name}__approve"]
             env["MCP_TOOL_TIMEOUT"] = str(self.mcp_timeout_ms)
         if request.allowed_tools and not request.talk_only:

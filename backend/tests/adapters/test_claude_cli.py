@@ -288,6 +288,7 @@ def test_approval_run_gets_a_private_mcp_config_and_no_secret_in_argv(fake_bin, 
         "type": "http",
         "url": "http://127.0.0.1:8000/mcp",
         "headers": {"Authorization": "Bearer secret-token-123"},
+        "timeout": (600 + 60) * 1000,  # else claude drops an unanswered approval after ~5 minutes of silence
     }
     assert seen["env"]["MCP_TOOL_TIMEOUT"] == str((600 + 60) * 1000)  # longer than our own expiry
     assert not os.path.exists(seen["mcp"]["path"])  # deleted after the run
