@@ -366,6 +366,7 @@ def test_talk_only_run_has_no_tools_no_mcp_no_session(fake_bin, tmp_path, monkey
     i = argv.index("--tools")
     assert argv[i + 1] == ""  # no built-in tools
     assert "--strict-mcp-config" in argv and "--no-session-persistence" in argv  # none of the user's MCP tools
+    assert argv[argv.index("--setting-sources") + 1] == ""  # no settings files: their hooks don't run
     assert argv[argv.index("--json-schema") + 1] == '{"type":"object"}'
     assert "--mcp-config" not in argv and "--permission-prompt-tool" not in argv and "--allowedTools" not in argv
     assert seen["mcp"] is None
@@ -377,3 +378,9 @@ def test_structured_answer_becomes_the_result_and_stays_out_of_the_diary(fake_bi
     assert outcome.end is AgentEnd.DONE
     assert json.loads(outcome.result or "") == {"speech": "회의를 열게요", "attendees": [2, 3]}
     assert not any("StructuredOutput" in o.summary for o in outputs)
+
+
+def test_a_structured_answer_that_is_not_an_object_is_not_used(fake_bin, tmp_path, monkeypatch, record):
+    scenario(monkeypatch, "structured_list")
+    outcome, _, _ = run(ClaudeCliRunner(fake_bin), dataclasses.replace(request(tmp_path), talk_only=True))
+    assert outcome.result == "그냥 글"

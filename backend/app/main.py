@@ -113,13 +113,15 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
     issue_repo = SqlIssueRepository(db)
     post_issue = issue_cases.PostIssue(issue_repo, workplaces, bus)
     edit_issue = issue_cases.EditIssue(issue_repo, bus)
-    list_issues, get_issue = issue_cases.ListIssues(issue_repo), issue_cases.GetIssue(issue_repo, task_repo)
+    list_issues, get_issue = issue_cases.ListIssues(issue_repo), issue_cases.GetIssue(issue_repo, task_repo, members)
     close_issue = issue_cases.CloseIssue(issue_repo, task_repo, cancel, bus)
     clear_office_issues = issue_cases.ClearOfficeIssues(issue_repo)
     meeting_deps = (issue_repo, task_repo, members, queue, bus)
     start_issue, rethink_issue = issue_cases.StartIssue(*meeting_deps), issue_cases.RethinkIssue(*meeting_deps)
     advance_issue = issue_cases.AdvanceIssue(*meeting_deps)
-    find_stalled_issues = issue_cases.FindStalledIssues(issue_repo, task_repo, bus)
+    revise_plan, approve_plan = issue_cases.RevisePlan(*meeting_deps), issue_cases.ApprovePlan(*meeting_deps)
+    finish_issue = issue_cases.FinishIssue(issue_repo, bus)
+    find_stalled_issues = issue_cases.FindStalledIssues(issue_repo, task_repo)
     recover_work = work.RecoverWork(task_repo, queue, approval_repo)
     clear_employee_work = work.ClearEmployeeWork(task_repo, queue, approval_repo)
 
@@ -130,7 +132,7 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
 
     async def _employee_removed(ev: EmployeeRemoved) -> None:
         await clear_employee_work(ev.employee_id)
-        await find_stalled_issues()  # an issue waiting on their (now deleted) queue can't go on
+        await advance_issue.after_leaving(ev.office_id)  # an issue waiting on their (now deleted) queue goes on
 
     async def _task_started(ev: TaskStarted) -> None:
         await track_work.started(ev.employee_id)
@@ -160,7 +162,7 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
         try:
             upgrade_db(db.engine)
             recover_work()  # before the staff reset, so recovery does not flag anyone as failed
-            find_stalled_issues.stalled()  # after recovery: a turn that was running is gone now
+            find_stalled_issues()  # after recovery: a turn that was running is gone now
             reset_staff()
             async with mcp_server.session_manager.run():
                 yield
@@ -198,7 +200,18 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
         )
     )
     app.include_router(
-        issues_router(post_issue, edit_issue, list_issues, get_issue, close_issue, start_issue, rethink_issue)
+        issues_router(
+            post_issue,
+            edit_issue,
+            list_issues,
+            get_issue,
+            close_issue,
+            start_issue,
+            rethink_issue,
+            revise_plan,
+            approve_plan,
+            finish_issue,
+        )
     )
     app.include_router(live_router(hub))
     app.router.add_route(MCP_PATH, mcp_app, methods=["GET", "POST", "DELETE"], include_in_schema=False)

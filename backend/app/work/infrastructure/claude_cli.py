@@ -142,8 +142,10 @@ class ClaudeCliRunner:
         ]  # fmt: skip
         if request.resume_session:
             args += ["--resume", request.resume_session]
-        if request.talk_only:  # a meeting turn: no built-in tools, none of the user's MCP servers, nothing kept
-            args += ["--tools", "", "--strict-mcp-config", "--no-session-persistence"]
+        if request.talk_only:
+            # a meeting turn: no built-in tools, none of the user's MCP servers, nothing kept, and no settings
+            # files (their hooks would run shell commands; login is not a setting and still works)
+            args += ["--tools", "", "--strict-mcp-config", "--no-session-persistence", "--setting-sources", ""]
         if request.json_schema:
             args += ["--json-schema", request.json_schema]
         env = {k: v for k, v in os.environ.items() if k not in _STRIP_ENV}

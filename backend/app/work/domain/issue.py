@@ -213,6 +213,22 @@ class Issue:
 
     # ---------- the work ----------
 
+    # a task's issue_step: meeting turns carry the meeting number; plan tasks and the report carry
+    # meeting * STEPS + index, so a late answer from an earlier round is never mistaken for this one
+    STEPS = 10  # > MAX_PLAN_ITEMS
+
+    def plan_step(self, index: int) -> int:
+        return self.meetings * self.STEPS + index
+
+    def plan_index(self, step: Optional[int]) -> Optional[int]:
+        if step is None or step // self.STEPS != self.meetings or step % self.STEPS >= MAX_PLAN_ITEMS:
+            return None
+        return step % self.STEPS
+
+    @property
+    def report_step(self) -> int:
+        return self.meetings * self.STEPS + self.STEPS - 1
+
     def approve_plan(self) -> Plan:
         self._require(IssueStatus.PLANNED)
         if self.plan is None:
@@ -285,4 +301,4 @@ class MeetingNote:
 
     @classmethod
     def said(cls, issue_id: int, speaker_id: int, kind: NoteKind, round: int, text: str, meeting: int) -> MeetingNote:  # noqa: A002
-        return cls(issue_id, speaker_id, kind, round, clip(text.strip(), MAX_SPEECH), meeting)
+        return cls(issue_id, speaker_id, kind, round, clip(plain(text).strip(), MAX_SPEECH), meeting)

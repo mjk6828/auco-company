@@ -4,6 +4,7 @@ import json
 from datetime import datetime
 from typing import Optional
 
+from sqlalchemy import Index, text
 from sqlmodel import Field, SQLModel, select
 
 from ...shared.domain import utcnow
@@ -13,6 +14,7 @@ from ..domain.employee import AvatarLook, Employee, PermissionMode, Status
 
 class EmployeeRow(SQLModel, table=True):
     __tablename__ = "employee"
+    __table_args__ = (Index("ix_one_lead_per_office", "office_id", unique=True, sqlite_where=text("is_lead")),)
 
     id: Optional[int] = Field(default=None, primary_key=True)
     office_id: int = Field(index=True)

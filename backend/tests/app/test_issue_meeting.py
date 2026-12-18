@@ -134,7 +134,7 @@ def test_colleagues_words_reach_the_next_speaker_only_as_data(api: Api):
     wait_issue(api, i["id"], "planned")
     momo_turn = next(r for r in api.runner.requests if r.json_schema is None and "모모" in r.system_prompt)
     block = momo_turn.prompt.split('<minutes speaker="토리">', 1)[1].split("</minutes>", 1)[0]
-    assert "‹/minutes>" in block and "‹issue>" in block and "‹MINUTES" in block  # markers can't close or fake blocks
+    assert "‹/minutes›" in block and "‹issue›" in block and "‹MINUTES" in block  # markers can't close or fake blocks
     assert "\x1b" not in block
     assert momo_turn.prompt.count("</minutes>") == 2  # the opening and 토리's opinion: nothing more
 
@@ -276,3 +276,63 @@ def test_meeting_turns_do_not_resume_an_existing_work_session(api: Api):
     talks = [r for r in api.runner.requests if r.talk_only]
     assert talks and all(r.resume_session is None for r in talks)
     assert api.employee(office["id"], lead["id"])["session_id"] == session  # untouched by the meeting
+
+
+def test_opinions_are_cheap_but_the_lead_keeps_their_model(api: Api):
+    office = api.office()
+    lead = api.hire(office["id"], "하나", model="opus")
+    api.call("POST", f"/api/employees/{lead['id']}/lead", json={"lead": True})
+    tori = api.hire(office["id"], "토리", model="sonnet")
+    api.runner.outcome = script([tori["id"]], plan_for(tori["id"]))
+    i = issue(api, office["id"])
+    api.call("POST", f"/api/issues/{i['id']}/start", json={})
+    wait_issue(api, i["id"], "planned")
+    assert [r.model for r in api.runner.requests] == ["opus", "haiku", "opus"]
+
+
+def test_cancelling_a_turn_stops_the_meeting(api: Api):
+    office, _, (tori, _) = team(api)
+    api.runner.outcome = script([tori["id"]], plan_for(tori["id"]))
+    api.runner.hold = True
+    i = issue(api, office["id"])
+    api.call("POST", f"/api/issues/{i['id']}/start", json={})
+    opening = detail(api, i["id"])["tasks"][0]
+    api.wait_running(opening["id"])
+    api.call("POST", f"/api/tasks/{opening['id']}/cancel")
+    d = wait_issue(api, i["id"], "failed")
+    assert "취소" in d["issue"]["failure"]
+
+
+def test_the_lead_leaving_mid_meeting_stops_it(api: Api):
+    office, lead, (tori, _) = team(api)
+    api.runner.outcome = script([tori["id"]], plan_for(tori["id"]))
+    api.runner.hold = True
+    i = issue(api, office["id"])
+    api.call("POST", f"/api/issues/{i['id']}/start", json={})
+    api.release(detail(api, i["id"])["tasks"][0]["id"])
+    api.wait(lambda: any(t["kind"] == "meeting_opinion" for t in detail(api, i["id"])["tasks"]), "opinion")
+    turn = next(t for t in detail(api, i["id"])["tasks"] if t["kind"] == "meeting_opinion")
+    api.wait_running(turn["id"])
+    api.call("DELETE", f"/api/employees/{lead['id']}", 204)  # idle while 토리 talks
+    api.release(turn["id"])
+    d = wait_issue(api, i["id"], "failed")
+    assert "팀장" in d["issue"]["failure"]
+
+
+def test_an_empty_seat_keeps_its_round(api: Api):
+    office, _, (tori, momo) = team(api)
+    api.runner.outcome = script([tori["id"], momo["id"]], plan_for(tori["id"]))
+    api.runner.hold = True
+    i = issue(api, office["id"])
+    api.call("POST", f"/api/issues/{i['id']}/start", json={"rounds": 2})
+    api.release(detail(api, i["id"])["tasks"][0]["id"])
+    api.wait(lambda: any(t["kind"] == "meeting_opinion" for t in detail(api, i["id"])["tasks"]), "opinion")
+    turn = next(t for t in detail(api, i["id"])["tasks"] if t["kind"] == "meeting_opinion")
+    api.wait_running(turn["id"])
+    api.call("DELETE", f"/api/employees/{momo['id']}", 204)
+    api.runner.hold = False
+    api.release(turn["id"])
+    d = wait_issue(api, i["id"], "planned")
+    seats = [(n["speaker_id"], n["round"], n["text"]) for n in d["minutes"] if n["kind"] == "opinion"]
+    assert [(s, r) for s, r, _ in seats] == [(tori["id"], 1), (momo["id"], 1), (tori["id"], 2), (momo["id"], 2)]
+    assert [t for s, _, t in seats if s == momo["id"]] == ["(자리에 없어요)"] * 2

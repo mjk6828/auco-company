@@ -9,12 +9,15 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from ..application.issues import (
+    ApprovePlan,
     CloseIssue,
     EditIssue,
+    FinishIssue,
     GetIssue,
     ListIssues,
     PostIssue,
     RethinkIssue,
+    RevisePlan,
     StartIssue,
 )
 
@@ -33,6 +36,17 @@ class RethinkIn(BaseModel):
     note: str = ""  # the owner's memo for the next meeting
 
 
+class PlanItemIn(BaseModel):
+    assignee_id: int
+    prompt: str
+    after: list[int] = []
+
+
+class PlanIn(BaseModel):
+    summary: str = ""
+    tasks: list[PlanItemIn]
+
+
 class IssuePatch(BaseModel):
     title: Optional[str] = None
     body: Optional[str] = None
@@ -47,6 +61,9 @@ def build_router(
     close: CloseIssue,
     start: StartIssue,
     rethink: RethinkIssue,
+    revise: RevisePlan,
+    approve: ApprovePlan,
+    finish: FinishIssue,
 ) -> APIRouter:
     r = APIRouter(prefix="/api", tags=["issues"])
 
@@ -74,6 +91,20 @@ def build_router(
     @r.post("/issues/{issue_id}/rethink")
     async def rethink_(issue_id: int, body: RethinkIn) -> dict[str, Any]:
         return asdict(await rethink(issue_id, body.note))
+
+    @r.put("/issues/{issue_id}/plan")
+    async def revise_(issue_id: int, body: PlanIn) -> dict[str, Any]:
+        """✏️ the owner's edit of the plan (checked like the lead's)."""
+        return asdict(await revise(issue_id, body.model_dump()))
+
+    @r.post("/issues/{issue_id}/plan/approve")
+    async def approve_(issue_id: int) -> dict[str, Any]:
+        """▶ 진행: the plan runs only after this."""
+        return asdict(await approve(issue_id))
+
+    @r.post("/issues/{issue_id}/done")
+    async def done_(issue_id: int) -> dict[str, Any]:
+        return asdict(await finish(issue_id))
 
     @r.post("/issues/{issue_id}/close")
     async def close_(issue_id: int) -> dict[str, Any]:
