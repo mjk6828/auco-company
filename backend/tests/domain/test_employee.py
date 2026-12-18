@@ -96,4 +96,4 @@ def test_reset_after_restart_returns_to_idle():
     e = hire()
     e.start_working()
     e.reset_after_restart()
-    assert e.status is not Status.WORKING
+    assert e.status is Status.IDLE

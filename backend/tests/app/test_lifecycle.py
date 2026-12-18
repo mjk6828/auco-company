@@ -2,10 +2,7 @@
 
 from fastapi.testclient import TestClient
 
-from app.main import create_app
-from app.settings import Settings
-
-from ..conftest import wait_until
+from ..conftest import make_app, wait_until
 from ..fakes import FakeRunner
 
 
@@ -49,25 +46,45 @@ def test_desks_run_out(api):
     api.call("POST", f"/api/offices/{o['id']}/employees", 409, json={"name": "아홉", "role": "QA", "model": "haiku"})
 
 
-def test_restart_fails_interrupted_work_and_resumes_the_queue(data_dir, workdir):
+def _hire_and_order(c: TestClient, workdir, prompts: list[str]) -> tuple[dict, dict, list[dict]]:
+    o = c.post("/api/offices", json={"name": "팀", "workdir": str(workdir)}).json()
+    e = c.post(f"/api/offices/{o['id']}/employees", json={"name": "토리", "role": "QA", "model": "haiku"}).json()
+    return o, e, [c.post(f"/api/employees/{e['id']}/tasks", json={"prompt": p}).json() for p in prompts]
+
+
+def _stop_mid_task(data_dir, workdir, prompts: list[str]) -> tuple[dict, dict, list[dict]]:
+    """Run the first order and stop the server while it is still running (the rest stay queued)."""
     held = FakeRunner(hold=True)
     held.shutdown = _leave_running  # type: ignore[method-assign]  # as if the server died mid-task
-    with TestClient(create_app(Settings(data_dir=data_dir), runner=held)) as c:
-        o = c.post("/api/offices", json={"name": "팀", "workdir": str(workdir)}).json()
-        e = c.post(f"/api/offices/{o['id']}/employees", json={"name": "토리", "role": "QA", "model": "haiku"}).json()
-        running = c.post(f"/api/employees/{e['id']}/tasks", json={"prompt": "길게"}).json()
-        waiting = c.post(f"/api/employees/{e['id']}/tasks", json={"prompt": "다음"}).json()
-        wait_until(lambda: running["id"] in held.running(), "first task running")
+    with TestClient(make_app(data_dir, held)) as c:
+        o, e, tasks = _hire_and_order(c, workdir, prompts)
+        wait_until(lambda: tasks[0]["id"] in held.running(), "first task running")
+    return o, e, tasks
 
-    with TestClient(create_app(Settings(data_dir=data_dir), runner=FakeRunner())) as c:
 
-        def status(task_id: int) -> str:
-            return next(t for t in c.get(f"/api/employees/{e['id']}/tasks").json() if t["id"] == task_id)["status"]
+def _status(c: TestClient, employee_id: int, task_id: int) -> str:
+    return next(t for t in c.get(f"/api/employees/{employee_id}/tasks").json() if t["id"] == task_id)["status"]
 
-        wait_until(lambda: status(running["id"]) == "failed", "interrupted task failed")
-        wait_until(lambda: status(waiting["id"]) == "done", "queued task resumed and done")
-        employee = next(x for x in c.get(f"/api/offices/{o['id']}/employees").json() if x["id"] == e["id"])
-        assert employee["status"] != "working"
+
+def _employee_status(c: TestClient, office_id: int, employee_id: int) -> str:
+    return next(x for x in c.get(f"/api/offices/{office_id}/employees").json() if x["id"] == employee_id)["status"]
+
+
+def test_restart_fails_interrupted_work_and_resets_the_employee(data_dir, workdir):
+    o, e, (running,) = _stop_mid_task(data_dir, workdir, ["길게"])
+    with TestClient(make_app(data_dir, FakeRunner())) as c:
+        assert _status(c, e["id"], running["id"]) == "failed"  # recovery runs before the app serves
+        assert _employee_status(c, o["id"], e["id"]) == "idle"  # nothing queued: only the staff reset does this
+
+
+def test_restart_resumes_the_queue_in_order(data_dir, workdir):
+    o, e, (running, *waiting) = _stop_mid_task(data_dir, workdir, ["길게", "둘째", "셋째"])
+    fresh = FakeRunner()
+    with TestClient(make_app(data_dir, fresh)) as c:
+        for t in waiting:
+            wait_until(lambda t=t: _status(c, e["id"], t["id"]) == "done", f"queued task {t['id']} done")
+        assert [r.task_id for r in fresh.requests] == [t["id"] for t in waiting]
+        wait_until(lambda: _employee_status(c, o["id"], e["id"]) == "idle", "employee idle")
 
 
 async def _leave_running() -> None:

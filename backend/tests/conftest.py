@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import atexit
 import os
+import shutil
 import tempfile
 import time
 from collections.abc import Callable, Iterator
@@ -11,8 +13,11 @@ import pytest
 
 # Importing app.main also builds the uvicorn `app` from the environment. Point it at a throwaway folder and a
 # claude that does not exist, so tests can never touch backend/data or start the real CLI.
-os.environ["AUTOCO_DATA_DIR"] = tempfile.mkdtemp(prefix="auco-test-")
-os.environ["AUTOCO_CLAUDE_BIN"] = "/nonexistent/claude"
+_IMPORT_DATA_DIR = tempfile.mkdtemp(prefix="auco-test-")
+atexit.register(shutil.rmtree, _IMPORT_DATA_DIR, ignore_errors=True)
+NO_CLAUDE = "/nonexistent/claude"
+os.environ["AUTOCO_DATA_DIR"] = _IMPORT_DATA_DIR
+os.environ["AUTOCO_CLAUDE_BIN"] = NO_CLAUDE
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -20,6 +25,11 @@ from app.main import create_app  # noqa: E402
 from app.settings import Settings  # noqa: E402
 
 from .fakes import FakeRunner  # noqa: E402
+
+
+def make_app(data_dir: Path, runner: FakeRunner):  # type: ignore[no-untyped-def]
+    """The only way tests build an app: always a temp data folder, always a fake runner, never a real claude."""
+    return create_app(Settings(data_dir=data_dir, claude_bin=NO_CLAUDE), runner=runner)
 
 
 def wait_until(check: Callable[[], bool], what: str, timeout: float = 5.0) -> None:
@@ -97,6 +107,5 @@ def runner() -> FakeRunner:
 
 @pytest.fixture
 def api(data_dir: Path, workdir: Path, runner: FakeRunner) -> Iterator[Api]:
-    app = create_app(Settings(data_dir=data_dir), runner=runner)
-    with TestClient(app) as client:  # runs the lifespan: migrations, recovery, queue
+    with TestClient(make_app(data_dir, runner)) as client:  # runs the lifespan: migrations, recovery, queue
         yield Api(client, runner, workdir)

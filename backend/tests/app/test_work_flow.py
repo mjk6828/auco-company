@@ -122,3 +122,48 @@ def test_orders_are_validated(api):
     api.call("POST", f"/api/employees/{e['id']}/tasks", 400, json={"prompt": "   "})
     api.call("POST", "/api/employees/999/tasks", 404, json={"prompt": "x"})
     api.call("POST", "/api/tasks/999/cancel", 404)
+
+
+def test_cancelled_run_still_keeps_its_session(api, runner):
+    runner.hold = True
+    o = api.office()
+    e = api.hire(o["id"])
+    t = api.order(e["id"])
+    api.wait_running(t["id"])
+    api.call("POST", f"/api/tasks/{t['id']}/cancel")
+    api.wait_status(e["id"], t["id"], "cancelled")
+    # the outcome of a cancelled run has no session id: only the early announcement saved it
+    api.wait(lambda: api.employee(o["id"], e["id"])["session_id"] == f"s-{t['id']}", "session remembered")
+
+
+def test_cancel_while_the_process_is_still_starting_conflicts(api, runner):
+    runner.hold = True
+    e = api.hire(api.office()["id"])
+    t = api.order(e["id"])
+    api.wait_running(t["id"])
+    runner.refuse_cancel = True
+    api.call("POST", f"/api/tasks/{t['id']}/cancel", 409)
+    runner.refuse_cancel = False
+    api.release(t["id"])
+    api.wait_status(e["id"], t["id"], "done")
+
+
+def test_final_report_is_logged_once(api, runner):
+    e = api.hire(api.office()["id"])
+    t = api.order(e["id"], "보고서")
+    api.wait_status(e["id"], t["id"], "done")
+    assert api.logs(t["id"]).count("보고: 보고서") == 1
+
+    # when the report equals the last thing the agent said, the diary says "done" instead of repeating it
+    runner.outcome = lambda r: AgentOutcome(AgentEnd.DONE, result=f"작업 중: {r.prompt}", session_id="s")
+    t2 = api.order(e["id"], "같은 말")
+    api.wait_status(e["id"], t2["id"], "done")
+    logs = api.logs(t2["id"])
+    assert logs.count("작업 중: 같은 말") == 1 and logs[-1] == "업무 완료!"
+
+
+def test_failed_run_keeps_its_cost(api, runner):
+    runner.outcome = lambda r: AgentOutcome(AgentEnd.FAILED, result="실패", cost_usd=0.5, session_id="s")
+    e = api.hire(api.office()["id"])
+    t = api.order(e["id"])
+    assert api.wait_status(e["id"], t["id"], "failed")["cost_usd"] == 0.5

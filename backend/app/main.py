@@ -49,7 +49,7 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
 
     # ---------- repositories and adapters ----------
     office_repo, employee_repo, task_repo = SqlOfficeRepository(db), SqlEmployeeRepository(db), SqlTaskRepository(db)
-    runner = runner or ClaudeCliRunner(settings.claude_bin)
+    runner = runner if runner is not None else ClaudeCliRunner(settings.claude_bin)
 
     # ---------- staff ----------
     get_office = office.GetOffice(office_repo)
@@ -118,8 +118,10 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
             recover_work()  # before the staff reset, so recovery does not flag anyone as failed
             reset_staff()
             yield
-            await queue.shutdown()
-            await runner.shutdown()
+            try:
+                await queue.shutdown()
+            finally:
+                await runner.shutdown()  # never leave claude processes behind
         finally:
             db.dispose()
 
