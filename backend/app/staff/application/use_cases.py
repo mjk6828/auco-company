@@ -7,7 +7,7 @@ from ...shared.domain import NotFound, iso
 from ...shared.events import EventBus
 from ..domain.employee import AvatarLook, Employee, PermissionMode, Status
 from ..domain.events import EmployeeChanged, EmployeeRemoved
-from ..domain.ports import EmployeeRepository, OfficeDirectory
+from ..domain.ports import EmployeeRepository, OfficeDirectory, SkillLibrary
 
 
 @dataclass(frozen=True)
@@ -28,6 +28,7 @@ class EmployeeView:
     desk: int
     routine: str
     allowed_tools: list[str]
+    skills: list[int]
     status: str
     session_id: Optional[str]
     created_at: Optional[str]
@@ -49,6 +50,7 @@ def to_view(e: Employee) -> EmployeeView:
         desk=e.desk,
         routine=e.routine,
         allowed_tools=list(e.allowed_tools),
+        skills=list(e.skills),
         status=e.status.value,
         session_id=e.session_id,
         created_at=iso(e.created_at),
@@ -67,6 +69,7 @@ class Profile:
     hair_style: int = 0
     shirt: str = "#7CC6FE"
     routine: str = ""
+    skills: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -83,6 +86,7 @@ class ProfilePatch:
     desk: Optional[int] = None
     routine: Optional[str] = None
     allowed_tools: Optional[list[str]] = None
+    skills: Optional[list[int]] = None
 
 
 def _load(repo: EmployeeRepository, employee_id: int) -> Employee:
@@ -93,8 +97,8 @@ def _load(repo: EmployeeRepository, employee_id: int) -> Employee:
 
 
 class HireEmployee:
-    def __init__(self, repo: EmployeeRepository, offices: OfficeDirectory, bus: EventBus) -> None:
-        self.repo, self.offices, self.bus = repo, offices, bus
+    def __init__(self, repo: EmployeeRepository, offices: OfficeDirectory, skills: SkillLibrary, bus: EventBus) -> None:
+        self.repo, self.offices, self.skills, self.bus = repo, offices, skills, bus
 
     async def __call__(self, office_id: int, p: Profile) -> EmployeeView:
         if not self.offices.exists(office_id):
@@ -111,14 +115,16 @@ class HireEmployee:
             look=AvatarLook(p.skin, p.hair, p.hair_style, p.shirt),
             routine=p.routine,
         )
+        if p.skills:
+            emp.set_skills(list(p.skills), self.skills.usable(list(p.skills)))
         self.repo.add(emp)
         await self.bus.publish(EmployeeChanged(employee=emp))
         return to_view(emp)
 
 
 class UpdateEmployee:
-    def __init__(self, repo: EmployeeRepository, bus: EventBus) -> None:
-        self.repo, self.bus = repo, bus
+    def __init__(self, repo: EmployeeRepository, skills: SkillLibrary, bus: EventBus) -> None:
+        self.repo, self.skills, self.bus = repo, skills, bus
 
     async def __call__(self, employee_id: int, p: ProfilePatch) -> EmployeeView:
         emp = _load(self.repo, employee_id)
@@ -141,6 +147,8 @@ class UpdateEmployee:
             routine=p.routine,
             allowed_tools=p.allowed_tools,
         )
+        if p.skills is not None:
+            emp.set_skills(p.skills, self.skills.usable(p.skills))
         if p.desk is not None and p.desk != emp.desk:
             others = {e.desk for e in self.repo.list_by_office(emp.office_id) if e.id != emp.id}
             emp.move_to_desk(p.desk, others)
@@ -222,6 +230,19 @@ class TrackWork:
 
     async def session_seen(self, employee_id: int, session_id: Optional[str]) -> None:
         await self._change(employee_id, lambda e: e.remember_session(session_id))
+
+
+class DetachSkill:
+    """A skill left the library: no employee keeps it."""
+
+    def __init__(self, repo: EmployeeRepository, bus: EventBus) -> None:
+        self.repo, self.bus = repo, bus
+
+    async def __call__(self, skill_id: int) -> None:
+        for emp in self.repo.list_all():
+            if emp.detach_skill(skill_id):
+                self.repo.save(emp)
+                await self.bus.publish(EmployeeChanged(employee=emp))
 
 
 class DismissOfficeStaff:

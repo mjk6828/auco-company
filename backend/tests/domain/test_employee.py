@@ -156,3 +156,17 @@ def test_allow_tool_accepts_rule_shapes_claude_knows(rule):
     e = hire()
     e.allow_tool(rule)
     assert e.allowed_tools == [rule]
+
+
+def test_skills_attach_only_when_usable_and_up_to_eight():
+    from app.staff.domain.employee import MAX_SKILLS
+
+    e = hire()
+    e.set_skills([1, 2, 2], {1, 2})
+    assert e.skills == [1, 2]
+    with pytest.raises(Invalid):
+        e.set_skills([3], {1, 2})
+    e.set_skills([1, 2], set())  # already attached ones may stay while turned off
+    with pytest.raises(Invalid):
+        e.set_skills(list(range(MAX_SKILLS + 1)), set(range(MAX_SKILLS + 1)))
+    assert e.detach_skill(1) and e.skills == [2] and not e.detach_skill(1)

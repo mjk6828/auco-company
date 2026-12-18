@@ -449,6 +449,54 @@ class DiscardSkillUpdate:
         return to_view(skill)
 
 
+# ---------- for other contexts ----------
+
+
+class UsableSkills:
+    """Which of these skills may be attached to an employee (reviewed and in use)."""
+
+    def __init__(self, repo: SkillRepository) -> None:
+        self.repo = repo
+
+    def __call__(self, skill_ids: list[int]) -> set[int]:
+        wanted = set(skill_ids)
+        return {s.id for s in self.repo.list_all() if s.id in wanted and s.usable}  # type: ignore[misc]
+
+
+@dataclass(frozen=True)
+class Mount:
+    slug: str
+    folder: str
+
+
+@dataclass(frozen=True)
+class PreparedSkills:
+    mounts: list[Mount]
+    notes: list[str]  # for the task diary: skills left out and why
+
+
+class PrepareSkills:
+    """The reviewed files of an employee's skills, right before a run. Anything changed on disk is left out."""
+
+    def __init__(self, repo: SkillRepository, store: SkillStore) -> None:
+        self.repo, self.store = repo, store
+
+    def __call__(self, skill_ids: list[int]) -> PreparedSkills:
+        mounts: list[Mount] = []
+        notes: list[str] = []
+        for sid in dict.fromkeys(skill_ids):
+            skill = self.repo.get(sid)
+            if skill is None:
+                continue  # removed: the employee is being detached from it
+            if not skill.usable:
+                notes.append(f"💤 꺼 둔 스킬은 빼고 일해요: {skill.slug}")
+            elif not self.store.verify(sid, skill.content_hash):
+                notes.append(f"⚠️ 보관함의 스킬 파일이 바뀌어 빼고 일해요: {skill.slug}")
+            else:
+                mounts.append(Mount(skill.slug, self.store.folder(sid, skill.content_hash)))
+        return PreparedSkills(mounts, notes)
+
+
 # ---------- review states ----------
 
 

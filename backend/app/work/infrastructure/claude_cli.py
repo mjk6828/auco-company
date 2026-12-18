@@ -12,7 +12,8 @@ import tempfile
 from collections.abc import Awaitable, Callable
 from typing import Any, Optional
 
-from ..domain.ports import AgentEnd, AgentInfo, AgentOutcome, AgentOutput, AgentRequest
+from ..domain.briefing import SKILL_PLUGIN
+from ..domain.ports import AgentEnd, AgentInfo, AgentOutcome, AgentOutput, AgentRequest, SkillMount
 from ..domain.task import LogKind
 
 # Set when the backend itself runs inside Claude Code; passing them on would make the child think it is nested.
@@ -37,7 +38,14 @@ def _short(text: Any, n: int) -> str:
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
-def _tool_summary(name: str, inp: dict[str, Any]) -> str:
+def _tool_summary(name: str, inp: dict[str, Any], skills: frozenset[str] = frozenset()) -> str:
+    if name == "Skill":
+        # only a slug we gave this run is shown by name; anything else the agent wrote stays out of the diary
+        asked = inp.get("skill")
+        slug = asked.removeprefix(f"{SKILL_PLUGIN}:") if isinstance(asked, str) else ""
+        if isinstance(asked, str) and asked.startswith(f"{SKILL_PLUGIN}:") and slug in skills:
+            return f"🧰 {slug} 스킬 사용"
+        return "🧰 스킬 사용"
     key = _TOOL_KEY.get(name)
     if key and key in inp:
         return f"{name}: {_short(inp[key], 160)}"
@@ -51,7 +59,7 @@ def _blocks(msg: dict[str, Any]) -> list[dict[str, Any]]:
     return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
 
 
-def _outputs(msg: dict[str, Any]) -> list[AgentOutput]:
+def _outputs(msg: dict[str, Any], skills: frozenset[str] = frozenset()) -> list[AgentOutput]:
     """Condense one stream-json message into diary lines. The raw JSON never leaves this module."""
     out: list[AgentOutput] = []
     if msg.get("type") == "assistant":
@@ -62,7 +70,8 @@ def _outputs(msg: dict[str, Any]) -> list[AgentOutput]:
                 inp = block.get("input")
                 out.append(
                     AgentOutput(
-                        LogKind.TOOL, _tool_summary(str(block.get("name", "?")), inp if isinstance(inp, dict) else {})
+                        LogKind.TOOL,
+                        _tool_summary(str(block.get("name", "?")), inp if isinstance(inp, dict) else {}, skills),
                     )
                 )
     elif msg.get("type") == "user":
@@ -73,6 +82,36 @@ def _outputs(msg: dict[str, Any]) -> list[AgentOutput]:
                     content = " ".join(c.get("text", "") for c in content if isinstance(c, dict))
                 out.append(AgentOutput(LogKind.TOOL_RESULT, "⚠ " + _short(content or "도구 실행 실패", 200)))
     return out
+
+
+def missing_skills(init: dict[str, Any], mounts: tuple[SkillMount, ...]) -> list[str]:
+    """Slugs we gave that the CLI's init message does not list (only when it lists skills at all)."""
+    listed = init.get("skills")
+    if not isinstance(listed, list):
+        return []
+    names = {s for s in listed if isinstance(s, str)}
+    return [m.slug for m in mounts if f"{SKILL_PLUGIN}:{m.slug}" not in names]
+
+
+def build_skill_plugin(mounts: tuple[SkillMount, ...]) -> str:
+    """A private plugin folder for one run holding only our reviewed skill folders (copied, never linked).
+
+    Nothing else goes in: a plugin's hooks, MCP servers or commands would run when loaded (spike 2026-12-19).
+    """
+    root = tempfile.mkdtemp(prefix="auco-skills-")  # 0700
+    try:
+        meta = os.path.join(root, ".claude-plugin")
+        os.mkdir(meta)
+        with open(os.path.join(meta, "plugin.json"), "w") as f:
+            json.dump({"name": SKILL_PLUGIN, "version": "1", "description": "auco-company 스킬 보관함"}, f)
+        skills_dir = os.path.join(root, "skills")
+        os.mkdir(skills_dir)
+        for m in mounts:
+            shutil.copytree(m.folder, os.path.join(skills_dir, m.slug), symlinks=True)
+    except BaseException:
+        shutil.rmtree(root, ignore_errors=True)
+        raise
+    return root
 
 
 def approval_server_name() -> str:
@@ -151,12 +190,18 @@ class ClaudeCliRunner:
             env["MCP_TOOL_TIMEOUT"] = str(self.mcp_timeout_ms)
         if request.allowed_tools:
             args += ["--allowedTools", *request.allowed_tools]
+        plugin_dir: Optional[str] = None
         try:
+            if request.skills:
+                plugin_dir = await asyncio.to_thread(build_skill_plugin, request.skills)
+                args += ["--plugin-dir", plugin_dir]
             return await self._spawn_and_read(args, env, request, on_output, on_session)
         finally:
             if config_path:
                 with contextlib.suppress(OSError):
                     os.unlink(config_path)
+            if plugin_dir:
+                shutil.rmtree(plugin_dir, ignore_errors=True)
 
     async def _spawn_and_read(
         self,
@@ -188,6 +233,7 @@ class ClaudeCliRunner:
 
             final: Optional[dict[str, Any]] = None
             spoke = False
+            skill_slugs = frozenset(m.slug for m in request.skills)
             async for raw in proc.stdout:
                 try:
                     msg = json.loads(raw.decode("utf-8", "replace"))
@@ -195,12 +241,18 @@ class ClaudeCliRunner:
                     continue
                 if not isinstance(msg, dict):
                     continue
-                if msg.get("type") == "system" and msg.get("subtype") == "init" and msg.get("session_id"):
-                    await on_session(str(msg["session_id"]))
+                if msg.get("type") == "system" and msg.get("subtype") == "init":
+                    if msg.get("session_id"):
+                        await on_session(str(msg["session_id"]))
+                    missing = missing_skills(msg, request.skills)
+                    if missing:
+                        await on_output(
+                            AgentOutput(LogKind.SYSTEM, f"⚠️ 스킬을 불러오지 못했어요: {', '.join(missing)}")
+                        )
                 elif msg.get("type") == "result":
                     final = msg
                 spoke = spoke or msg.get("type") == "assistant"
-                for out in _outputs(msg):
+                for out in _outputs(msg, skill_slugs):
                     await on_output(out)
             await proc.wait()
             stderr = (await stderr_reader).decode("utf-8", "replace")

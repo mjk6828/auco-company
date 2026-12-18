@@ -26,6 +26,7 @@ class Member:
     session_id: Optional[str]
     routine: str = ""
     allowed_tools: tuple[str, ...] = ()
+    skills: tuple[int, ...] = ()  # 🧰 skill library ids
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,22 @@ class MemberDirectory(Protocol):
 
 class WorkplaceDirectory(Protocol):
     def find(self, office_id: int) -> Optional[Workplace]: ...
+
+
+@dataclass(frozen=True)
+class SkillMount:
+    slug: str  # claude knows it as auco-skills:<slug>
+    folder: str  # the reviewed, read-only files
+
+
+@dataclass(frozen=True)
+class SkillKit:
+    mounts: tuple[SkillMount, ...] = ()
+    notes: tuple[str, ...] = ()  # skills left out, for the diary
+
+
+class SkillShelf(Protocol):
+    def prepare(self, skill_ids: tuple[int, ...]) -> SkillKit: ...
 
 
 # ---------- persistence and scheduling ----------
@@ -139,6 +156,7 @@ class AgentRequest:
     resume_session: Optional[str]
     allowed_tools: tuple[str, ...] = ()  # "항상 허용" rules (--allowedTools)
     approval_token: Optional[str] = None  # set: unknown permissions are asked to the owner with this one-time token
+    skills: tuple[SkillMount, ...] = ()  # given to claude as one plugin (--plugin-dir), built per run
 
 
 @dataclass(frozen=True)

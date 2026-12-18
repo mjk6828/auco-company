@@ -147,6 +147,9 @@ class FileSkillStore:
     def remove_version(self, skill_id: int, content_hash: str) -> None:
         self._rmtree(self._dir(skill_id, content_hash))
 
+    def folder(self, skill_id: int, content_hash: str) -> str:
+        return str(self._dir(skill_id, content_hash).resolve())
+
     def remove(self, skill_id: int) -> None:
         self._rmtree(self.root / str(int(skill_id)))
 

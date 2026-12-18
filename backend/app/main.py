@@ -26,6 +26,7 @@ from .shared.infrastructure.live import Hub
 from .shared.interface.http import register_error_handlers
 from .shared.interface.live import build_router as live_router
 from .skill.application import use_cases as skill
+from .skill.domain.events import SkillRemoved
 from .skill.domain.ports import SkillFetcher
 from .skill.infrastructure.fetcher import HttpSkillFetcher
 from .skill.infrastructure.files import FileSkillStore
@@ -39,6 +40,7 @@ from .staff.domain.events import EmployeeRemoved
 from .staff.infrastructure.live import publish_staff_to_live
 from .staff.infrastructure.office_directory import OfficeDirectoryAdapter
 from .staff.infrastructure.repository import SqlEmployeeRepository
+from .staff.infrastructure.skill_library import SkillLibraryAdapter
 from .staff.interface.router import build_router as staff_router
 from .work.application import use_cases as work
 from .work.domain.events import AgentSessionSeen, TaskFinished, TaskStarted
@@ -54,6 +56,7 @@ from .work.infrastructure.directories import (
 from .work.infrastructure.live import publish_work_to_live
 from .work.infrastructure.queue import AsyncioTaskQueue
 from .work.infrastructure.repository import SqlTaskRepository
+from .work.infrastructure.skill_shelf import SkillShelfAdapter
 from .work.infrastructure.tokens import InMemoryRunTokens
 from .work.interface.mcp import PATH as MCP_PATH
 from .work.interface.mcp import build_mcp
@@ -97,13 +100,16 @@ def create_app(
         enable=skill.EnableSkill(skill_repo, bus),
         remove=skill.RemoveSkill(skill_repo, skill_store, bus),
     )
+    skill_library = SkillLibraryAdapter(skill.UsableSkills(skill_repo))
+    skill_shelf = SkillShelfAdapter(skill.PrepareSkills(skill_repo, skill_store))
 
     # ---------- staff ----------
     get_office = office.GetOffice(office_repo)
     list_employees = staff.ListEmployees(employee_repo)
     get_employee = staff.GetEmployee(employee_repo)
-    hire = staff.HireEmployee(employee_repo, OfficeDirectoryAdapter(get_office), bus)
-    update_employee = staff.UpdateEmployee(employee_repo, bus)
+    hire = staff.HireEmployee(employee_repo, OfficeDirectoryAdapter(get_office), skill_library, bus)
+    update_employee = staff.UpdateEmployee(employee_repo, skill_library, bus)
+    detach_skill = staff.DetachSkill(employee_repo, bus)
     fire = staff.FireEmployee(employee_repo, bus)
     allow_tool = staff.AllowTool(employee_repo, bus)
     track_work = staff.TrackWork(employee_repo, bus)
@@ -121,7 +127,7 @@ def create_app(
     # ---------- work ----------
     members, workplaces = MemberDirectoryAdapter(get_employee, list_employees), WorkplaceDirectoryAdapter(get_office)
     tokens = InMemoryRunTokens()
-    run_task = work.RunTask(task_repo, members, workplaces, runner, bus, tokens)
+    run_task = work.RunTask(task_repo, members, workplaces, runner, bus, tokens, skill_shelf)
     queue = AsyncioTaskQueue(run_task)
     assign = work.AssignTask(task_repo, members, queue, bus)
     assign_routine = work.AssignRoutine(task_repo, members, queue, bus)
@@ -157,6 +163,9 @@ def create_app(
         await close_task_approvals(ev.task_id)
         await track_work.finished(ev.employee_id, succeeded=ev.status is not TaskStatus.FAILED)
 
+    async def _skill_removed(ev: SkillRemoved) -> None:
+        await detach_skill(ev.skill_id)
+
     async def _session_seen(ev: AgentSessionSeen) -> None:
         await track_work.session_seen(ev.employee_id, ev.session_id)
 
@@ -165,6 +174,7 @@ def create_app(
     bus.subscribe(TaskStarted, _task_started)
     bus.subscribe(TaskFinished, _task_finished)
     bus.subscribe(AgentSessionSeen, _session_seen)
+    bus.subscribe(SkillRemoved, _skill_removed)
     publish_staff_to_live(bus, hub)
     publish_work_to_live(bus, hub)
     publish_skills_to_live(bus, hub)

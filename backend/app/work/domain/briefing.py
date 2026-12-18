@@ -2,8 +2,10 @@
 
 from .ports import Member, Workplace
 
+SKILL_PLUGIN = "auco-skills"  # the plugin name every run's skills live under
 
-def system_prompt(member: Member, workplace: Workplace) -> str:
+
+def system_prompt(member: Member, workplace: Workplace, skills: tuple[str, ...] = ()) -> str:
     parts = [
         f"You are {member.name}, working as '{member.role}' in the '{workplace.name}' team "
         "of a company called auco-company.",
@@ -12,4 +14,7 @@ def system_prompt(member: Member, workplace: Workplace) -> str:
     ]
     if member.persona.strip():
         parts.append(member.persona.strip())
+    if skills:  # slugs are ours (made from the library), never text from the skill itself
+        names = ", ".join(f"{SKILL_PLUGIN}:{s}" for s in skills)
+        parts.append(f"Your skills: {names}. When a task fits one of them, use that skill first.")
     return "\n".join(parts)

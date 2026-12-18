@@ -346,3 +346,59 @@ def test_config_file_is_deleted_when_the_run_is_cancelled(fake_bin, tmp_path, mo
 
     asyncio.run(asyncio.wait_for(go(), 10))
     assert not os.path.exists(json.loads(record.read_text())["mcp"]["path"])
+
+
+# ---------- 🧰 skills ----------
+
+
+def _skill_folder(tmp_path: Path, slug: str) -> str:
+    d = tmp_path / "library" / slug
+    d.mkdir(parents=True)
+    (d / "SKILL.md").write_text(f'---\nname: "{slug}"\ndescription: "d"\n---\nbody\n')
+    (d / "SKILL.md").chmod(0o444)  # the library copies are read-only
+    return str(d)
+
+
+def test_skills_go_in_as_one_private_plugin_that_is_removed_after(
+    fake_bin: str, tmp_path: Path, record: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from app.work.domain.ports import SkillMount
+
+    monkeypatch.setenv("FAKE_CLAUDE_SCENARIO", "use_skill")
+    monkeypatch.setenv("FAKE_CLAUDE_SKILL", "prd")
+    req = dataclasses.replace(
+        request(tmp_path),
+        skills=(
+            SkillMount("prd", _skill_folder(tmp_path, "prd")),
+            SkillMount("story", _skill_folder(tmp_path, "story")),
+        ),
+    )
+    outcome, outputs, _ = run(ClaudeCliRunner(fake_bin), req)
+    assert outcome.end is AgentEnd.DONE
+    rec = json.loads(record.read_text())
+    plugin = rec["plugin"]
+    assert rec["argv"][rec["argv"].index("--plugin-dir") + 1] == plugin["root"]
+    assert plugin["mode"] == "0o700"
+    assert sorted(plugin["files"]) == [".claude-plugin/plugin.json", "skills/prd/SKILL.md", "skills/story/SKILL.md"]
+    assert json.loads(plugin["files"][".claude-plugin/plugin.json"])["name"] == "auco-skills"
+    assert not Path(plugin["root"]).exists()  # gone once the run is over
+    tools = [o.summary for o in outputs if o.kind is LogKind.TOOL and "스킬" in o.summary]
+    assert tools == ["🧰 prd 스킬 사용", "🧰 스킬 사용"]  # a name we did not give is never shown
+    assert not any("불러오지 못했어요" in o.summary for o in outputs)
+
+
+def test_a_skill_the_cli_did_not_load_is_reported(
+    fake_bin: str, tmp_path: Path, record: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from app.work.domain.ports import SkillMount
+
+    monkeypatch.setenv("FAKE_CLAUDE_DROP_SKILL", "story")
+    req = dataclasses.replace(request(tmp_path), skills=(SkillMount("story", _skill_folder(tmp_path, "story")),))
+    _, outputs, _ = run(ClaudeCliRunner(fake_bin), req)
+    assert any(o.kind is LogKind.SYSTEM and o.summary == "⚠️ 스킬을 불러오지 못했어요: story" for o in outputs)
+
+
+def test_no_skills_no_plugin_dir(fake_bin: str, tmp_path: Path, record: Path):
+    run(ClaudeCliRunner(fake_bin), request(tmp_path))
+    rec = json.loads(record.read_text())
+    assert "--plugin-dir" not in rec["argv"] and rec["plugin"] is None
