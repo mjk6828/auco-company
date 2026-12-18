@@ -1,6 +1,9 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useId } from "react";
+
+// Open modals, innermost last: Escape closes only the top one (a picker opened from a dialog).
+const stack: string[] = [];
 
 export function Modal({
   title,
@@ -13,11 +16,22 @@ export function Modal({
   children: React.ReactNode;
   width?: number;
 }) {
+  const id = useId();
+
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    stack.push(id);
+    return () => {
+      stack.splice(stack.indexOf(id), 1);
+    };
+  }, [id]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && stack[stack.length - 1] === id) onClose();
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [id, onClose]);
 
   return (
     <div
@@ -27,7 +41,7 @@ export function Modal({
       <div className="card max-h-[90vh] w-full overflow-y-auto p-6" style={{ maxWidth: width }} role="dialog" aria-label={title}>
         <div className="mb-4 flex items-center justify-between">
           <h2 className="font-display text-xl">{title}</h2>
-          <button className="text-2xl leading-none text-ink-soft hover:text-ink" onClick={onClose} aria-label="닫기">
+          <button type="button" className="text-2xl leading-none text-ink-soft hover:text-ink" onClick={onClose} aria-label="닫기">
             ×
           </button>
         </div>

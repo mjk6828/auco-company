@@ -7,6 +7,7 @@ from ...shared.domain import NotFound
 from ...shared.events import EventBus
 from ..domain.office import Office, WorkDir
 from ..domain.events import OfficeClosed
+from ..domain.folders import FolderBrowser, FolderListing
 from ..domain.ports import OfficeRepository, StaffDirectory
 
 
@@ -83,3 +84,13 @@ class CloseOffice:
         office.ensure_closable(self.staff.working_count(office_id))
         await self.bus.publish(OfficeClosed(office_id=office_id))
         self.repo.delete(office_id)
+
+
+class BrowseFolders:
+    """Lets the owner pick a work folder by clicking through their folders."""
+
+    def __init__(self, browser: FolderBrowser) -> None:
+        self.browser = browser
+
+    def __call__(self, path: Optional[str] = None, show_hidden: bool = False) -> FolderListing:
+        return self.browser.list(path, show_hidden)
