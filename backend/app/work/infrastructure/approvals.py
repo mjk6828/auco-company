@@ -145,13 +145,14 @@ class AsyncioApprovalWaiter:
         except TimeoutError:
             return False
 
-    def discard(self, approval_id: int) -> None:
-        left = self._waiting.get(approval_id, 1) - 1
+    def discard(self, approval_id: int) -> int:
+        left = max(self._waiting.get(approval_id, 1) - 1, 0)
         if left > 0:
             self._waiting[approval_id] = left
-            return
+            return left
         self._waiting.pop(approval_id, None)
         self._events.pop(approval_id, None)
+        return 0
 
     def wake(self, approval_id: int) -> None:
         event = self._events.get(approval_id)

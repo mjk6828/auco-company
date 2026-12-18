@@ -543,10 +543,11 @@ class RequestApproval:
                 await self.bus.publish(ApprovalChanged(approval=a))
             await self.waiter.wait(a.id, a.seconds_left(utcnow()))  # type: ignore[arg-type]
         except BaseException:  # the CLI went away while asking (killed, cancelled), or announcing it failed
-            await self._end(a.id, "cancel", "🙅 승인 요청이 닫혔어요")  # type: ignore[arg-type]
+            # a dropped call torn down late must not close the request its retry is still waiting on
+            if self.waiter.discard(a.id) == 0:  # type: ignore[arg-type]
+                await self._end(a.id, "cancel", "🙅 승인 요청이 닫혔어요")  # type: ignore[arg-type]
             raise
-        finally:
-            self.waiter.discard(a.id)  # type: ignore[arg-type]
+        self.waiter.discard(a.id)  # type: ignore[arg-type]
         current = await self._end(a.id, "expire", "⏰ 응답이 없어 거절됐어요")  # type: ignore[arg-type]
         if current is None:
             return Verdict(False, CANCELLED_MESSAGE)

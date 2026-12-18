@@ -322,3 +322,22 @@ def test_a_joined_request_still_expires_on_its_first_deadline(tmp_path: Path, wo
         assert not verdict.allow and "응답하지 않아" in verdict.message
         assert not first.result(timeout=5).allow
         assert sum("⏰ 응답이 없어 거절됐어요" in s for s in api.logs(task["id"])) == 1
+
+
+def test_the_dropped_call_going_away_late_leaves_the_request_to_its_retry(api: Api):
+    office, _, task = running(api)
+    waiter = api.c.app.state.request_approval.waiter  # type: ignore[attr-defined]
+    dropped = ask(api, task["id"])
+    [a] = wait_pending(api, office["id"])
+    again = ask(api, task["id"])
+    try:
+        api.wait(lambda: waiter._waiting.get(a["id"]) == 2, "both calls waiting")
+        dropped.cancel()  # its HTTP call is torn down only now
+        api.wait(lambda: waiter._waiting.get(a["id"], 0) < 2, "first call gone")
+        assert [p["id"] for p in pending(api, office["id"])] == [a["id"]]  # still there for the owner
+
+        api.call("POST", f"/api/approvals/{a['id']}/decision", json={"allow": True})
+        assert again.result(timeout=5).allow
+        assert "🙅 승인 요청이 닫혔어요" not in api.logs(task["id"])
+    finally:
+        again.cancel()  # never leave the retry waiting out the full expiry

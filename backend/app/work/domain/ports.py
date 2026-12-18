@@ -120,8 +120,8 @@ class ApprovalWaiter(Protocol):
         ...
 
     def wake(self, approval_id: int) -> None: ...
-    def discard(self, approval_id: int) -> None:
-        """This caller stopped waiting; once the last one has, nothing stays behind for the request."""
+    def discard(self, approval_id: int) -> int:
+        """This caller stopped waiting; returns how many still wait. At 0 nothing stays behind for the request."""
         ...
 
 
