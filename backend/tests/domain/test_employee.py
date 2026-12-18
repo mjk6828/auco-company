@@ -1,0 +1,97 @@
+import pytest
+
+from app.shared.domain import Conflict, Invalid
+from app.staff.domain.employee import (
+    MAX_DESKS,
+    MAX_ROUTINE,
+    AvatarLook,
+    Employee,
+    PermissionMode,
+    Status,
+    allocate_desk,
+)
+
+LOOK = AvatarLook("#FFE3CC", "#2E2522", 0, "#7CC6FE")
+
+
+def hire(taken=frozenset(), **kw):
+    args = dict(name="토리", role="개발자", persona="", model="sonnet", permission_mode=PermissionMode.ACCEPT_EDITS, look=LOOK)
+    args.update(kw)
+    return Employee.hire(1, set(taken), **args)
+
+
+def test_allocate_first_free_desk():
+    assert allocate_desk(set()) == 0
+    assert allocate_desk({0, 1, 3}) == 2
+
+
+def test_allocate_when_full_conflicts():
+    with pytest.raises(Conflict):
+        allocate_desk(set(range(MAX_DESKS)))
+
+
+def test_hire_takes_free_desk_and_strips_routine():
+    e = hire(taken={0}, routine="  점검해줘  ")
+    assert (e.desk, e.routine, e.status) == (1, "점검해줘", Status.IDLE)
+
+
+@pytest.mark.parametrize("field", ["name", "role", "model"])
+def test_hire_requires_fields(field):
+    with pytest.raises(Invalid):
+        hire(**{field: "  "})
+
+
+def test_routine_length_limit():
+    hire(routine="가" * MAX_ROUTINE)
+    with pytest.raises(Invalid):
+        hire(routine="가" * (MAX_ROUTINE + 1))
+
+
+@pytest.mark.parametrize(
+    "look",
+    [("red", "#2E2522", 0, "#7CC6FE"), ("#FFE3CC", "#2E2522", 4, "#7CC6FE"), ("#FFE3CC", "#2E2522", -1, "#7CC6FE")],
+)
+def test_avatar_look_validation(look):
+    with pytest.raises(Invalid):
+        AvatarLook(*look)
+
+
+def test_permission_mode_parse():
+    assert PermissionMode.parse("acceptEdits") is PermissionMode.ACCEPT_EDITS
+    with pytest.raises(Invalid):
+        PermissionMode.parse("yolo")
+
+
+def test_update_profile_partial_and_clears_error():
+    e = hire()
+    e.finish_working(succeeded=False)
+    assert e.status is Status.ERROR
+    e.update_profile(routine="새 업무")
+    assert (e.name, e.routine, e.status) == ("토리", "새 업무", Status.IDLE)
+
+
+def test_move_to_desk_rules():
+    e = hire()
+    with pytest.raises(Invalid):
+        e.move_to_desk(MAX_DESKS, set())
+    with pytest.raises(Conflict):
+        e.move_to_desk(3, {3})
+    e.move_to_desk(3, {2})
+    assert e.desk == 3
+
+
+def test_working_employee_cannot_leave():
+    e = hire()
+    e.start_working()
+    with pytest.raises(Conflict):
+        e.ensure_can_leave()
+    e.finish_working(succeeded=True)
+    e.ensure_can_leave()
+    assert e.status is Status.IDLE
+
+
+def test_reset_after_restart_returns_to_idle():
+    e = hire()
+    e.start_working()
+    e.reset_after_restart()
+    assert e.status is not Status.WORKING

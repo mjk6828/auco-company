@@ -26,6 +26,7 @@ auco-company/
 ```bash
 make setup   # 처음 한 번
 make dev     # backend :8000 + frontend :3000
+make test    # 자동 테스트 (실제 claude를 부르지 않아요)
 ```
 
 포트를 바꾸려면 `make dev FRONTEND_PORT=3100 BACKEND_PORT=8001`.

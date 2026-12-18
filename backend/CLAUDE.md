@@ -2,7 +2,7 @@
 
 ## 명령 (이 폴더에서)
 
-- 설치: `python3 -m venv .venv && .venv/bin/pip install -e .`
+- 설치: `python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'` (테스트·린트 도구 포함)
 - 실행: `.venv/bin/uvicorn app.main:app --reload --port 8000`
 - 임시 데이터로 실행: `AUTOCO_DATA_DIR=<임시폴더> .venv/bin/uvicorn app.main:app --port 8000`
 - DB 마이그레이션 (Alembic, 이 폴더에서):
@@ -10,7 +10,12 @@
   - 새 마이그레이션: 모델(`<context>/infrastructure/repository.py`의 `*Row`)을 고친 뒤 `.venv/bin/alembic revision --autogenerate --rev-id 000N -m "설명"`. 생성된 파일은 반드시 읽고 고친다.
   - 모델과 마이그레이션 일치 확인: `.venv/bin/alembic check` ("No new upgrade operations detected."가 나와야 함)
   - 임시 DB로 하려면 앞에 `AUTOCO_DATA_DIR=<임시폴더>`를 붙인다. 기본값은 실제 데이터 `data/`다.
-- 최소 확인: `.venv/bin/python -c "import app.main"`. 아직 린터와 자동 테스트가 없다. 바꾼 API는 curl로 직접 호출해 확인하고, 그렇게 확인했다고 적는다.
+- 테스트: `.venv/bin/pytest -q` (루트에서 `make test`). 바꾸기 전과 후에 돌리고, 결과 줄(`N passed`)을 그대로 적는다.
+  - `tests/domain/`: 도메인 단위 테스트(DB 없음).
+  - `tests/app/`: `create_app(Settings(data_dir=임시), runner=FakeRunner())`로 앱 전체를 임시 SQLite에서 돌리는 시나리오 테스트. 유스케이스와 컨텍스트 간 반응을 실제 배선 그대로 시험한다.
+  - `tests/fakes.py`의 `FakeRunner`가 claude를 대신한다(`hold=True`로 붙잡아 취소·대기열 시험, `lost_sessions`, `outcome`으로 결과 지정). 붙잡은 실행을 풀 때는 `api.release()`(앱의 이벤트 루프에서 실행)를 쓴다.
+  - `tests/conftest.py`는 import 전에 `AUTOCO_DATA_DIR`를 임시 폴더로, `AUTOCO_CLAUDE_BIN`을 없는 경로로 바꾼다. 테스트가 실제 `data/`나 실제 claude에 닿지 않게 하기 위해서다.
+  - 새 기능은 도메인 규칙은 `tests/domain/`, 흐름은 `tests/app/`에 테스트를 같이 넣는다. 기다릴 때는 `api.wait(...)`/`wait_until(...)`을 쓰고 고정 `sleep`을 쓰지 않는다.
 
 ## 바운디드 컨텍스트
 
@@ -54,7 +59,7 @@ migrations/                    Alembic env.py와 versions/000N_*.py
 - 컨텍스트 간 반응(OfficeClosed → 직원 해산 → 업무 삭제, TaskStarted/Finished → 직원 상태, AgentSessionSeen → 세션 기억)은 **main.py에서만** 이벤트 버스에 연결한다. 컨텍스트끼리 서로의 이벤트를 직접 구독하지 않는다.
 - 실시간 전송은 각 컨텍스트의 `infrastructure/live.py`가 자기 도메인 이벤트를 받아 hub로 보낸다.
 - **모듈 전역 상태를 두지 않는다.** DB(`Database`), `Hub`, `EventBus`, 큐, 러너는 `create_app` 안에서 만들어 생성자로 넘긴다. 환경 변수는 `Settings.from_env()` 밖에서 읽지 않는다. 테스트가 앱을 여러 개 만들어 서로 격리하기 위해서다.
-- 테스트(도입 시): domain은 DB 없이 단위 테스트한다. application은 메모리 저장소와 가짜 `AgentRunner`로 테스트한다. 실제 claude CLI는 부르지 않는다.
+- 테스트: domain은 DB 없이 단위 테스트한다. application은 `create_app`에 가짜 `AgentRunner`를 넣고 임시 SQLite로 테스트한다. 실제 claude CLI는 부르지 않는다.
 
 ## 런타임 규칙 (claude CLI · 실시간)
 

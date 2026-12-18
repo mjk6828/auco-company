@@ -1,0 +1,72 @@
+"""Test doubles. Nothing here ever starts the real claude CLI."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+from typing import Awaitable, Callable, Optional
+
+from app.work.domain.ports import AgentEnd, AgentInfo, AgentOutcome, AgentOutput, AgentRequest
+from app.work.domain.task import LogKind
+
+
+@dataclass
+class FakeRunner:
+    """An AgentRunner whose behaviour each test sets up.
+
+    - `outcome(request)` decides how a run ends (default: DONE with a report).
+    - `hold=True` keeps every run going until `cancel()` or `release()`, to test cancelling and queueing.
+    - sessions listed in `lost_sessions` fail to resume, like a deleted claude session.
+    """
+
+    outcome: Callable[[AgentRequest], AgentOutcome] = field(
+        default=lambda r: AgentOutcome(AgentEnd.DONE, result=f"보고: {r.prompt}", cost_usd=0.01, session_id=f"s-{r.task_id}")
+    )
+    hold: bool = False
+    lost_sessions: set[str] = field(default_factory=set)
+    is_available: bool = True
+    requests: list[AgentRequest] = field(default_factory=list)
+    _gates: dict[int, asyncio.Event] = field(default_factory=dict)
+    _cancelled: set[int] = field(default_factory=set)
+
+    def available(self) -> bool:
+        return self.is_available
+
+    async def info(self) -> AgentInfo:
+        return AgentInfo(bin="fake", path="/fake/claude", version="0.0.0 (fake)")
+
+    async def run(
+        self,
+        request: AgentRequest,
+        on_output: Callable[[AgentOutput], Awaitable[None]],
+        on_session: Callable[[str], Awaitable[None]],
+    ) -> AgentOutcome:
+        self.requests.append(request)
+        if request.resume_session in self.lost_sessions:
+            return AgentOutcome(AgentEnd.RESUME_FAILED, error="No conversation found")
+        await on_output(AgentOutput(LogKind.TOOL, "Read: README.md"))
+        if self.hold:
+            gate = self._gates.setdefault(request.task_id, asyncio.Event())
+            await gate.wait()
+            if request.task_id in self._cancelled:
+                return AgentOutcome(AgentEnd.CANCELLED)
+        await on_output(AgentOutput(LogKind.TEXT, f"작업 중: {request.prompt}"))
+        return self.outcome(request)
+
+    def running(self) -> list[int]:
+        return [t for t, g in self._gates.items() if not g.is_set()]
+
+    def release(self, task_id: int) -> None:
+        self._gates[task_id].set()
+
+    def cancel(self, task_id: int) -> bool:
+        gate: Optional[asyncio.Event] = self._gates.get(task_id)
+        if gate is None or gate.is_set():
+            return False
+        self._cancelled.add(task_id)
+        gate.set()
+        return True
+
+    async def shutdown(self) -> None:
+        for task_id in self.running():
+            self.cancel(task_id)

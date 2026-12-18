@@ -32,6 +32,7 @@ from .staff.infrastructure.repository import SqlEmployeeRepository
 from .staff.interface.router import build_router as staff_router
 from .work.application import use_cases as work
 from .work.domain.events import AgentSessionSeen, TaskFinished, TaskStarted
+from .work.domain.ports import AgentRunner
 from .work.domain.task import TaskStatus
 from .work.infrastructure.claude_cli import ClaudeCliRunner
 from .work.infrastructure.directories import MemberDirectoryAdapter, WorkplaceDirectoryAdapter
@@ -41,13 +42,14 @@ from .work.infrastructure.repository import SqlTaskRepository
 from .work.interface.router import build_router as work_router
 
 
-def create_app(settings: Optional[Settings] = None) -> FastAPI:
+def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner] = None) -> FastAPI:
+    """`runner` replaces the claude CLI (tests pass a fake that never calls the real one)."""
     settings = settings or Settings.from_env()
     bus, hub, db = EventBus(), Hub(), Database(settings.data_dir)
 
     # ---------- repositories and adapters ----------
     office_repo, employee_repo, task_repo = SqlOfficeRepository(db), SqlEmployeeRepository(db), SqlTaskRepository(db)
-    runner = ClaudeCliRunner(settings.claude_bin)
+    runner = runner or ClaudeCliRunner(settings.claude_bin)
 
     # ---------- staff ----------
     get_office = office.GetOffice(office_repo)
@@ -113,13 +115,15 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     # ---------- app ----------
     @asynccontextmanager
     async def lifespan(_: FastAPI):  # type: ignore[no-untyped-def]
-        upgrade_db(db.engine)
-        recover_work()  # before the staff reset, so recovery does not flag anyone as failed
-        reset_staff()
-        yield
-        await queue.shutdown()
-        await runner.shutdown()
-        db.dispose()
+        try:
+            upgrade_db(db.engine)
+            recover_work()  # before the staff reset, so recovery does not flag anyone as failed
+            reset_staff()
+            yield
+            await queue.shutdown()
+            await runner.shutdown()
+        finally:
+            db.dispose()
 
     app = FastAPI(title="auco-company", lifespan=lifespan)
     app.add_middleware(
