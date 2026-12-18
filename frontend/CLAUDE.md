@@ -17,7 +17,8 @@ src/
 ├─ app/                        라우트만. 페이지는 feature의 공개 컴포넌트를 조립하는 얇은 껍데기
 ├─ features/
 │  ├─ office/                  로비(Lobby), 사무실 만들기/닫기, 바닥 테마, 헬스 체크
-│  ├─ office-floor/            사무실 화면(OfficeView): 맵·캐릭터 이동·말풍선, 직원 패널(EmployeePanel)
+│  ├─ office-floor/            사무실 화면(OfficeView): 맵·캐릭터 이동·말풍선, 직원 패널(EmployeePanel),
+│  │                           연출 감독(hooks/useDirector)과 대본(model/choreography)
 │  │                           — office·staff·work를 조립하는 유일한 feature
 │  ├─ staff/                   직원 타입, 채용/수정 다이얼로그, 아바타(Avatar), 직무·외모·모델·권한 프리셋
 │  └─ work/                    업무 타입, 업무 일지 카드(TaskCard), 업무 훅, 이벤트→말풍선 변환
@@ -56,7 +57,13 @@ features/<name>/
 - 에이전트가 만든 글(말풍선, 업무 일지, 보고서, 승인 요청의 명령 원문)은 텍스트로만 렌더링한다. HTML이나, 마크다운을 HTML로 바꾼 결과를 넣지 않는다.
 - `any`를 쓰지 않는다. 바깥에서 온 값은 `unknown`으로 받아 좁힌다.
 - lint의 `react-hooks/set-state-in-effect`를 지킨다. 대상이 바뀔 때 상태를 초기화하려면 effect 대신 `key`로 컴포넌트를 다시 만든다(`office-floor`의 `EmployeePanel`, `work`의 `useEmployeeTasks` 참고).
-- 맵 좌표(타일 48px, 18×11, 책상·라운지 위치)는 `office-floor/model/layout.ts`에 상수로만 둔다. 책상 수 `DESK_COUNT`(8)는 백엔드 `MAX_DESKS`와 맞춘다.
+- **맵 위 캐릭터는 감독(`office-floor/hooks/useDirector.ts`의 `Stage`)만 움직인다.** `Walker`는 받은 위치·자세·말풍선을 그리기만 한다.
+  - 무엇을 할지는 `model/choreography.ts`의 대본(Step 데이터)과 순수 함수로 정하고 테스트한다. 새 연출은 `ScriptKind`와 `PRIORITY`에 자리를 정하고 대본 함수를 더한다.
+  - 실제로 일어난 일(실시간 메시지)에만 반응한다. 장식(잡담)은 이모지만 쓰고 글자를 넣지 않는다. 에이전트의 글을 연출 대사로 쓰지 않는다.
+  - 상태(질문 > 일 > 산책)가 연출보다 먼저다. 말풍선 우선순위는 `pickBubble`(질문 > 진행 중 업무 > 실패·취소 > 연출 대사 > 끝난 업무 결과).
+  - "연출 줄이기"(`useLessMotion`)일 때는 걷기·잡담 없이 말풍선만. 맵에 `.less-motion`이 붙어 반복 애니메이션도 꺼진다. 새 애니메이션은 이 클래스 아래에서 꺼지는지 확인한다.
+  - `Stage`는 React 밖 클래스라 `hooks/useDirector.test.ts`에서 가짜 타이머로 테스트한다(훅·컴포넌트 중 예외).
+- 맵 좌표(타일 48px, 18×11, 책상·라운지·보고함 위치)는 `office-floor/model/layout.ts`에 상수로만 둔다. 책상 수 `DESK_COUNT`(8)는 백엔드 `MAX_DESKS`와 맞춘다.
 - 스타일:
   - 공통 클래스(`.card`, `.btn-*`, `.input`, `.label`)와 애니메이션은 `app/globals.css`에 둔다.
   - 제목은 `font-display`(Jua)를 쓴다.

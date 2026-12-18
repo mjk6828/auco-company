@@ -16,9 +16,19 @@ export const SEAT = (d: number) => ({ x: DESKS[d].x, y: DESKS[d].y + 4 });
 export const LOUNGE = { x0: 640, x1: 830, y0: 230, y1: 480 };
 export const DOOR = { x: 96, y: H - 20 };
 
-export function randomLoungeSpot() {
+/** 📥 report box by the door (bottom centre of the furniture), and where a reporting employee stands. */
+export const REPORT_BOX = { x: 176, y: 480 };
+export const REPORT_SPOT = { x: 222, y: 488 };
+/** Walking speed in px/s. */
+export const SPEED = 90;
+
+export function randomLoungeSpot(rng: () => number = Math.random) {
   return {
-    x: LOUNGE.x0 + Math.random() * (LOUNGE.x1 - LOUNGE.x0),
-    y: LOUNGE.y0 + Math.random() * (LOUNGE.y1 - LOUNGE.y0),
+    x: LOUNGE.x0 + rng() * (LOUNGE.x1 - LOUNGE.x0),
+    y: LOUNGE.y0 + rng() * (LOUNGE.y1 - LOUNGE.y0),
   };
+}
+
+export function inLounge(p: { x: number; y: number }): boolean {
+  return p.x >= LOUNGE.x0 && p.x <= LOUNGE.x1 && p.y >= LOUNGE.y0 && p.y <= LOUNGE.y1;
 }

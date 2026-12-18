@@ -1,88 +1,43 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { theme as getTheme } from "@/features/office";
 import { Avatar, roleEmoji, type Employee } from "@/features/staff";
 import type { Approval, Bubble } from "@/features/work";
-import { DESKS, DOOR, H, SEAT, TILE, W, WALL, randomLoungeSpot } from "../model/layout";
+import { type ActorView, useDirector } from "../hooks/useDirector";
+import { askBubble, pickBubble } from "../model/choreography";
+import { DESKS, DOOR, H, REPORT_BOX, TILE, W, WALL } from "../model/layout";
 
-/* ---------- one walking character ---------- */
+/* ---------- one character (the director in useDirector moves it; this only draws) ---------- */
 
 function Walker({
-  emp,
+  actor,
   bubble: workBubble,
   asking,
   selected,
   onClick,
 }: {
-  emp: Employee;
+  actor: ActorView;
   bubble?: Bubble;
-  /** An approval request waiting for the owner: hand up, ❗, and the question as the bubble. */
+  /** An approval request waiting for the owner: hand up, ❗, and a short bubble. */
   asking?: Approval;
   selected: boolean;
   onClick: () => void;
 }) {
+  const { emp, pos, dur, walking, facingLeft, pose, leaving, drop } = actor;
+  // what is really going on comes first: a question, then work bubbles, then the scene's own bubble.
   // short on purpose: neighbours' bubbles must not cover each other; the request itself is in the panel
-  const bubble: Bubble | undefined = asking ? { text: "🙋 확인해 주세요!", tone: "ask" } : workBubble;
-  const [pos, setPos] = useState(DOOR);
-  const [dur, setDur] = useState(0);
-  const [walking, setWalking] = useState(false);
-  const [facingLeft, setFacingLeft] = useState(false);
-  const posRef = useRef(pos);
-  const working = emp.status === "working";
-
-  function walkTo(target: { x: number; y: number }) {
-    const from = posRef.current;
-    const dist = Math.hypot(target.x - from.x, target.y - from.y);
-    if (dist < 2) return 0;
-    const ms = (dist / 90) * 1000; // 90 px/s
-    setFacingLeft(target.x < from.x);
-    setDur(ms);
-    setWalking(true);
-    setPos(target);
-    posRef.current = target;
-    return ms;
-  }
-
-  // Working → go sit at the desk. Otherwise wander around the lounge.
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    let alive = true;
-    const arrive = (ms: number, then?: () => void) => {
-      timer = setTimeout(() => {
-        if (!alive) return;
-        setWalking(false);
-        then?.();
-      }, ms);
-    };
-    if (working) {
-      arrive(walkTo(SEAT(emp.desk)));
-    } else {
-      const wander = () => {
-        const ms = walkTo(randomLoungeSpot());
-        arrive(ms, () => {
-          timer = setTimeout(wander, 2500 + Math.random() * 5000);
-        });
-      };
-      // first stroll in from the door after a small random delay
-      timer = setTimeout(wander, 300 + Math.random() * 1200);
-    }
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-    };
-  }, [working, emp.desk]);
-
-  // asking: stand up at the desk with a hand raised, in front of it so the hand shows
-  const seated = working && !walking && !asking;
+  const bubble = pickBubble(asking ? askBubble(actor.asking ?? "fresh") : undefined, workBubble, actor.bubble);
+  const seated = pose === "typing" && !walking;
   return (
     <div
-      className="absolute cursor-pointer"
+      className={`absolute ${leaving ? "pointer-events-none" : "cursor-pointer"}`}
       style={{
         left: pos.x,
         top: pos.y,
         transform: "translate(-50%, -100%)",
-        transition: `left ${dur}ms linear, top ${dur}ms linear`,
+        // "none" (not 0ms) when there is no walk: only that cancels a transition already running (less motion)
+        transition: dur > 0 ? `left ${dur}ms linear, top ${dur}ms linear` : "none",
         // characters behind a desk (seated) must render under it
         zIndex: seated ? Math.round(pos.y) : Math.round(pos.y) + 60,
       }}
@@ -108,6 +63,17 @@ function Walker({
           <span className="absolute -bottom-[7px] left-1/2 h-3 w-3 -translate-x-1/2 rotate-45 border-b-2 border-r-2 border-inherit bg-inherit" />
         </div>
       )}
+      {drop !== undefined && (
+        // the report goes into the box (the box is on the side the character faces)
+        <span
+          key={drop}
+          className="paper-drop absolute top-1/3 text-base"
+          style={{ [facingLeft ? "right" : "left"]: "100%" }}
+          aria-hidden
+        >
+          📄
+        </span>
+      )}
       {asking && (
         <div
           className="ask-mark absolute bottom-full left-1/2 mb-0.5 flex h-6 w-6 items-center justify-center rounded-full bg-[#ffb020] font-display text-sm text-white shadow-[0_2px_0_#d88a00]"
@@ -127,7 +93,7 @@ function Walker({
           size={44}
           walking={walking}
           typing={seated}
-          raising={!!asking && !walking}
+          raising={pose === "raising" && !walking}
           sad={emp.status === "error"}
         />
       </div>
@@ -176,6 +142,21 @@ function Desk({ x, y, on, owner, accent }: { x: number; y: number; on: boolean; 
   );
 }
 
+/** 📥 where employees drop their reports when a task ends (decoration: nothing to click). */
+function ReportBox() {
+  return (
+    <div
+      className="absolute flex flex-col items-center"
+      style={{ left: REPORT_BOX.x - 22, top: REPORT_BOX.y - 40, width: 44, zIndex: REPORT_BOX.y }}
+      aria-hidden
+    >
+      <div className="h-[6px] w-8 rounded-t-md bg-[#5c5670]" />
+      <div className="flex h-[30px] w-11 items-center justify-center rounded-lg bg-[#ffcf8a] text-base shadow-[0_3px_0_#e8a95c]">📥</div>
+      <div className="mt-0.5 rounded bg-white/80 px-1 text-[9px] leading-3 text-[#a98058]">보고함</div>
+    </div>
+  );
+}
+
 function Lounge() {
   return (
     <>
@@ -213,6 +194,7 @@ export function OfficeMap({
   employees,
   bubbles,
   asking,
+  lessMotion = false,
   selectedId,
   onSelect,
 }: {
@@ -222,6 +204,8 @@ export function OfficeMap({
   bubbles: Record<number, Bubble | undefined>;
   /** The first open approval request of each employee, by employee id. */
   asking: Map<number, Approval>;
+  /** "연출 줄이기": no walking about or small talk, bubbles only */
+  lessMotion?: boolean;
   selectedId: number | null;
   onSelect: (id: number | null) => void;
 }) {
@@ -244,12 +228,15 @@ export function OfficeMap({
   }, []);
 
   const byDesk = new Map(employees.map((e) => [e.desk, e]));
+  const cast = useDirector(employees, asking, lessMotion);
 
   return (
     <div ref={wrap} className="w-full">
       <div style={{ height: H * scale, width: W * scale }} className="relative mx-auto">
         <div
-          className="absolute left-0 top-0 origin-top-left overflow-hidden rounded-[28px] border-[6px] shadow-[0_8px_0_rgba(0,0,0,0.08)]"
+          className={`absolute left-0 top-0 origin-top-left overflow-hidden rounded-[28px] border-[6px] shadow-[0_8px_0_rgba(0,0,0,0.08)] ${
+            lessMotion ? "less-motion" : ""
+          }`}
           style={{ width: W, height: H, transform: `scale(${scale})`, borderColor: t.wall }}
           onClick={(e) => e.target === e.currentTarget && onSelect(null)}
         >
@@ -281,15 +268,16 @@ export function OfficeMap({
             <Desk key={i} {...d} owner={byDesk.get(i)} on={byDesk.get(i)?.status === "working"} accent={t.accent} />
           ))}
           <Lounge />
+          <ReportBox />
           {/* people */}
-          {employees.map((e) => (
+          {cast.map((a) => (
             <Walker
-              key={e.id}
-              emp={e}
-              bubble={bubbles[e.id]}
-              asking={asking.get(e.id)}
-              selected={selectedId === e.id}
-              onClick={() => onSelect(e.id)}
+              key={a.emp.id}
+              actor={a}
+              bubble={bubbles[a.emp.id]}
+              asking={asking.get(a.emp.id)}
+              selected={selectedId === a.emp.id}
+              onClick={() => onSelect(a.emp.id)}
             />
           ))}
           {employees.length === 0 && (
