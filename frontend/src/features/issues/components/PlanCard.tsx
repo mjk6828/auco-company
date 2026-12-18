@@ -31,10 +31,15 @@ export function PlanCard({
   const [dirty, setDirty] = useState(false);
   // the plan the owner is looking at; ▶ 진행 runs only that one (the server refuses a plan changed since)
   const [seenKey, setSeenKey] = useState(issue.plan!.key);
-  if (!dirty && issue.plan && issue.plan.key !== seenKey) {
-    // a new plan arrived (edited elsewhere) and nothing here was touched: show it instead of the old one
-    setSeenKey(issue.plan.key);
-    setDraft(issue.plan);
+  // the server's plan this card last took in; it can lag behind our own save until the live message arrives
+  const [syncedKey, setSyncedKey] = useState(issue.plan!.key);
+  if (issue.plan && issue.plan.key !== syncedKey) {
+    setSyncedKey(issue.plan.key);
+    if (!dirty) {
+      // a new plan arrived (another meeting turn, edited elsewhere) and nothing here was touched: show that one
+      setSeenKey(issue.plan.key);
+      setDraft(issue.plan);
+    }
   }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,16 +56,15 @@ export function PlanCard({
     setBusy(true);
     setError(null);
     try {
-      let current = issue;
       let key = seenKey;
       if (dirty) {
-        current = await issuesApi.revisePlan(issue.id, draft);
-        key = current.plan!.key;
+        const saved = await issuesApi.revisePlan(issue.id, draft);
+        key = saved.plan!.key;
         setSeenKey(key);
         setDirty(false);
+        onChanged(saved); // the board shows the saved plan now, even if 진행 below fails
       }
-      if (approve) current = await issuesApi.approve(issue.id, key);
-      onChanged(current);
+      if (approve) onChanged(await issuesApi.approve(issue.id, key));
     } catch (err) {
       setError((err as Error).message);
     } finally {
