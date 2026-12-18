@@ -4,9 +4,7 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import inspect
-
-from .shared.infrastructure.db import engine
+from sqlalchemy import Engine, inspect
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 # Schema that databases made before Alembic (create_all) already have.
@@ -20,7 +18,7 @@ def _config() -> Config:
     return cfg
 
 
-def upgrade_db() -> None:
+def upgrade_db(engine: Engine) -> None:
     cfg = _config()
     with engine.begin() as conn:
         cfg.attributes["connection"] = conn

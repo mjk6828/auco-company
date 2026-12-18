@@ -6,7 +6,7 @@ from typing import Optional
 from sqlmodel import Field, SQLModel, select
 
 from ...shared.domain import utcnow
-from ...shared.infrastructure.db import session
+from ...shared.infrastructure.db import Database
 from ..domain.office import Office, WorkDir
 
 
@@ -25,17 +25,20 @@ def _to_domain(row: OfficeRow) -> Office:
 
 
 class SqlOfficeRepository:
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
     def get(self, office_id: int) -> Optional[Office]:
-        with session() as s:
+        with self.db.session() as s:
             row = s.get(OfficeRow, office_id)
             return _to_domain(row) if row else None
 
     def list(self) -> list[Office]:
-        with session() as s:
+        with self.db.session() as s:
             return [_to_domain(r) for r in s.exec(select(OfficeRow).order_by(OfficeRow.id)).all()]
 
     def add(self, office: Office) -> Office:
-        with session() as s:
+        with self.db.session() as s:
             row = OfficeRow(name=office.name, workdir=office.workdir.path, theme=office.theme, created_at=office.created_at)
             s.add(row)
             s.commit()
@@ -43,7 +46,7 @@ class SqlOfficeRepository:
             return office
 
     def save(self, office: Office) -> None:
-        with session() as s:
+        with self.db.session() as s:
             row = s.get(OfficeRow, office.id)
             if row is None:
                 return
@@ -52,7 +55,7 @@ class SqlOfficeRepository:
             s.commit()
 
     def delete(self, office_id: int) -> None:
-        with session() as s:
+        with self.db.session() as s:
             row = s.get(OfficeRow, office_id)
             if row:
                 s.delete(row)

@@ -6,7 +6,7 @@ from typing import Optional
 from sqlmodel import Field, SQLModel, select
 
 from ...shared.domain import utcnow
-from ...shared.infrastructure.db import session
+from ...shared.infrastructure.db import Database
 from ..domain.employee import AvatarLook, Employee, PermissionMode, Status
 
 
@@ -57,22 +57,25 @@ def _write(r: EmployeeRow, e: Employee) -> None:
 
 
 class SqlEmployeeRepository:
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
     def get(self, employee_id: int) -> Optional[Employee]:
-        with session() as s:
+        with self.db.session() as s:
             r = s.get(EmployeeRow, employee_id)
             return _to_domain(r) if r else None
 
     def list_by_office(self, office_id: int) -> list[Employee]:
-        with session() as s:
+        with self.db.session() as s:
             q = select(EmployeeRow).where(EmployeeRow.office_id == office_id).order_by(EmployeeRow.desk)
             return [_to_domain(r) for r in s.exec(q).all()]
 
     def list_all(self) -> list[Employee]:
-        with session() as s:
+        with self.db.session() as s:
             return [_to_domain(r) for r in s.exec(select(EmployeeRow)).all()]
 
     def add(self, employee: Employee) -> Employee:
-        with session() as s:
+        with self.db.session() as s:
             r = EmployeeRow(name=employee.name, role=employee.role, office_id=employee.office_id, created_at=employee.created_at)
             _write(r, employee)
             s.add(r)
@@ -81,7 +84,7 @@ class SqlEmployeeRepository:
             return employee
 
     def save(self, employee: Employee) -> None:
-        with session() as s:
+        with self.db.session() as s:
             r = s.get(EmployeeRow, employee.id)
             if r is None:
                 return
@@ -90,7 +93,7 @@ class SqlEmployeeRepository:
             s.commit()
 
     def delete(self, employee_id: int) -> None:
-        with session() as s:
+        with self.db.session() as s:
             r = s.get(EmployeeRow, employee_id)
             if r:
                 s.delete(r)

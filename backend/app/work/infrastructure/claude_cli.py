@@ -60,8 +60,8 @@ def _outputs(msg: dict[str, Any]) -> list[AgentOutput]:
 
 
 class ClaudeCliRunner:
-    def __init__(self, binary: Optional[str] = None) -> None:
-        self.binary = binary or os.environ.get("AUTOCO_CLAUDE_BIN", "claude")
+    def __init__(self, binary: str = "claude") -> None:
+        self.binary = binary
         self._procs: dict[int, asyncio.subprocess.Process] = {}
 
     def _path(self) -> Optional[str]:

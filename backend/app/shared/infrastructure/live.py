@@ -30,5 +30,3 @@ class Hub:
         for ws in dead:
             self.disconnect(ws)
 
-
-hub = Hub()

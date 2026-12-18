@@ -1,11 +1,15 @@
-"""Alembic environment: uses the app's own engine and table metadata."""
+"""Alembic environment: uses the app's table metadata.
+
+The app passes its own connection at startup; the `alembic` command line uses the data folder
+from AUTOCO_DATA_DIR (default backend/data), the same way the app reads it."""
 
 from logging.config import fileConfig
 
 from alembic import context
 from sqlmodel import SQLModel
 
-from app.shared.infrastructure.db import engine
+from app.settings import Settings
+from app.shared.infrastructure.db import Database
 from app.tables import import_all_tables
 
 config = context.config
@@ -16,9 +20,13 @@ import_all_tables()
 target_metadata = SQLModel.metadata
 
 
+def _engine():  # type: ignore[no-untyped-def]
+    return Database(Settings.from_env().data_dir).engine
+
+
 def run_migrations_offline() -> None:
     context.configure(
-        url=str(engine.url),
+        url=str(_engine().url),
         target_metadata=target_metadata,
         literal_binds=True,
         render_as_batch=True,  # SQLite can't ALTER most things in place
@@ -33,7 +41,7 @@ def run_migrations_online() -> None:
     if connection is not None:  # called from the app at startup
         _run(connection)
         return
-    with engine.connect() as conn:
+    with _engine().connect() as conn:
         _run(conn)
 
 

@@ -30,8 +30,10 @@ app/
 │  ├─ infrastructure/          SQLModel 테이블과 저장소 구현, claude CLI 어댑터, WebSocket 발행
 │  └─ interface/               FastAPI 라우터, 요청/응답 스키마, 도메인 오류를 HTTP로 변환
 ├─ shared/                     공용 커널: domain.py(오류·DomainEvent·utcnow·iso), events.py(EventBus),
-│                              infrastructure/(db, WebSocket hub), interface/(오류→HTTP, /ws)
-├─ main.py                     조립 지점(composition root): 객체 생성, 컨텍스트 간 반응 연결, 라우터 등록, lifespan
+│                              infrastructure/(Database, WebSocket Hub), interface/(오류→HTTP, /ws)
+├─ settings.py                 Settings(data_dir, claude_bin, cors_regex). 환경 변수는 Settings.from_env()에서만 읽는다
+├─ main.py                     조립 지점: create_app(settings)가 객체 생성, 컨텍스트 간 반응 연결, 라우터 등록, lifespan.
+│                              uvicorn용 `app = create_app()`은 환경 변수로 만든다
 ├─ tables.py                   모든 컨텍스트의 테이블 등록 (Alembic용, main.py처럼 전 컨텍스트를 알아도 됨)
 └─ migrate.py                  시작 시 Alembic upgrade
 migrations/                    Alembic env.py와 versions/000N_*.py
@@ -51,6 +53,7 @@ migrations/                    Alembic env.py와 versions/000N_*.py
 - 다른 컨텍스트의 기능이 필요하면 자기 domain에 포트를 두고(예: work의 `MemberDirectory`), 자기 infrastructure의 어댑터가 상대 컨텍스트의 **application** 유스케이스를 호출해 구현한다(예: `MemberDirectoryAdapter` → `staff.GetEmployee`). 다른 컨텍스트의 domain·infrastructure·interface를 import하지 않는다.
 - 컨텍스트 간 반응(OfficeClosed → 직원 해산 → 업무 삭제, TaskStarted/Finished → 직원 상태, AgentSessionSeen → 세션 기억)은 **main.py에서만** 이벤트 버스에 연결한다. 컨텍스트끼리 서로의 이벤트를 직접 구독하지 않는다.
 - 실시간 전송은 각 컨텍스트의 `infrastructure/live.py`가 자기 도메인 이벤트를 받아 hub로 보낸다.
+- **모듈 전역 상태를 두지 않는다.** DB(`Database`), `Hub`, `EventBus`, 큐, 러너는 `create_app` 안에서 만들어 생성자로 넘긴다. 환경 변수는 `Settings.from_env()` 밖에서 읽지 않는다. 테스트가 앱을 여러 개 만들어 서로 격리하기 위해서다.
 - 테스트(도입 시): domain은 DB 없이 단위 테스트한다. application은 메모리 저장소와 가짜 `AgentRunner`로 테스트한다. 실제 claude CLI는 부르지 않는다.
 
 ## 런타임 규칙 (claude CLI · 실시간)
