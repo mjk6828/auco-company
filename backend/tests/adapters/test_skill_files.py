@@ -133,3 +133,66 @@ def test_catalog_survives_a_missing_or_broken_home(tmp_path: Path):
     assert ClaudeHomeSkillCatalog(home).list() == []
     with pytest.raises(NotFound):
         ClaudeHomeSkillCatalog(home).load("user/../../etc")
+
+
+# ---------- review 1 ----------
+
+
+def test_verify_notices_a_link_added_after_review(tmp_path: Path):
+    store = FileSkillStore(tmp_path / "skills")
+    b = Bundle.build([BundleFile("SKILL.md", b"---\nname: x\n---\nB\n")], "x")
+    store.put(1, b)
+    (tmp_path / "skills" / "1" / b.content_hash[:12] / "run.sh").symlink_to("/etc/passwd")
+    assert not store.verify(1, b.content_hash)
+    with pytest.raises(Invalid):
+        store.files(1, b.content_hash)
+
+
+def test_put_never_trusts_a_folder_already_there(tmp_path: Path):
+    store = FileSkillStore(tmp_path / "skills")
+    b = Bundle.build([BundleFile("SKILL.md", b"---\nname: x\n---\nB\n")], "x")
+    stale = tmp_path / "skills" / "1" / b.content_hash[:12]
+    stale.mkdir(parents=True)
+    (stale / "SKILL.md").write_text("left behind by someone else")
+    store.put(1, b)
+    assert store.verify(1, b.content_hash)
+
+
+def test_remove_reports_a_failure(tmp_path: Path):
+    store = FileSkillStore(tmp_path / "skills")
+    store.put(1, Bundle.build([BundleFile("SKILL.md", b"x")], "x"))
+    (tmp_path / "skills").chmod(0o555)
+    try:
+        with pytest.raises(Invalid, match="지울 수 없어요"):
+            store.remove(1)
+    finally:
+        (tmp_path / "skills").chmod(0o755)
+
+
+def test_a_plugin_that_is_a_skill_leaves_its_plugin_parts_behind(tmp_path: Path):
+    home = tmp_path / ".claude"
+    root = skill_dir(
+        home / "plugins" / "cache" / "m" / "p" / "v1",
+        "p",
+        extra={"hooks/hooks.json": b"{}", "commands/c.md": b"c", "scripts/run.py": b"print()"},
+    )
+    _install(home, {"p@m": [{"installPath": str(root)}]})
+    _, files = ClaudeHomeSkillCatalog(home).load("plugin/p@m/v1")
+    assert sorted(f.path for f in files) == ["SKILL.md", "scripts/run.py"]
+
+
+def test_relative_install_paths_are_ignored(tmp_path: Path, monkeypatch):
+    home = tmp_path / ".claude"
+    skill_dir(home / "plugins" / "cache" / "p", "p")
+    _install(home, {"p@m": [{"installPath": "cache/p"}]})
+    monkeypatch.chdir(home / "plugins")
+    assert ClaudeHomeSkillCatalog(home).list() == []
+
+
+def test_a_long_non_ascii_skill_md_still_shows_its_name(tmp_path: Path):
+    home = tmp_path / ".claude"
+    d = home / "skills" / "big"
+    d.mkdir(parents=True)
+    (d / "SKILL.md").write_text("---\nname: 기획\ndescription: 설명\n---\n" + "가나다라\n" * 9000)
+    [s] = ClaudeHomeSkillCatalog(home).list()
+    assert (s.name, s.description) == ("기획", "설명")

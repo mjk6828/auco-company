@@ -13,6 +13,7 @@ from ..domain.skill import Skill, SkillSource, SkillStatus, SourceKind
 
 class SkillRow(SQLModel, table=True):
     __tablename__ = "skill"
+    __table_args__ = {"sqlite_autoincrement": True}  # a removed skill's number is never handed out again
 
     id: Optional[int] = Field(default=None, primary_key=True)
     slug: str = Field(unique=True)

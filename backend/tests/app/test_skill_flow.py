@@ -79,3 +79,35 @@ def test_a_bad_skill_is_skipped_not_half_added(api, tmp_path: Path, data_dir: Pa
     res = api.call("POST", "/api/skills/import-local", json={"keys": ["user/bad"]})
     assert res["added"] == [] and "UTF-8" in res["skipped"][0]["reason"]
     assert api.call("GET", "/api/skills") == []
+
+
+def test_ids_are_never_reused(api, tmp_path: Path):
+    home = _home(tmp_path)
+    skill_dir(home / "skills" / "a", "a")
+    skill_dir(home / "skills" / "b", "b")
+    first = api.call("POST", "/api/skills/import-local", json={"keys": ["user/a"]})["added"][0]
+    api.call("DELETE", f"/api/skills/{first['id']}", 204)
+    second = api.call("POST", "/api/skills/import-local", json={"keys": ["user/b"]})["added"][0]
+    assert second["id"] != first["id"]
+
+
+def test_a_store_that_cannot_write_gives_a_korean_error_and_no_row(api, tmp_path: Path, data_dir: Path):
+    home = _home(tmp_path)
+    skill_dir(home / "skills" / "a", "a")
+    (data_dir / "skills").mkdir(parents=True, exist_ok=True)
+    (data_dir / "skills").chmod(0o555)
+    try:
+        res = api.call("POST", "/api/skills/import-local", json={"keys": ["user/a"]})
+    finally:
+        (data_dir / "skills").chmod(0o755)
+    assert res["added"] == [] and "저장할 수 없어요" in res["skipped"][0]["reason"]
+    assert api.call("GET", "/api/skills") == []
+
+
+def test_the_stored_skill_md_carries_the_slug(api, tmp_path: Path):
+    home = _home(tmp_path)
+    skill_dir(home / "skills" / "a", "Big Plan")
+    added = api.call("POST", "/api/skills/import-local", json={"keys": ["user/a"]})["added"][0]
+    assert (added["slug"], added["name"]) == ("big-plan", "Big Plan")
+    md = api.call("GET", f"/api/skills/{added['id']}")["skill_md"]
+    assert md.startswith('---\nname: "big-plan"\n')

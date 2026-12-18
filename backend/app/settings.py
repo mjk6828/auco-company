@@ -28,5 +28,5 @@ class Settings:
             claude_bin=os.environ.get("AUTOCO_CLAUDE_BIN", "claude"),
             cors_regex=os.environ.get("AUTOCO_CORS_REGEX", DEFAULT_CORS),
             mcp_url=os.environ.get("AUTOCO_MCP_URL", DEFAULT_MCP_URL),
-            claude_home=Path(os.environ.get("AUTOCO_CLAUDE_HOME", DEFAULT_CLAUDE_HOME)),
+            claude_home=Path(os.environ.get("AUTOCO_CLAUDE_HOME", DEFAULT_CLAUDE_HOME)).expanduser(),
         )

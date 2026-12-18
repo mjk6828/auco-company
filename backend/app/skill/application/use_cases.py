@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -135,16 +136,26 @@ class AddBundle:
 
     async def __call__(self, bundle: Bundle, source: SkillSource) -> Skill:
         slug = unique_slug(slugify(bundle.doc.name), self.repo.slugs())
+        bundle = bundle.named(slug)  # claude knows it as auco-skills:<slug>
         skill = self.repo.add(Skill.bring_in(bundle, slug, source))
         assert skill.id is not None
         try:
-            self.store.put(skill.id, bundle)
-        except BaseException:
+            await asyncio.to_thread(self._write, skill.id, bundle)
+        except BaseException as e:
             self.repo.delete(skill.id)  # no row without its files
-            self.store.remove(skill.id)
+            try:
+                self.store.remove(skill.id)
+            except DomainError:
+                pass
+            if isinstance(e, OSError):
+                raise Invalid("스킬 파일을 저장할 수 없어요. 데이터 폴더 권한을 확인해 주세요.") from e
             raise
         await self.bus.publish(SkillChanged(skill=skill))
         return skill
+
+    def _write(self, skill_id: int, bundle: Bundle) -> None:
+        self.store.remove(skill_id)  # a fresh id never inherits files left behind under the same number
+        self.store.put(skill_id, bundle)
 
 
 class ImportLocalSkills:
@@ -159,12 +170,12 @@ class ImportLocalSkills:
         result = ImportResult()
         for key in dict.fromkeys(keys):  # same key twice: once
             try:
-                local, files = self.catalog.load(key)
+                local, files = await asyncio.to_thread(self.catalog.load, key)  # file reads off the event loop
                 if self.repo.find_by_source(SourceKind.LOCAL, local.location) is not None:
                     result.skipped.append(Skipped(key, "이미 보관함에 있어요."))
                     continue
                 folder = local.location.rstrip("/").rsplit("/", 1)[-1]
-                bundle = Bundle.build(files, folder)
+                bundle = await asyncio.to_thread(Bundle.build, files, folder)
                 skill = await self.add(bundle, SkillSource(SourceKind.LOCAL, local.location))
                 result.added.append(to_view(skill))
             except DomainError as e:
@@ -208,6 +219,6 @@ class RemoveSkill:
 
     async def __call__(self, skill_id: int) -> None:
         _get(self.repo, skill_id)
+        self.store.remove(skill_id)  # files first: if that fails the skill stays listed, not half gone
         self.repo.delete(skill_id)
-        self.store.remove(skill_id)
         await self.bus.publish(SkillRemoved(skill_id=skill_id))
