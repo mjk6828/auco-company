@@ -50,12 +50,13 @@
 지금은 `Walker` 컴포넌트가 자기 위치를 들고 혼자 움직인다. 잡담처럼 두 사람이 서로의 위치를 알아야 하는 연출이 생기므로, 위치와 대본을 한 곳(감독)에서 관리한다.
 
 - `model/choreography.ts` — **대본** 타입과 순수 함수.
-  - `Step`: `walk(to)`, `say(bubble, ms)`, `face(left|right|point)`, `pose(raising|typing|sad|wave)`, `wait(ms)`, `exit`
+  - `Step`: `walk(to)`, `wait(ms)`(이 둘만 시간이 걸림), `say(bubble, ms)`, `face(toward 점)`, `pose(stand|typing|raising)`, `drop`(보고서 넣기), `exit`. 시무룩은 직원 상태(`error`)로 그리고, 손 흔들기는 `raising` 자세를 쓴다.
   - `Script`: `{ kind, priority, steps }`. `kind`는 `leave`·`ask`·`work`·`report`·`arrive`·`wave`·`chat`·`stroll`
   - `scriptFor(state, event)`: 직원 상태와 일어난 일로 대본을 만든다(보고, 들어오기, 나가기, 손 흔들기).
   - `pickChat(actors, now, rng, recent)`: 잡담할 쌍과 만날 위치를 고른다(둘 다 쉬는 중·라운지·대본 없음, 최근 1분 안에 같은 쌍 아님).
-  - `resolve(current, next)`: 우선순위로 대본을 바꿀지 정한다.
-  - `askingStage(approval, now)`: 승인 대기 단계(`fresh`·`turned`·`long`).
+  - `shouldReplace(current, next, base)`: 우선순위로 대본을 바꿀지 정한다. 우선순위는 나가기 7 > 질문 6 > 일 5 > 보고 4 > 손 흔들기 3 > 잡담 2 > 산책 1. 지금 상태(`base`)와 맞지 않는 질문·일 대본(끝난 일, 답한 질문)은 무엇에든 자리를 내준다. 같은 종류는 바꾼다(질문 단계가 넘어감, 두 번째 보고). 감독은 상태가 바뀔 때만 기본 대본을 다시 내므로 산책이 메시지마다 다시 시작되지 않는다.
+  - `askingStage(createdAt, now)`: 승인 대기 단계(`fresh`·`turned`·`long`). 그 순간의 값이라 감독이 5초마다 다시 보고, 단계가 넘어가면 질문 대본을 다시 낸다.
+  - 잡담 후보는 라운지에서 쉬며 **걷고 있지 않은** 직원만(위치가 실제 위치여야 도착 시각이 맞음).
   - `rng`와 `now`는 인자로 받는다(테스트에서 고정).
 - `hooks/useDirector.ts` — 직원마다 지금 대본, 단계 번호, 위치를 들고, 타이머로 단계를 진행한다. 실시간 메시지(`task`, `employee`, `employee_removed`)와 승인 목록을 받아 `scriptFor`를 부른다. 떠나는 직원은 걸어 나갈 때까지 목록에 잠시 남긴다.
 - `components/OfficeMap.tsx` — `Walker`는 위치·걷기 시간·방향·자세·말풍선을 받아 그리기만 한다. 보고함 가구(`ReportBox`)를 문 옆에 더한다.

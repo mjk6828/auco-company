@@ -1,5 +1,6 @@
 // Scripts for the office floor: who walks where and says what, as plain data.
 // Only things that really happened are acted out; small talk is emoji-only decoration (docs/specs/2026-12-19-office-life.md).
+import type { EmployeeStatus } from "@/features/staff";
 import type { Bubble } from "@/features/work";
 import { DOOR, LOUNGE, REPORT_BOX, REPORT_SPOT, SEAT, SPEED, inLounge, randomLoungeSpot } from "./layout";
 
@@ -25,21 +26,30 @@ export type Script = {
   with?: number;
 };
 
-/** Higher wins: real state (leaving, a question, work) always beats decoration. */
+/** Higher wins: real state (leaving, a question, work) always beats decoration; a report is not cut off by a wave. */
 export const PRIORITY: Record<ScriptKind, number> = {
-  leave: 6,
-  ask: 5,
-  work: 4,
-  report: 3,
+  leave: 7,
+  ask: 6,
+  work: 5,
+  report: 4,
   wave: 3,
   chat: 2,
   stroll: 1,
 };
 
-/** Should `next` take over from what the character is doing now? */
-export function shouldReplace(current: Script | undefined, next: Script): boolean {
+/** The scripts that show a standing state (see baseKind); the others are one-off scenes. */
+export const BASE_KINDS: readonly ScriptKind[] = ["ask", "work", "stroll"];
+
+/**
+ * Should `next` take over from what the character is doing now? `base` is the standing state right now:
+ * a question or work script whose state has ended is stale and gives way to anything.
+ * Same kind replaces (a later question stage, a second report): the director re-issues a base script only when
+ * the standing state changes, so a stroll or work is not restarted on every message.
+ */
+export function shouldReplace(current: Script | undefined, next: Script, base?: ScriptKind): boolean {
   if (!current) return true;
   if (current.kind === "leave") return false; // walking out is always finished
+  if (base && BASE_KINDS.includes(current.kind) && current.kind !== base) return true;
   return PRIORITY[next.kind] >= PRIORITY[current.kind];
 }
 
@@ -51,7 +61,10 @@ export function walkMs(from: Point, to: Point): number {
 
 export type AskStage = "fresh" | "turned" | "long";
 
-/** How long a question has waited: after a minute the employee turns to the door (the owner), after three they say so. */
+/**
+ * How long a question has waited: after a minute the employee turns to the door (the owner), after three they say so.
+ * A snapshot: the director re-checks it now and then and re-issues the ask script when the stage moves on.
+ */
 export function askingStage(createdAt: number, now: number): AskStage {
   const s = (now - createdAt) / 1000;
   return s >= 180 ? "long" : s >= 60 ? "turned" : "fresh";
@@ -63,7 +76,7 @@ export function askBubble(stage: AskStage): Bubble {
     : { text: "🙋 확인해 주세요!", tone: "ask" };
 }
 
-export type Standing = { status: string; desk: number; asking?: AskStage };
+export type Standing = { status: EmployeeStatus; desk: number; asking?: AskStage };
 
 export function baseKind(s: Standing): "ask" | "work" | "stroll" {
   return s.asking ? "ask" : s.status === "working" ? "work" : "stroll";
@@ -104,11 +117,12 @@ export function strollScript(rng: () => number = Math.random, first = false): Sc
 /* ---------- one-off scenes for things that happened ---------- */
 
 /** A task ended. Off to the report box, unless the next task already started: then just a ✅ at the desk. */
-export function reportScene(outcome: "done" | "failed", stillWorking: boolean): Script | Bubble {
+export function reportScene(outcome: "done" | "failed", stillWorking: boolean): { desk: Bubble } | { script: Script } {
   const bubble: Bubble =
     outcome === "done" ? { text: "✅ 끝났어요!", tone: "done" } : { text: "😥 잘 안 됐어요…", tone: "error" };
-  if (stillWorking) return bubble;
+  if (stillWorking) return { desk: bubble };
   return {
+    script: {
     kind: "report",
     steps: [
       { do: "pose", pose: "stand" },
@@ -118,6 +132,7 @@ export function reportScene(outcome: "done" | "failed", stillWorking: boolean): 
       { do: "drop" },
       { do: "wait", ms: 2600 },
     ],
+    },
   };
 }
 
@@ -157,7 +172,8 @@ export const CHAT_GAP_MS = 60_000;
 /** Apart this far, side by side, when they meet. */
 const CHAT_SPACING = 30;
 
-export type Actor = { id: number; pos: Point; kind?: ScriptKind; roleEmoji: string };
+/** `pos` must be where the character really is: someone still walking (CSS transition) is not a candidate. */
+export type Actor = { id: number; pos: Point; kind?: ScriptKind; walking?: boolean; roleEmoji: string };
 export type Chat = { a: number; b: number; scripts: Record<number, Script> };
 
 const pairKey = (a: number, b: number) => (a < b ? `${a}-${b}` : `${b}-${a}`);
@@ -168,7 +184,7 @@ const pairKey = (a: number, b: number) => (a < b ? `${a}-${b}` : `${b}-${a}`);
  */
 export function pickChat(actors: Actor[], now: number, rng: () => number, recent: Map<string, number>): Chat | null {
   if (actors.some((a) => a.kind === "chat")) return null;
-  const free = actors.filter((a) => a.kind === "stroll" && inLounge(a.pos));
+  const free = actors.filter((a) => a.kind === "stroll" && !a.walking && inLounge(a.pos));
   const pairs: [Actor, Actor][] = [];
   for (let i = 0; i < free.length; i++)
     for (let j = i + 1; j < free.length; j++) {
@@ -185,9 +201,11 @@ export function chatKey(c: Pick<Chat, "a" | "b">): string {
 }
 
 function chatScripts(a: Actor, b: Actor, rng: () => number): Record<number, Script> {
-  // meet halfway, kept inside the lounge
+  // meet halfway, kept inside the lounge (in its middle if it is too narrow for two side by side)
+  const lo = LOUNGE.x0 + CHAT_SPACING;
+  const hi = LOUNGE.x1 - CHAT_SPACING;
   const mid = {
-    x: Math.min(Math.max((a.pos.x + b.pos.x) / 2, LOUNGE.x0 + CHAT_SPACING), LOUNGE.x1 - CHAT_SPACING),
+    x: lo <= hi ? Math.min(Math.max((a.pos.x + b.pos.x) / 2, lo), hi) : (LOUNGE.x0 + LOUNGE.x1) / 2,
     y: Math.min(Math.max((a.pos.y + b.pos.y) / 2, LOUNGE.y0), LOUNGE.y1),
   };
   const left = a.pos.x <= b.pos.x;
@@ -204,22 +222,22 @@ function chatScripts(a: Actor, b: Actor, rng: () => number): Record<number, Scri
   const lines = (first: boolean): Step[] => {
     const out: Step[] = [];
     for (let t = 0; t < turns; t++) {
-      const mine = (t % 2 === 0) === first;
-      out.push(mine ? { do: "say", bubble: { text: pick(), tone: "work" }, ms: TURN - 100 } : { do: "wait", ms: 0 });
+      if ((t % 2 === 0) === first) out.push({ do: "say", bubble: { text: pick(), tone: "work" }, ms: TURN - 100 });
       out.push({ do: "wait", ms: TURN });
     }
-    return out.filter((s) => !(s.do === "wait" && s.ms === 0));
+    return out;
   };
+  const noEmptyWaits = (steps: Step[]) => steps.filter((s) => !(s.do === "wait" && s.ms <= 0));
   return {
     [a.id]: {
       kind: "chat",
       with: b.id,
-      steps: [{ do: "walk", to: spotA }, { do: "wait", ms: start - ta }, { do: "face", toward: spotB }, ...lines(true)],
+      steps: noEmptyWaits([{ do: "walk", to: spotA }, { do: "wait", ms: start - ta }, { do: "face", toward: spotB }, ...lines(true)]),
     },
     [b.id]: {
       kind: "chat",
       with: a.id,
-      steps: [{ do: "walk", to: spotB }, { do: "wait", ms: start - tb }, { do: "face", toward: spotA }, ...lines(false)],
+      steps: noEmptyWaits([{ do: "walk", to: spotB }, { do: "wait", ms: start - tb }, { do: "face", toward: spotA }, ...lines(false)]),
     },
   };
 }

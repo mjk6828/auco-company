@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  CHAT_EMOJI,
   type Actor,
   type Script,
   type Step,
@@ -47,9 +48,22 @@ describe("shouldReplace", () => {
     expect(shouldReplace(script("report"), script("work"))).toBe(true); // next task starts mid-walk
     expect(shouldReplace(script("work"), script("ask"))).toBe(true);
     expect(shouldReplace(script("work"), script("report"))).toBe(false);
+    expect(shouldReplace(script("report"), script("wave"))).toBe(false); // a newcomer does not cut a report short
+    expect(shouldReplace(script("wave"), script("report"))).toBe(true);
     expect(shouldReplace(script("ask"), script("chat"))).toBe(false);
     expect(shouldReplace(script("stroll"), script("chat"))).toBe(true);
     expect(shouldReplace(undefined, script("stroll"))).toBe(true);
+  });
+  it("lets a stale state give way: work that ended, a question that was answered", () => {
+    expect(shouldReplace(script("work"), script("report"), "stroll")).toBe(true);
+    expect(shouldReplace(script("work"), script("report"), "work")).toBe(false);
+    expect(shouldReplace(script("ask"), script("work"), "work")).toBe(true);
+    expect(shouldReplace(script("work"), script("stroll"), "stroll")).toBe(true);
+    expect(shouldReplace(script("report"), script("stroll"), "stroll")).toBe(false); // a scene is not a state
+  });
+  it("lets the same kind take over (a later question stage, a second report)", () => {
+    expect(shouldReplace(script("ask"), script("ask"), "ask")).toBe(true);
+    expect(shouldReplace(script("report"), script("report"))).toBe(true);
   });
   it("never interrupts someone walking out", () => {
     expect(shouldReplace(script("leave"), script("ask"))).toBe(false);
@@ -70,9 +84,10 @@ describe("standing state", () => {
     expect(fresh.steps).toContainEqual({ do: "pose", pose: "raising" });
     expect(fresh.steps.some((x) => x.do === "face")).toBe(false);
     expect(baseScript({ status: "working", desk: 1, asking: "turned" }).steps).toContainEqual({ do: "face", toward: DOOR });
+    expect(baseScript({ status: "idle", desk: 1, asking: "long" }).steps).toContainEqual({ do: "face", toward: DOOR });
   });
   it("lets everyone else stroll in the lounge", () => {
-    for (const status of ["idle", "error"]) {
+    for (const status of ["idle", "error"] as const) {
       const s = baseScript({ status, desk: 0 }, seq(0.5));
       expect(s.kind).toBe("stroll");
       expect(inLounge(walks(s)[0].to)).toBe(true);
@@ -100,19 +115,20 @@ describe("askingStage", () => {
 });
 
 describe("reportScene", () => {
+  const sceneOf = (r: ReturnType<typeof reportScene>) => ("script" in r ? r.script : null)!;
   it("walks to the report box and drops the report", () => {
-    const s = reportScene("done", false) as Script;
+    const s = sceneOf(reportScene("done", false));
     expect(s.kind).toBe("report");
     expect(walks(s)[0].to).toEqual(REPORT_SPOT);
     expect(s.steps).toContainEqual({ do: "drop" });
     expect(s.steps).toContainEqual(expect.objectContaining({ do: "say", bubble: { text: "✅ 끝났어요!", tone: "done" } }));
   });
   it("says so sadly when it failed", () => {
-    const s = reportScene("failed", false) as Script;
+    const s = sceneOf(reportScene("failed", false));
     expect(s.steps).toContainEqual(expect.objectContaining({ bubble: { text: "😥 잘 안 됐어요…", tone: "error" } }));
   });
   it("only shows a ✅ at the desk when the next task already started", () => {
-    expect(reportScene("done", true)).toEqual({ text: "✅ 끝났어요!", tone: "done" });
+    expect(reportScene("done", true)).toEqual({ desk: { text: "✅ 끝났어요!", tone: "done" } });
   });
 });
 
@@ -132,7 +148,12 @@ describe("arrivals and departures", () => {
 
 describe("pickChat", () => {
   const at = (x: number, y: number) => ({ x, y });
-  const actor = (id: number, pos = at(700, 300), kind: Actor["kind"] = "stroll"): Actor => ({ id, pos, kind, roleEmoji: "💻" });
+  const actor = (id: number, pos = at(700, 300), kind: Actor["kind"] = "stroll", roleEmoji = "💻"): Actor => ({
+    id,
+    pos,
+    kind,
+    roleEmoji,
+  });
   const now = 1_000_000;
 
   it("needs two strolling employees inside the lounge", () => {
@@ -140,6 +161,7 @@ describe("pickChat", () => {
     expect(pickChat([actor(1), actor(2, at(100, 300))], now, seq(0), new Map())).toBeNull(); // 2 is not in the lounge
     expect(pickChat([actor(1), actor(2, undefined, "work")], now, seq(0), new Map())).toBeNull();
     expect(pickChat([actor(1), actor(2, undefined, "wave")], now, seq(0), new Map())).toBeNull();
+    expect(pickChat([actor(1), { ...actor(2), walking: true }], now, seq(0), new Map())).toBeNull(); // not there yet
     expect(pickChat([actor(1), actor(2)], now, seq(0), new Map())).not.toBeNull();
   });
 
@@ -175,11 +197,41 @@ describe("pickChat", () => {
     expect(msUntilFirstSay(sb, b.pos)).toBeCloseTo(first + 1600);
   });
 
-  it("talks in emoji only", () => {
-    const c = pickChat([actor(1), actor(2)], now, Math.random, new Map())!;
-    for (const s of Object.values(c.scripts))
+  it("talks in emoji only: the fixed set and the two roles' emoji (ZWJ sequences included)", () => {
+    const allowed = new Set([...CHAT_EMOJI, "💻", "🧑‍💼"]);
+    for (const r of [0, 0.2, 0.5, 0.8, 0.99]) {
+      const c = pickChat([actor(1), actor(2, at(760, 320), "stroll", "🧑‍💼")], now, seq(r, 0.9, 0.95, 0.4), new Map())!;
+      for (const s of Object.values(c.scripts))
+        for (const st of s.steps) if (st.do === "say") expect(allowed.has(st.bubble.text)).toBe(true);
+    }
+  });
+
+  it("takes turns for three lines and both finish together", () => {
+    const a = actor(1, at(700, 300));
+    const b = actor(2, at(760, 300));
+    const c = pickChat([a, b], now, seq(0, 0.9, 0.1, 0.2, 0.3), new Map())!; // 2nd value 0.9 → 3 lines
+    const says = (s: Script) => s.steps.filter((x) => x.do === "say").length;
+    expect(says(c.scripts[1]) + says(c.scripts[2])).toBe(3);
+    expect(says(c.scripts[1])).toBe(2); // a: lines 1 and 3
+    const total = (s: Script, from: { x: number; y: number }) => {
+      let t = 0;
+      let p = from;
       for (const st of s.steps)
-        if (st.do === "say") expect(st.bubble.text).toMatch(/^\p{Extended_Pictographic}\uFE0F?$/u);
+        if (st.do === "wait") t += st.ms;
+        else if (st.do === "walk") {
+          t += walkMs(p, st.to);
+          p = st.to;
+        }
+      return t;
+    };
+    expect(total(c.scripts[1], a.pos)).toBeCloseTo(total(c.scripts[2], b.pos));
+  });
+
+  it("does not leave empty waits when someone is already in place", () => {
+    const a = actor(1, at(700, 300));
+    const b = actor(2, at(760, 300)); // both already exactly at their spots: no arrival wait
+    const c = pickChat([a, b], now, seq(0), new Map())!;
+    for (const s of Object.values(c.scripts)) for (const st of s.steps) if (st.do === "wait") expect(st.ms).toBeGreaterThan(0);
   });
 });
 
