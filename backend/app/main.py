@@ -6,6 +6,7 @@ can make as many as they like. `app` is the one uvicorn serves, configured from 
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from typing import Optional
 
 from fastapi import FastAPI
@@ -34,8 +35,13 @@ from .work.application import use_cases as work
 from .work.domain.events import AgentSessionSeen, TaskFinished, TaskStarted
 from .work.domain.ports import AgentRunner
 from .work.domain.task import TaskStatus
+from .work.infrastructure.approvals import AsyncioApprovalWaiter, SqlApprovalRepository
 from .work.infrastructure.claude_cli import ClaudeCliRunner
-from .work.infrastructure.directories import MemberDirectoryAdapter, WorkplaceDirectoryAdapter
+from .work.infrastructure.directories import (
+    MemberDirectoryAdapter,
+    ToolAllowlistAdapter,
+    WorkplaceDirectoryAdapter,
+)
 from .work.infrastructure.live import publish_work_to_live
 from .work.infrastructure.queue import AsyncioTaskQueue
 from .work.infrastructure.repository import SqlTaskRepository
@@ -58,6 +64,7 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
     hire = staff.HireEmployee(employee_repo, OfficeDirectoryAdapter(get_office), bus)
     update_employee = staff.UpdateEmployee(employee_repo, bus)
     fire = staff.FireEmployee(employee_repo, bus)
+    allow_tool = staff.AllowTool(employee_repo, bus)
     track_work = staff.TrackWork(employee_repo, bus)
     dismiss_office_staff = staff.DismissOfficeStaff(fire, employee_repo)
     reset_staff = staff.ResetStaffAfterRestart(employee_repo)
@@ -83,8 +90,15 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
         work.ListTaskLogs(task_repo),
         work.CheckAgent(runner),
     )
-    recover_work = work.RecoverWork(task_repo, queue)
-    clear_employee_work = work.ClearEmployeeWork(task_repo, queue)
+    approval_repo, waiter = SqlApprovalRepository(db), AsyncioApprovalWaiter()
+    request_approval = work.RequestApproval(
+        approval_repo, task_repo, waiter, bus, timedelta(seconds=settings.approval_wait_s)
+    )
+    decide_approval = work.DecideApproval(approval_repo, task_repo, ToolAllowlistAdapter(allow_tool), waiter, bus)
+    list_approvals = work.ListApprovals(approval_repo)
+    close_task_approvals = work.CloseTaskApprovals(approval_repo, waiter, bus)
+    recover_work = work.RecoverWork(task_repo, queue, approval_repo)
+    clear_employee_work = work.ClearEmployeeWork(task_repo, queue, approval_repo)
 
     # ---------- cross-context reactions ----------
     async def _office_closed(ev: OfficeClosed) -> None:
@@ -97,6 +111,7 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
         await track_work.started(ev.employee_id)
 
     async def _task_finished(ev: TaskFinished) -> None:
+        await close_task_approvals(ev.task_id)
         await track_work.finished(ev.employee_id, succeeded=ev.status is not TaskStatus.FAILED)
 
     async def _session_seen(ev: AgentSessionSeen) -> None:
@@ -119,6 +134,7 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
             reset_staff()
             yield
             try:
+                await close_task_approvals.all()
                 await queue.shutdown()
             finally:
                 await runner.shutdown()  # never leave claude processes behind
@@ -138,9 +154,20 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
     )
     app.include_router(staff_router(hire, update_employee, fire, list_employees))
     app.include_router(
-        work_router(assign, assign_routine, start_office_routines, cancel, list_tasks, list_logs, check_agent)
+        work_router(
+            assign,
+            assign_routine,
+            start_office_routines,
+            cancel,
+            list_tasks,
+            list_logs,
+            check_agent,
+            list_approvals,
+            decide_approval,
+        )
     )
     app.include_router(live_router(hub))
+    app.state.request_approval = request_approval  # the /mcp endpoint (next step) answers through this
     return app
 
 

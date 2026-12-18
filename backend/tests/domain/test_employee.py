@@ -97,3 +97,40 @@ def test_reset_after_restart_returns_to_idle():
     e.start_working()
     e.reset_after_restart()
     assert e.status is Status.IDLE
+
+
+# ---------- "항상 허용" ----------
+
+
+def test_allow_tool_remembers_once():
+    e = hire()
+    e.allow_tool(" Bash(npm test) ")
+    e.allow_tool("Bash(npm test)")
+    assert e.allowed_tools == ["Bash(npm test)"]
+
+
+@pytest.mark.parametrize("rule", ["", "   ", "Bash(a\nb)", "x" * 501])
+def test_allow_tool_rejects_bad_rules(rule):
+    with pytest.raises(Invalid):
+        hire().allow_tool(rule)
+
+
+def test_allow_tool_has_a_limit():
+    from app.staff.domain.employee import MAX_ALLOWED_TOOLS
+
+    e = hire()
+    for i in range(MAX_ALLOWED_TOOLS):
+        e.allow_tool(f"Bash(echo {i})")
+    e.allow_tool("Bash(echo 0)")  # already there: fine even when full
+    with pytest.raises(Conflict):
+        e.allow_tool("Bash(echo new)")
+
+
+def test_update_profile_replaces_allowed_tools():
+    e = hire()
+    e.allow_tool("Bash(a)")
+    e.allow_tool("Bash(b)")
+    e.update_profile(allowed_tools=["Bash(b)"])
+    assert e.allowed_tools == ["Bash(b)"]
+    with pytest.raises(Invalid):
+        e.update_profile(allowed_tools=["  "])

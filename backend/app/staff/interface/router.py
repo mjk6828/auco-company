@@ -41,6 +41,7 @@ class EmployeePatch(BaseModel):
     shirt: Optional[str] = None
     desk: Optional[int] = None
     routine: Optional[str] = None
+    allowed_tools: Optional[list[str]] = None  # replace the "항상 허용" list (the UI only removes from it)
 
 
 def build_router(

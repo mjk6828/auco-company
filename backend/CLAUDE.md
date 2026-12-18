@@ -25,8 +25,9 @@
 | 컨텍스트 | 애그리거트 루트 | 주요 규칙 |
 |---|---|---|
 | `office` | `Office` | 작업 폴더는 존재하는 절대 경로. 일하는 직원이 있으면 닫을 수 없음 |
-| `staff` | `Employee` | 책상은 사무실당 최대 8개(`MAX_DESKS`). 일하는 중에는 내보낼 수 없음 |
+| `staff` | `Employee` | 책상은 사무실당 최대 8개(`MAX_DESKS`). 일하는 중에는 내보낼 수 없음. "항상 허용" 규칙(`allowed_tools`)은 최대 50개 |
 | `work` | `Task` (자식 엔티티 `TaskEvent`) | 상태 전이 `queued→running→done/failed/cancelled`. 한 직원은 한 번에 한 업무 |
+| `work` | `ApprovalRequest` | `pending→approved/denied/expired/cancelled`, 결정은 한 번(저장소 `close()`가 조건부 UPDATE). 업무가 끝나면 cancelled, 재시작하면 expired, 앱 종료 시 기다리던 요청을 모두 닫음. 위험한 명령은 "항상 허용" 불가(`is_risky`) |
 
 ## 폴더 구조
 
@@ -74,7 +75,7 @@ migrations/                    Alembic env.py와 versions/000N_*.py
 - 직원마다 `asyncio.Queue` 하나와 워커 하나를 둔다(`work/infrastructure/queue.py`). 업무 하나의 실패가 워커를 죽이지 않도록 `RunTask`가 예외를 삼키고 업무를 실패 처리한다.
 - 시작 순서: `RecoverWork`(실행 중이던 업무 실패 처리, 대기 업무 재등록) 다음에 `ResetStaffAfterRestart`. 순서를 바꾸면 복구가 직원을 오류 상태로 만든다.
 - stream-json 이벤트는 `TaskEvent`(text/tool/tool_result/result/error/system)로 짧게 요약해 저장한다. 원문 JSON 전체를 DB나 WebSocket으로 보내지 않는다.
-- WebSocket 메시지 형식(`employee`, `employee_removed`, `task`, `task_event`)을 바꾸면 프론트 타입도 같이 고친다. 응답 스키마 필드도 마찬가지다.
+- WebSocket 메시지 형식(`employee`, `employee_removed`, `task`, `task_event`, `approval`)을 바꾸면 프론트 타입도 같이 고친다. 응답 스키마 필드도 마찬가지다.
 
 ## DB 규칙 (SQLite + Alembic)
 

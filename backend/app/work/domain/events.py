@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from ...shared.domain import DomainEvent
+from .approval import ApprovalRequest
 from .task import LogEntry, Task, TaskStatus
 
 
@@ -40,3 +41,10 @@ class AgentSessionSeen(DomainEvent):
 
     employee_id: int
     session_id: Optional[str]
+
+
+@dataclass(frozen=True, kw_only=True)
+class ApprovalChanged(DomainEvent):
+    """Asked, decided, expired or cancelled. Carries a snapshot for live views."""
+
+    approval: ApprovalRequest

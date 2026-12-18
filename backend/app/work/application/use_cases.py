@@ -1,13 +1,24 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Optional
 
-from ...shared.domain import Conflict, NotFound, iso
+from ...shared.domain import Conflict, NotFound, iso, utcnow
 from ...shared.events import EventBus
+from ..domain.approval import (
+    CANCELLED_MESSAGE,
+    MAX_PER_TASK,
+    REPEAT_MESSAGE,
+    RETRY_WINDOW,
+    TOO_MANY_MESSAGE,
+    ApprovalRequest,
+    fingerprint,
+)
 from ..domain.briefing import system_prompt
-from ..domain.events import AgentSessionSeen, TaskChanged, TaskFinished, TaskLogged, TaskStarted
+from ..domain.events import AgentSessionSeen, ApprovalChanged, TaskChanged, TaskFinished, TaskLogged, TaskStarted
 from ..domain.ports import (
     AgentEnd,
     AgentInfo,
@@ -15,10 +26,13 @@ from ..domain.ports import (
     AgentOutput,
     AgentRequest,
     AgentRunner,
+    ApprovalRepository,
+    ApprovalWaiter,
     Member,
     MemberDirectory,
     TaskQueue,
     TaskRepository,
+    ToolAllowlist,
     Workplace,
     WorkplaceDirectory,
 )
@@ -263,6 +277,7 @@ class RunTask:
             permission_mode=member.permission_mode,
             system_prompt=system_prompt(member, place),
             resume_session=resume,
+            allowed_tools=member.allowed_tools,
         )
         outcome = await self.runner.run(request, on_output, on_session)
         return outcome, last_text
@@ -340,12 +355,15 @@ class CheckAgent:
 
 
 class RecoverWork:
-    """After a restart nothing is running: running tasks failed, queued ones go back in line."""
+    """After a restart nothing is running: running tasks failed, open questions expired, queued ones back in line."""
 
-    def __init__(self, repo: TaskRepository, queue: TaskQueue) -> None:
-        self.repo, self.queue = repo, queue
+    def __init__(self, repo: TaskRepository, queue: TaskQueue, approvals: ApprovalRepository) -> None:
+        self.repo, self.queue, self.approvals = repo, queue, approvals
 
     def __call__(self) -> None:
+        for a in self.approvals.list_pending():
+            a.expire()
+            self.approvals.close(a)
         for t in self.repo.list_by_status(TaskStatus.RUNNING):
             t.fail("서버가 재시작되어 중단되었어요.")
             self.repo.save(t)
@@ -354,11 +372,184 @@ class RecoverWork:
 
 
 class ClearEmployeeWork:
-    """An employee left: their queue and diary go with them."""
+    """An employee left: their queue, diary and approval requests go with them."""
 
-    def __init__(self, repo: TaskRepository, queue: TaskQueue) -> None:
-        self.repo, self.queue = repo, queue
+    def __init__(self, repo: TaskRepository, queue: TaskQueue, approvals: ApprovalRepository) -> None:
+        self.repo, self.queue, self.approvals = repo, queue, approvals
 
     async def __call__(self, employee_id: int) -> None:
         self.queue.forget(employee_id)
         self.repo.delete_by_employee(employee_id)
+        self.approvals.delete_by_employee(employee_id)
+
+
+# ---------- approvals ("❗ 승인 요청") ----------
+
+
+@dataclass(frozen=True)
+class ApprovalView:
+    id: int
+    task_id: int
+    employee_id: int
+    office_id: int
+    tool: str
+    summary: str
+    detail: str
+    can_remember: bool  # "이 명령은 항상 허용" is offered
+    rule: Optional[str]
+    status: str
+    created_at: Optional[str]
+    expires_at: Optional[str]
+    decided_at: Optional[str]
+
+
+def approval_view(a: ApprovalRequest) -> ApprovalView:
+    return ApprovalView(
+        id=a.id or 0,
+        task_id=a.task_id,
+        employee_id=a.employee_id,
+        office_id=a.office_id,
+        tool=a.tool,
+        summary=a.summary,
+        detail=a.detail,
+        can_remember=a.rule is not None,
+        rule=a.rule,
+        status=a.status.value,
+        created_at=iso(a.created_at),
+        expires_at=iso(a.expires_at),
+        decided_at=iso(a.decided_at),
+    )
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """The answer for the agent: allowed, or refused with a message it can act on."""
+
+    allow: bool
+    message: str = ""
+
+
+async def _diary(tasks: TaskRepository, bus: EventBus, a: ApprovalRequest, text: str) -> None:
+    entry = tasks.append_log(a.task_id, LogKind.SYSTEM, text)
+    await bus.publish(TaskLogged(office_id=a.office_id, employee_id=a.employee_id, entry=entry))
+
+
+class RequestApproval:
+    """Called (through MCP) by a running claude that needs permission. Waits for the owner, then answers."""
+
+    def __init__(
+        self,
+        approvals: ApprovalRepository,
+        tasks: TaskRepository,
+        waiter: ApprovalWaiter,
+        bus: EventBus,
+        wait: timedelta,
+    ) -> None:
+        self.approvals, self.tasks, self.waiter, self.bus, self.wait = approvals, tasks, waiter, bus, wait
+
+    async def __call__(self, task_id: int, tool: str, tool_input: dict) -> Verdict:  # type: ignore[type-arg]
+        task = self.tasks.get(task_id)
+        if task is None or task.status is not TaskStatus.RUNNING:
+            return Verdict(False, CANCELLED_MESSAGE)
+        ask = ApprovalRequest.ask(
+            task_id=task_id,
+            employee_id=task.employee_id,
+            office_id=task.office_id,
+            tool=tool,
+            tool_input=tool_input,
+            wait=self.wait,
+        )
+        if self.approvals.count_for_task(task_id) >= MAX_PER_TASK:
+            await _diary(self.tasks, self.bus, ask, f"🚫 승인 요청이 너무 많아 바로 거절했어요: {ask.summary}")
+            return Verdict(False, TOO_MANY_MESSAGE)
+        if self.approvals.refused_since(task_id, fingerprint(tool, tool_input), utcnow() - RETRY_WINDOW):
+            await _diary(self.tasks, self.bus, ask, f"🚫 방금 거절된 요청이라 바로 거절했어요: {ask.summary}")
+            return Verdict(False, REPEAT_MESSAGE)
+
+        a = self.approvals.add(ask)
+        self.waiter.open(a.id)  # type: ignore[arg-type]
+        await _diary(self.tasks, self.bus, a, f"🙋 승인 요청: {a.summary}")
+        await self.bus.publish(ApprovalChanged(approval=a))
+        try:
+            await self.waiter.wait(a.id, self.wait.total_seconds())  # type: ignore[arg-type]
+        except asyncio.CancelledError:  # the CLI went away while asking (killed, cancelled)
+            await self._end(a.id, "cancel", "🙅 승인 요청이 닫혔어요")  # type: ignore[arg-type]
+            raise
+        current = await self._end(a.id, "expire", "⏰ 응답이 없어 거절됐어요")  # type: ignore[arg-type]
+        if current is None:
+            return Verdict(False, CANCELLED_MESSAGE)
+        return Verdict(True) if current.allowed else Verdict(False, current.message)
+
+    async def _end(self, approval_id: int, how: str, diary: str) -> Optional[ApprovalRequest]:
+        """Close the request if nobody decided it yet; return its final state."""
+        a = self.approvals.get(approval_id)
+        if a is None:
+            return None
+        if a.is_pending:
+            getattr(a, how)()
+            if self.approvals.close(a):
+                await _diary(self.tasks, self.bus, a, diary)
+                await self.bus.publish(ApprovalChanged(approval=a))
+            else:  # decided in the meantime
+                a = self.approvals.get(approval_id) or a
+        return a
+
+
+class DecideApproval:
+    """The owner answers from the office screen. The only way a request is ever approved."""
+
+    def __init__(
+        self,
+        approvals: ApprovalRepository,
+        tasks: TaskRepository,
+        allowlist: ToolAllowlist,
+        waiter: ApprovalWaiter,
+        bus: EventBus,
+    ) -> None:
+        self.approvals, self.tasks = approvals, tasks
+        self.allowlist, self.waiter, self.bus = allowlist, waiter, bus
+
+    async def __call__(self, approval_id: int, allow: bool, remember: bool = False) -> ApprovalView:
+        a = self.approvals.get(approval_id)
+        if a is None:
+            raise NotFound("승인 요청을 찾을 수 없어요.")
+        a.decide(allow, remember)
+        if remember:  # check before closing, so a full list never leaves a decision half done
+            self.allowlist.ensure_room(a.employee_id, a.rule)  # type: ignore[arg-type]
+        if not self.approvals.close(a):
+            raise Conflict("이미 처리된 승인 요청이에요.")
+        if remember:
+            await self.allowlist.allow(a.employee_id, a.rule)  # type: ignore[arg-type]
+        text = "✅ 허용됨" if allow else "🚫 거절됨"
+        await _diary(self.tasks, self.bus, a, f"{text} (항상 허용: {a.rule})" if remember else text)
+        await self.bus.publish(ApprovalChanged(approval=a))
+        self.waiter.wake(a.id)  # type: ignore[arg-type]
+        return approval_view(a)
+
+
+class ListApprovals:
+    def __init__(self, approvals: ApprovalRepository) -> None:
+        self.approvals = approvals
+
+    def __call__(self, office_id: int) -> list[ApprovalView]:
+        return [approval_view(a) for a in self.approvals.list_pending(office_id)]
+
+
+class CloseTaskApprovals:
+    """A task ended: any question it still had open is closed and its waiting caller released."""
+
+    def __init__(self, approvals: ApprovalRepository, waiter: ApprovalWaiter, bus: EventBus) -> None:
+        self.approvals, self.waiter, self.bus = approvals, waiter, bus
+
+    async def __call__(self, task_id: int) -> None:
+        await self._close(self.approvals.list_pending_for_task(task_id))
+
+    async def all(self) -> None:
+        """Shutting down: release every caller still waiting, so nothing outlives the app."""
+        await self._close(self.approvals.list_pending())
+
+    async def _close(self, pending: list[ApprovalRequest]) -> None:
+        for a in pending:
+            if a.cancel() and self.approvals.close(a):
+                await self.bus.publish(ApprovalChanged(approval=a))
+            self.waiter.wake(a.id)  # type: ignore[arg-type]

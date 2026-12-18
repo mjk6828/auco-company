@@ -11,6 +11,8 @@ from ..application.use_cases import (
     AssignTask,
     CancelTask,
     CheckAgent,
+    DecideApproval,
+    ListApprovals,
     ListTaskLogs,
     ListTasks,
     StartOfficeRoutines,
@@ -26,6 +28,11 @@ class RoutineIn(BaseModel):
     fresh_session: bool = False
 
 
+class DecisionIn(BaseModel):
+    allow: bool
+    remember: bool = False  # "이 명령은 항상 허용"
+
+
 def build_router(
     assign: AssignTask,
     assign_routine: AssignRoutine,
@@ -34,8 +41,19 @@ def build_router(
     list_tasks: ListTasks,
     list_logs: ListTaskLogs,
     check_agent: CheckAgent,
+    list_approvals: ListApprovals,
+    decide_approval: DecideApproval,
 ) -> APIRouter:
     r = APIRouter(prefix="/api", tags=["work"])
+
+    @r.get("/offices/{office_id}/approvals")
+    def approvals(office_id: int) -> list[dict[str, Any]]:
+        """Approval requests still waiting for an answer in this office."""
+        return [asdict(a) for a in list_approvals(office_id)]
+
+    @r.post("/approvals/{approval_id}/decision")
+    async def decide(approval_id: int, body: DecisionIn) -> dict[str, Any]:
+        return asdict(await decide_approval(approval_id, body.allow, body.remember))
 
     @r.get("/health")
     async def health() -> dict[str, Any]:

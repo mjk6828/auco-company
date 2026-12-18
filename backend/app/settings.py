@@ -15,6 +15,7 @@ class Settings:
     data_dir: Path = DEFAULT_DATA_DIR
     claude_bin: str = "claude"
     cors_regex: str = DEFAULT_CORS
+    approval_wait_s: float = 600.0  # how long an approval request waits for the owner before it expires
 
     @classmethod
     def from_env(cls) -> Settings:

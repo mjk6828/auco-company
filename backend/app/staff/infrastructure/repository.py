@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import Optional
 
@@ -26,9 +27,18 @@ class EmployeeRow(SQLModel, table=True):
     shirt: str = "#7CC6FE"
     desk: int = 0
     routine: str = ""
+    allowed_tools: str = "[]"  # JSON list of permission rules
     status: str = "idle"
     session_id: Optional[str] = None
     created_at: datetime = Field(default_factory=utcnow)
+
+
+def _rules(raw: str) -> list[str]:
+    try:
+        value = json.loads(raw or "[]")
+    except json.JSONDecodeError:
+        return []
+    return [r for r in value if isinstance(r, str)] if isinstance(value, list) else []
 
 
 def _to_domain(r: EmployeeRow) -> Employee:
@@ -43,6 +53,7 @@ def _to_domain(r: EmployeeRow) -> Employee:
         look=AvatarLook(r.skin, r.hair, r.hair_style, r.shirt),
         desk=r.desk,
         routine=r.routine,
+        allowed_tools=_rules(r.allowed_tools),
         status=Status(r.status),
         session_id=r.session_id,
         created_at=r.created_at,
@@ -54,6 +65,7 @@ def _write(r: EmployeeRow, e: Employee) -> None:
     r.permission_mode = e.permission_mode.value
     r.skin, r.hair, r.hair_style, r.shirt = e.look.skin, e.look.hair, e.look.hair_style, e.look.shirt
     r.desk, r.routine, r.status, r.session_id = e.desk, e.routine, e.status.value, e.session_id
+    r.allowed_tools = json.dumps(e.allowed_tools, ensure_ascii=False)
 
 
 class SqlEmployeeRepository:

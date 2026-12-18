@@ -122,6 +122,13 @@ class SqlTaskRepository:
             q = select(TaskEventRow).where(TaskEventRow.task_id == task_id).order_by(col(TaskEventRow.id))
             return [_entry(r) for r in s.exec(q).all()]
 
+    def append_log(self, task_id: int, kind: LogKind, summary: str) -> LogEntry:
+        with self.db.session() as s:
+            row = TaskEventRow(task_id=task_id, kind=kind.value, summary=summary)
+            s.add(row)
+            s.commit()
+            return _entry(row)
+
     def delete_by_employee(self, employee_id: int) -> None:
         with self.db.session() as s:
             ids = list(s.exec(select(TaskRow.id).where(TaskRow.employee_id == employee_id)).all())
