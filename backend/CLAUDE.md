@@ -5,6 +5,11 @@
 - 설치: `python3 -m venv .venv && .venv/bin/pip install -e .`
 - 실행: `.venv/bin/uvicorn app.main:app --reload --port 8000`
 - 임시 데이터로 실행: `AUTOCO_DATA_DIR=<임시폴더> .venv/bin/uvicorn app.main:app --port 8000`
+- DB 마이그레이션 (Alembic, 이 폴더에서):
+  - 적용: 서버가 시작할 때 자동으로 `upgrade head`. 수동은 `.venv/bin/alembic upgrade head`
+  - 새 마이그레이션: 모델(`<context>/infrastructure/repository.py`의 `*Row`)을 고친 뒤 `.venv/bin/alembic revision --autogenerate --rev-id 000N -m "설명"`. 생성된 파일은 반드시 읽고 고친다.
+  - 모델과 마이그레이션 일치 확인: `.venv/bin/alembic check` ("No new upgrade operations detected."가 나와야 함)
+  - 임시 DB로 하려면 앞에 `AUTOCO_DATA_DIR=<임시폴더>`를 붙인다. 기본값은 실제 데이터 `data/`다.
 - 최소 확인: `.venv/bin/python -c "import app.main"`. 아직 린터와 자동 테스트가 없다. 바꾼 API는 curl로 직접 호출해 확인하고, 그렇게 확인했다고 적는다.
 
 ## 바운디드 컨텍스트
@@ -26,7 +31,10 @@ app/
 │  └─ interface/               FastAPI 라우터, 요청/응답 스키마, 도메인 오류를 HTTP로 변환
 ├─ shared/                     공용 커널: domain.py(오류·DomainEvent·utcnow·iso), events.py(EventBus),
 │                              infrastructure/(db, WebSocket hub), interface/(오류→HTTP, /ws)
-└─ main.py                     조립 지점(composition root): 객체 생성, 컨텍스트 간 반응 연결, 라우터 등록, lifespan
+├─ main.py                     조립 지점(composition root): 객체 생성, 컨텍스트 간 반응 연결, 라우터 등록, lifespan
+├─ tables.py                   모든 컨텍스트의 테이블 등록 (Alembic용, main.py처럼 전 컨텍스트를 알아도 됨)
+└─ migrate.py                  시작 시 Alembic upgrade
+migrations/                    Alembic env.py와 versions/000N_*.py
 ```
 
 의존 방향은 `interface → application → domain ← infrastructure`다. 화살표를 거꾸로 import하지 않는다.
@@ -34,8 +42,8 @@ app/
 ## DDD 규칙
 
 - **domain은 순수 Python이다.** `fastapi`, `sqlmodel`/`sqlalchemy`, `asyncio.subprocess`, `os.environ`을 import하지 않는다. 바깥 세계가 필요하면 domain에 Protocol(포트)을 두고 infrastructure가 구현한다. 예: `AgentRunner` 포트 → `ClaudeCliRunner` 어댑터.
-- **불변식은 애그리거트 메서드 안에서 지킨다.** `task.start()`, `task.complete(result, cost)`, `task.cancel()`, `employee.assign_desk(...)`처럼 호출하고, 바깥에서 `task.status = "done"`처럼 필드를 직접 바꾸지 않는다. 잘못된 전이는 도메인 오류를 던진다.
-- **값 객체**는 `@dataclass(frozen=True)`로 만들고 생성할 때 검증한다. 예: `WorkDir`, `PermissionMode`, `ModelName`, `AvatarLook`.
+- **불변식은 애그리거트 메서드 안에서 지킨다.** `task.start()`, `task.complete(result, cost)`, `task.cancel()`, `employee.move_to_desk(...)`처럼 호출하고, 바깥에서 `task.status = "done"`처럼 필드를 직접 바꾸지 않는다. 잘못된 전이는 도메인 오류를 던진다.
+- **값 객체**는 `@dataclass(frozen=True)`로 만들고 생성할 때 검증한다. 예: `WorkDir`, `PermissionMode`, `AvatarLook`.
 - **애그리거트끼리는 ID로만 참조한다.** 한 트랜잭션에서는 애그리거트 하나만 바꾼다. 다른 애그리거트에 미치는 효과는 도메인 이벤트로 처리한다. 예: `TaskStarted` → 직원 상태 `working`, `TaskFinished` → `idle`/`error`.
 - **저장소는 도메인 엔티티를 주고받는다.** SQLModel 행과 도메인 엔티티 사이의 변환은 infrastructure 안에서 한다. 세션 밖으로 ORM 객체를 내보내지 않는다(만료 객체 때문에 `DetachedInstanceError`가 났던 버그 예방).
 - **application 유스케이스**가 트랜잭션 경계다. 유스케이스 하나가 클래스 또는 함수 하나이고, 이름은 동사로 짓는다. 라우터는 유스케이스를 호출하고 결과를 응답 스키마로 바꾸는 일만 한다.
@@ -55,6 +63,14 @@ app/
 - 시작 순서: `RecoverWork`(실행 중이던 업무 실패 처리, 대기 업무 재등록) 다음에 `ResetStaffAfterRestart`. 순서를 바꾸면 복구가 직원을 오류 상태로 만든다.
 - stream-json 이벤트는 `TaskEvent`(text/tool/tool_result/result/error/system)로 짧게 요약해 저장한다. 원문 JSON 전체를 DB나 WebSocket으로 보내지 않는다.
 - WebSocket 메시지 형식(`employee`, `employee_removed`, `task`, `task_event`)을 바꾸면 프론트 타입도 같이 고친다. 응답 스키마 필드도 마찬가지다.
-- 테이블 이름(`office`, `employee`, `task`, `taskevent`)과 컬럼은 이전 구조와 같다. 기존 `data/` DB가 그대로 열린다.
-- **마이그레이션이 아직 없다.** `create_all`은 기존 테이블에 컬럼을 추가하지 않는다. 테이블 컬럼을 바꾸면 로컬 `data/auco-company.db`를 지워야 한다고 보고에 적거나, 마이그레이션 도구 도입을 먼저 제안한다.
+
+## DB 규칙 (SQLite + Alembic)
+
+- 스키마는 **마이그레이션으로만** 바꾼다. `create_all`이나 손으로 쓴 SQL로 테이블을 만들거나 고치지 않는다.
+- 이미 머지된 마이그레이션 파일은 고치지 않는다. 바꿀 것이 있으면 새 리비전을 더한다.
+- 리비전 ID는 `0001`, `0002` … 순서 번호다. 브랜치에서 만든 뒤 머지 전에 main의 최신 번호를 다시 확인한다. 번호가 겹치거나 `alembic heads`가 둘 이상이면 내 리비전 번호와 `down_revision`을 고친다.
+- SQLite는 ALTER가 제한적이라 `render_as_batch=True`로 생성된다(batch 모드). autogenerate가 놓치는 것(이름 바꾸기, 데이터 옮기기, 서버 기본값)은 손으로 쓴다. NOT NULL 컬럼을 더할 때는 기존 행을 위한 `server_default`를 준다.
+- 마이그레이션 파일은 그 시점의 스키마만 다룬다. 앱 코드(도메인·저장소)를 import하지 않는다. 데이터 이전이 필요하면 `op.execute`나 `sa.table`로 쓴다.
+- 새 마이그레이션은 `upgrade` → `downgrade base` → `upgrade head` → `alembic check` 순서로 임시 DB에서 확인한다. 실제 `data/` DB로 시험하지 않는다.
+- Alembic 도입 전(`create_all`) DB는 시작할 때 자동으로 `0001`로 stamp된다(`app/migrate.py`의 `BASELINE`). `0001`의 내용은 바꾸지 않는다.
 - `data/`와 `.venv/`는 커밋하지 않는다.

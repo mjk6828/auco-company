@@ -57,5 +57,5 @@ claude -p --output-format stream-json --verbose \
 | 이름 | 기본값 | |
 |---|---|---|
 | `AUTOCO_CLAUDE_BIN` | `claude` | claude CLI 경로 |
-| `AUTOCO_DATA_DIR` | `backend/data` | SQLite 저장 위치 |
+| `AUTOCO_DATA_DIR` | `backend/data` | SQLite 저장 위치 (스키마는 서버 시작 시 Alembic이 최신으로 맞춤) |
 | `AUTOCO_CORS_REGEX` | localhost 전체 포트 | 허용할 프론트 origin |

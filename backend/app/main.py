@@ -8,13 +8,13 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from .migrate import upgrade_db
 from .office.application import use_cases as office
 from .office.domain.events import OfficeClosed
 from .office.infrastructure.repository import SqlOfficeRepository
 from .office.infrastructure.staff_directory import StaffDirectoryAdapter
 from .office.interface.router import build_router as office_router
 from .shared.events import EventBus
-from .shared.infrastructure.db import init_db
 from .shared.infrastructure.live import hub
 from .shared.interface.http import register_error_handlers
 from .shared.interface.live import router as live_router
@@ -102,7 +102,7 @@ publish_work_to_live(bus, hub)
 # ---------- app ----------
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    init_db()
+    upgrade_db()
     recover_work()  # before the staff reset, so recovery does not flag anyone as failed
     reset_staff()
     yield
