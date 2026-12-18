@@ -81,3 +81,21 @@ class FakeRunner:
     async def shutdown(self) -> None:
         for task_id in self.running():
             self.cancel(task_id)
+
+
+class FakeFetcher:
+    """Stands in for the internet: `archives[url]` is what a download of that address returns."""
+
+    def __init__(self) -> None:
+        from app.skill.domain.ports import Archive
+
+        self.archives: dict[str, Archive] = {}
+        self.calls: list[str] = []
+
+    async def download(self, source):  # type: ignore[no-untyped-def]
+        from app.shared.domain import Invalid
+
+        self.calls.append(source.url)
+        if source.url not in self.archives:
+            raise Invalid("주소에 연결하지 못했어요. 인터넷 연결과 주소를 확인해 주세요.")
+        return self.archives[source.url]

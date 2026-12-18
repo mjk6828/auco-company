@@ -94,3 +94,12 @@ class ClaudeHomeSkillCatalog:
                 files = read_folder(folder, PLUGIN_PARTS if whole_plugin else ())
                 return self._describe(k, origin, folder), files
         raise NotFound("이 컴퓨터에서 그 스킬을 찾을 수 없어요.")
+
+    def load_location(self, location: str) -> list[BundleFile]:
+        for _, _, folder, whole_plugin in self._candidates():
+            if str(folder) == location:
+                return read_folder(folder, PLUGIN_PARTS if whole_plugin else ())
+        raise NotFound(
+            "이 컴퓨터에서 원래 폴더를 찾을 수 없어요. "
+            "플러그인이 업데이트됐다면 '이 컴퓨터에서 가져오기'로 다시 가져와 주세요."
+        )

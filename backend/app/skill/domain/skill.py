@@ -56,6 +56,23 @@ def unique_slug(base: str, taken: set[str]) -> str:
         n += 1
 
 
+@dataclass(frozen=True)
+class SkillVersion:
+    """A newer version found at the source, waiting for review. Employees keep using the current one."""
+
+    content_hash: str
+    ref: str
+    name: str
+    description: str
+    has_scripts: bool
+    stripped_keys: tuple[str, ...] = ()
+
+    @classmethod
+    def of(cls, bundle: Bundle, ref: str) -> SkillVersion:
+        d = bundle.doc
+        return cls(bundle.content_hash, ref, d.name, d.description, bundle.has_scripts, d.stripped_keys)
+
+
 @dataclass
 class Skill:
     slug: str
@@ -66,6 +83,7 @@ class Skill:
     has_scripts: bool
     stripped_keys: list[str] = field(default_factory=list)
     status: SkillStatus = SkillStatus.PENDING
+    pending: Optional[SkillVersion] = None
     id: Optional[int] = None
     created_at: datetime = field(default_factory=utcnow)
     updated_at: datetime = field(default_factory=utcnow)
@@ -101,6 +119,35 @@ class Skill:
         if self.status is not SkillStatus.DISABLED:
             raise Conflict("꺼 둔 스킬만 다시 켤 수 있어요.")
         self._set(SkillStatus.ACTIVE)
+
+    def offer_update(self, version: SkillVersion) -> bool:
+        """Keep `version` for review. False if it is what we already have (nothing to review)."""
+        if version.content_hash == self.content_hash:
+            self.pending = None
+            return False
+        self.pending = version
+        self.updated_at = utcnow()
+        return True
+
+    def accept_update(self) -> str:
+        """The reviewed version becomes the one employees use. Returns the hash of the old one (to delete)."""
+        if self.pending is None:
+            raise Conflict("받아 둔 새 버전이 없어요.")
+        old, v = self.content_hash, self.pending
+        self.content_hash, self.source = v.content_hash, SkillSource(self.source.kind, self.source.location, v.ref)
+        self.name, self.description, self.has_scripts = v.name, v.description, v.has_scripts
+        self.stripped_keys = list(v.stripped_keys)
+        self.pending = None
+        self.updated_at = utcnow()
+        return old
+
+    def discard_update(self) -> str:
+        if self.pending is None:
+            raise Conflict("받아 둔 새 버전이 없어요.")
+        dropped = self.pending.content_hash
+        self.pending = None
+        self.updated_at = utcnow()
+        return dropped
 
     def _set(self, status: SkillStatus) -> None:
         self.status = status

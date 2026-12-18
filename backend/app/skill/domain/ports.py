@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Optional, Protocol
 
 from .bundle import Bundle, BundleFile
+from .remote import RemoteSource
 from .skill import Skill, SourceKind
 
 
@@ -31,6 +32,8 @@ class SkillStore(Protocol):
     def files(self, skill_id: int, content_hash: str) -> list[StoredFile]: ...
     def read(self, skill_id: int, content_hash: str, path: str) -> bytes: ...
     def verify(self, skill_id: int, content_hash: str) -> bool: ...
+    def file_hashes(self, skill_id: int, content_hash: str) -> dict[str, str]: ...
+    def remove_version(self, skill_id: int, content_hash: str) -> None: ...
     def remove(self, skill_id: int) -> None: ...
 
 
@@ -45,6 +48,21 @@ class LocalSkill:
     location: str  # its folder
 
 
+@dataclass(frozen=True)
+class Archive:
+    files: list[BundleFile]  # only the files inside folders that hold a SKILL.md
+    ref: str  # the commit (GitHub) or the sha256 of the zip
+
+
+class SkillFetcher(Protocol):
+    """Downloads once, when the owner asks. Raises Invalid (Korean) for anything refused."""
+
+    async def download(self, source: RemoteSource) -> Archive: ...
+
+
 class LocalSkillCatalog(Protocol):
     def list(self) -> list[LocalSkill]: ...
     def load(self, key: str) -> tuple[LocalSkill, list[BundleFile]]: ...
+    def load_location(self, location: str) -> list[BundleFile]:
+        """The files of the skill folder at `location`, if it is still one this catalog lists."""
+        ...

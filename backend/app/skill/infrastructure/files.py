@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import secrets
 import shutil
@@ -135,6 +136,16 @@ class FileSkillStore:
         except (OSError, NotFound, Invalid):
             return False
         return bundle_hash(files) == content_hash
+
+    def file_hashes(self, skill_id: int, content_hash: str) -> dict[str, str]:
+        folder = self._dir(skill_id, content_hash)
+        return {
+            f.path: hashlib.sha256((folder / f.path).read_bytes()).hexdigest()
+            for f in self.files(skill_id, content_hash)
+        }
+
+    def remove_version(self, skill_id: int, content_hash: str) -> None:
+        self._rmtree(self._dir(skill_id, content_hash))
 
     def remove(self, skill_id: int) -> None:
         self._rmtree(self.root / str(int(skill_id)))

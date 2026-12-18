@@ -8,6 +8,7 @@ dependencies = [
     "uvicorn[standard]>=0.32",
     "sqlmodel>=0.0.22",
     "alembic>=1.14",
+    "httpx>=0.27",  # downloading skills (🧰 스킬 보관함 → 주소로 받기)
     "mcp==2.3.0",  # pinned: the /mcp approval endpoint; its API changed a lot between majors
 ]
 
@@ -15,7 +16,6 @@ dependencies = [
 dev = [
     "pytest>=8",
     "pytest-timeout>=2",
-    "httpx>=0.27",  # fastapi.testclient
     "ruff==0.17.8",  # pinned: a new ruff release must not turn unrelated PRs red
 ]
 

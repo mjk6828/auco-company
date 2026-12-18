@@ -26,10 +26,13 @@ from .shared.infrastructure.live import Hub
 from .shared.interface.http import register_error_handlers
 from .shared.interface.live import build_router as live_router
 from .skill.application import use_cases as skill
+from .skill.domain.ports import SkillFetcher
+from .skill.infrastructure.fetcher import HttpSkillFetcher
 from .skill.infrastructure.files import FileSkillStore
 from .skill.infrastructure.live import publish_skills_to_live
 from .skill.infrastructure.local_catalog import ClaudeHomeSkillCatalog
 from .skill.infrastructure.repository import SqlSkillRepository
+from .skill.interface.router import SkillUses
 from .skill.interface.router import build_router as skill_router
 from .staff.application import use_cases as staff
 from .staff.domain.events import EmployeeRemoved
@@ -57,8 +60,12 @@ from .work.interface.mcp import build_mcp
 from .work.interface.router import build_router as work_router
 
 
-def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner] = None) -> FastAPI:
-    """`runner` replaces the claude CLI (tests pass a fake that never calls the real one)."""
+def create_app(
+    settings: Optional[Settings] = None,
+    runner: Optional[AgentRunner] = None,
+    skill_fetcher: Optional[SkillFetcher] = None,
+) -> FastAPI:
+    """`runner` replaces the claude CLI and `skill_fetcher` the internet (tests never use the real ones)."""
     settings = settings or Settings.from_env()
     bus, hub, db = EventBus(), Hub(), Database(settings.data_dir)
 
@@ -73,16 +80,22 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
     # ---------- skill ----------
     skill_repo, skill_store = SqlSkillRepository(db), FileSkillStore(settings.data_dir / "skills")
     local_skills = ClaudeHomeSkillCatalog(settings.claude_home)
-    add_bundle = skill.AddBundle(skill_repo, skill_store, bus)
-    skill_uses = (
-        skill.ListSkills(skill_repo),
-        skill.GetSkill(skill_repo, skill_store),
-        skill.ListLocalSkills(skill_repo, local_skills),
-        skill.ImportLocalSkills(skill_repo, local_skills, add_bundle),
-        skill.ApproveSkill(skill_repo, bus),
-        skill.DisableSkill(skill_repo, bus),
-        skill.EnableSkill(skill_repo, bus),
-        skill.RemoveSkill(skill_repo, skill_store, bus),
+    fetcher = skill_fetcher if skill_fetcher is not None else HttpSkillFetcher()
+    add_bundle, fetched = skill.AddBundle(skill_repo, skill_store, bus), skill.FetchedArchives()
+    skill_uses = SkillUses(
+        list_skills=skill.ListSkills(skill_repo),
+        get_skill=skill.GetSkill(skill_repo, skill_store),
+        list_local=skill.ListLocalSkills(skill_repo, local_skills),
+        import_local=skill.ImportLocalSkills(skill_repo, local_skills, add_bundle),
+        fetch=skill.FetchSkills(skill_repo, fetcher, fetched),
+        add_fetched=skill.AddFetchedSkills(skill_repo, fetched, add_bundle),
+        check_update=skill.CheckSkillUpdate(skill_repo, skill_store, fetcher, local_skills, bus),
+        accept_update=skill.AcceptSkillUpdate(skill_repo, skill_store, bus),
+        discard_update=skill.DiscardSkillUpdate(skill_repo, skill_store, bus),
+        approve=skill.ApproveSkill(skill_repo, bus),
+        disable=skill.DisableSkill(skill_repo, bus),
+        enable=skill.EnableSkill(skill_repo, bus),
+        remove=skill.RemoveSkill(skill_repo, skill_store, bus),
     )
 
     # ---------- staff ----------
@@ -198,7 +211,7 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
             decide_approval,
         )
     )
-    app.include_router(skill_router(*skill_uses))
+    app.include_router(skill_router(skill_uses))
     app.include_router(live_router(hub))
     app.router.add_route(MCP_PATH, mcp_app, methods=["GET", "POST", "DELETE"], include_in_schema=False)
     app.state.request_approval = request_approval  # tests ask approvals directly through this

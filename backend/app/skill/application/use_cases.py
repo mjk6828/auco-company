@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import secrets
+import time
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -8,12 +10,24 @@ from ...shared.domain import DomainError, Invalid, NotFound, iso
 from ...shared.events import EventBus
 from ..domain.bundle import SKILL_FILE, Bundle
 from ..domain.events import SkillChanged, SkillRemoved
-from ..domain.ports import LocalSkillCatalog, SkillRepository, SkillStore
-from ..domain.skill import Skill, SkillSource, SourceKind, slugify, unique_slug
+from ..domain.ports import LocalSkillCatalog, SkillFetcher, SkillRepository, SkillStore
+from ..domain.remote import RemoteSource, find_skills, parse_source
+from ..domain.skill import Skill, SkillSource, SkillVersion, SourceKind, slugify, unique_slug
 
 DESCRIPTION_SHOWN = 300
 SKILL_MD_SHOWN = 200 * 1024
 MAX_IMPORT = 100
+
+
+@dataclass(frozen=True)
+class UpdateView:
+    """A newer version waiting for review."""
+
+    ref: str
+    name: str
+    description: str
+    has_scripts: bool
+    stripped_keys: list[str]
 
 
 @dataclass(frozen=True)
@@ -29,12 +43,19 @@ class SkillView:
     has_scripts: bool
     stripped_keys: list[str]
     content_hash: str
+    update: Optional[UpdateView]
     created_at: Optional[str]
     updated_at: Optional[str]
 
 
+def _short(text: str) -> str:
+    return text if len(text) <= DESCRIPTION_SHOWN else text[:DESCRIPTION_SHOWN] + "…"
+
+
 def to_view(s: Skill) -> SkillView:
-    description = s.description if len(s.description) <= DESCRIPTION_SHOWN else s.description[:DESCRIPTION_SHOWN] + "…"
+    description = _short(s.description)
+    p = s.pending
+    update = UpdateView(p.ref, p.name, _short(p.description), p.has_scripts, list(p.stripped_keys)) if p else None
     return SkillView(
         id=s.id or 0,
         slug=s.slug,
@@ -47,6 +68,7 @@ def to_view(s: Skill) -> SkillView:
         has_scripts=s.has_scripts,
         stripped_keys=list(s.stripped_keys),
         content_hash=s.content_hash,
+        update=update,
         created_at=iso(s.created_at),
         updated_at=iso(s.updated_at),
     )
@@ -60,11 +82,27 @@ class FileView:
 
 
 @dataclass(frozen=True)
-class SkillDetail:
-    skill: SkillView
+class Changes:
+    added: list[str]
+    removed: list[str]
+    changed: list[str]
+
+
+@dataclass(frozen=True)
+class VersionDetail:
     files: list[FileView]
     skill_md: str  # cleaned SKILL.md as text, for the review card (drawn as text only)
     skill_md_cut: bool
+
+
+@dataclass(frozen=True)
+class SkillDetail:
+    skill: SkillView
+    files: list[FileView]
+    skill_md: str
+    skill_md_cut: bool
+    update: Optional[VersionDetail]  # the newer version waiting for review, if any
+    changes: Optional[Changes]  # how it differs from the current one
 
 
 @dataclass(frozen=True)
@@ -107,13 +145,26 @@ class GetSkill:
     def __init__(self, repo: SkillRepository, store: SkillStore) -> None:
         self.repo, self.store = repo, store
 
+    def _version(self, skill_id: int, content_hash: str) -> VersionDetail:
+        files = [FileView(f.path, f.size, f.executable) for f in self.store.files(skill_id, content_hash)]
+        raw = self.store.read(skill_id, content_hash, SKILL_FILE)
+        text = raw[:SKILL_MD_SHOWN].decode("utf-8", errors="replace")
+        return VersionDetail(files, text, len(raw) > SKILL_MD_SHOWN)
+
     def __call__(self, skill_id: int) -> SkillDetail:
         skill = _get(self.repo, skill_id)
-        files = [FileView(f.path, f.size, f.executable) for f in self.store.files(skill_id, skill.content_hash)]
-        raw = self.store.read(skill_id, skill.content_hash, SKILL_FILE)
-        cut = len(raw) > SKILL_MD_SHOWN
-        text = raw[:SKILL_MD_SHOWN].decode("utf-8", errors="replace")
-        return SkillDetail(to_view(skill), files, text, cut)
+        now = self._version(skill_id, skill.content_hash)
+        update = changes = None
+        if skill.pending is not None:
+            update = self._version(skill_id, skill.pending.content_hash)
+            old = self.store.file_hashes(skill_id, skill.content_hash)
+            new = self.store.file_hashes(skill_id, skill.pending.content_hash)
+            changes = Changes(
+                added=sorted(set(new) - set(old)),
+                removed=sorted(set(old) - set(new)),
+                changed=sorted(p for p in set(old) & set(new) if old[p] != new[p]),
+            )
+        return SkillDetail(to_view(skill), now.files, now.skill_md, now.skill_md_cut, update, changes)
 
 
 class ListLocalSkills:
@@ -181,6 +232,224 @@ class ImportLocalSkills:
             except DomainError as e:
                 result.skipped.append(Skipped(key, e.message))
         return result
+
+
+# ---------- from the internet ----------
+
+FETCH_TTL_S = 600
+FETCH_KEEP = 5
+MAX_CANDIDATES = 100
+
+
+@dataclass(frozen=True)
+class Candidate:
+    path: str  # skill folder inside the archive ("" = the top)
+    name: str
+    description: str
+    files: int
+    has_scripts: bool
+    stripped_keys: list[str]
+    imported: bool
+    error: str  # why it cannot be added ("" = it can)
+
+
+@dataclass(frozen=True)
+class FetchView:
+    token: str
+    source: str
+    ref: str
+    candidates: list[Candidate]
+
+
+@dataclass
+class _Fetched:
+    source: RemoteSource
+    ref: str
+    bundles: dict[str, Bundle | str]  # path → checked bundle, or the reason it was refused
+    at: float
+
+
+class FetchedArchives:
+    """Downloads waiting for the owner to pick skills: in memory, a few at a time, for ten minutes."""
+
+    def __init__(self, clock=time.monotonic) -> None:  # type: ignore[no-untyped-def]
+        self.clock = clock
+        self._items: dict[str, _Fetched] = {}
+
+    def put(self, item: _Fetched) -> str:
+        self._drop_old()
+        while len(self._items) >= FETCH_KEEP:
+            self._items.pop(next(iter(self._items)))
+        token = secrets.token_urlsafe(16)
+        self._items[token] = item
+        return token
+
+    def get(self, token: str) -> _Fetched:
+        self._drop_old()
+        item = self._items.get(token)
+        if item is None:
+            raise NotFound("받은 지 오래되었어요. 주소로 다시 받아 주세요.")
+        return item
+
+    def _drop_old(self) -> None:
+        now = self.clock()
+        for t in [t for t, i in self._items.items() if now - i.at > FETCH_TTL_S]:
+            del self._items[t]
+
+
+def _folder_name(source: RemoteSource, path: str) -> str:
+    return path.rsplit("/", 1)[-1] if path else (source.repo or "skill")
+
+
+def _checked(files: list, folder: str) -> Bundle | str:  # type: ignore[type-arg]
+    try:
+        return Bundle.build(files, folder)
+    except DomainError as e:
+        return e.message
+
+
+class FetchSkills:
+    def __init__(self, repo: SkillRepository, fetcher: SkillFetcher, cache: FetchedArchives) -> None:
+        self.repo, self.fetcher, self.cache = repo, fetcher, cache
+
+    async def __call__(self, url: str) -> FetchView:
+        source = parse_source(url)
+        archive = await self.fetcher.download(source)
+        found = find_skills(archive.files, source.subpath)
+        if not found:
+            raise Invalid("이 주소에서 SKILL.md가 있는 폴더를 찾지 못했어요.")
+        if len(found) > MAX_CANDIDATES:
+            raise Invalid(
+                f"스킬이 너무 많아요 ({MAX_CANDIDATES}개까지). 폴더 주소(/tree/<브랜치>/<폴더>)로 좁혀 주세요."
+            )
+        bundles: dict[str, Bundle | str] = {}
+        candidates = []
+        for f in found:
+            b = await asyncio.to_thread(_checked, f.files, _folder_name(source, f.path))
+            bundles[f.path] = b
+            imported = self.repo.find_by_source(source.kind, source.location(f.path)) is not None
+            if isinstance(b, Bundle):
+                d = b.doc
+                candidates.append(
+                    Candidate(f.path, d.name, _short(d.description), len(b.files), b.has_scripts,
+                              list(d.stripped_keys), imported, "")
+                )  # fmt: skip
+            else:
+                candidates.append(
+                    Candidate(f.path, _folder_name(source, f.path), "", len(f.files), False, [], imported, b)
+                )
+        token = self.cache.put(_Fetched(source, archive.ref, bundles, self.cache.clock()))
+        return FetchView(token, source.location(""), archive.ref, candidates)
+
+
+class AddFetchedSkills:
+    def __init__(self, repo: SkillRepository, cache: FetchedArchives, add: AddBundle) -> None:
+        self.repo, self.cache, self.add = repo, cache, add
+
+    async def __call__(self, token: str, paths: list[str]) -> ImportResult:
+        if not paths:
+            raise Invalid("보관함에 넣을 스킬을 골라 주세요.")
+        if len(paths) > MAX_CANDIDATES:
+            raise Invalid(f"한 번에 {MAX_CANDIDATES}개까지 넣을 수 있어요.")
+        item = self.cache.get(token)
+        result = ImportResult()
+        for path in dict.fromkeys(paths):
+            b = item.bundles.get(path)
+            location = item.source.location(path)
+            if b is None:
+                result.skipped.append(Skipped(path, "받은 묶음에 없는 폴더예요."))
+            elif isinstance(b, str):
+                result.skipped.append(Skipped(path, b))
+            elif self.repo.find_by_source(item.source.kind, location) is not None:
+                result.skipped.append(Skipped(path, "이미 보관함에 있어요."))
+            else:
+                try:
+                    skill = await self.add(b, SkillSource(item.source.kind, location, item.ref))
+                    result.added.append(to_view(skill))
+                except DomainError as e:
+                    result.skipped.append(Skipped(path, e.message))
+        return result
+
+
+@dataclass(frozen=True)
+class UpdateCheck:
+    found: bool  # a different version is waiting for review
+    skill: SkillView
+
+
+class CheckSkillUpdate:
+    """Looks at the skill's source again. A different version is stored beside the current one, for review."""
+
+    def __init__(
+        self,
+        repo: SkillRepository,
+        store: SkillStore,
+        fetcher: SkillFetcher,
+        catalog: LocalSkillCatalog,
+        bus: EventBus,
+    ) -> None:
+        self.repo, self.store, self.fetcher, self.catalog, self.bus = repo, store, fetcher, catalog, bus
+
+    async def _latest(self, skill: Skill) -> tuple[Bundle, str]:
+        if skill.source.kind is SourceKind.LOCAL:
+            files = await asyncio.to_thread(self.catalog.load_location, skill.source.location)
+            folder = skill.source.location.rstrip("/").rsplit("/", 1)[-1]
+            return await asyncio.to_thread(Bundle.build, files, folder), ""
+        source = parse_source(skill.source.location.split("#", 1)[0])
+        path = source.subpath if source.kind is SourceKind.GITHUB else skill.source.location.partition("#")[2]
+        archive = await self.fetcher.download(source)
+        match = next((f for f in find_skills(archive.files, path) if f.path == path), None)
+        if match is None:
+            raise Invalid("원래 주소에서 이 스킬 폴더를 더 이상 찾을 수 없어요.")
+        return await asyncio.to_thread(Bundle.build, match.files, _folder_name(source, path)), archive.ref
+
+    async def __call__(self, skill_id: int) -> UpdateCheck:
+        skill = _get(self.repo, skill_id)
+        bundle, ref = await self._latest(skill)
+        bundle = bundle.named(skill.slug)
+        previous = skill.pending
+        found = skill.offer_update(SkillVersion.of(bundle, ref or skill.source.ref))
+        if found:
+            try:
+                await asyncio.to_thread(self.store.put, skill_id, bundle)
+            except OSError as e:
+                raise Invalid("새 버전 파일을 저장할 수 없어요. 데이터 폴더 권한을 확인해 주세요.") from e
+        if previous is not None and previous.content_hash not in (skill.content_hash, bundle.content_hash):
+            self.store.remove_version(skill_id, previous.content_hash)  # an older waiting version is replaced
+        self.repo.save(skill)
+        await self.bus.publish(SkillChanged(skill=skill))
+        return UpdateCheck(found, to_view(skill))
+
+
+class AcceptSkillUpdate:
+    def __init__(self, repo: SkillRepository, store: SkillStore, bus: EventBus) -> None:
+        self.repo, self.store, self.bus = repo, store, bus
+
+    async def __call__(self, skill_id: int) -> SkillView:
+        skill = _get(self.repo, skill_id)
+        if skill.pending is not None and not self.store.verify(skill_id, skill.pending.content_hash):
+            raise Invalid("받아 둔 새 버전 파일이 바뀌었어요. 버리고 다시 확인해 주세요.")
+        old = skill.accept_update()
+        self.repo.save(skill)
+        self.store.remove_version(skill_id, old)
+        await self.bus.publish(SkillChanged(skill=skill))
+        return to_view(skill)
+
+
+class DiscardSkillUpdate:
+    def __init__(self, repo: SkillRepository, store: SkillStore, bus: EventBus) -> None:
+        self.repo, self.store, self.bus = repo, store, bus
+
+    async def __call__(self, skill_id: int) -> SkillView:
+        skill = _get(self.repo, skill_id)
+        dropped = skill.discard_update()
+        self.repo.save(skill)
+        self.store.remove_version(skill_id, dropped)
+        await self.bus.publish(SkillChanged(skill=skill))
+        return to_view(skill)
+
+
+# ---------- review states ----------
 
 
 class _Transition:
