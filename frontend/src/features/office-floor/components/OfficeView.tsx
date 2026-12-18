@@ -114,7 +114,6 @@ export function OfficeView({ officeId }: { officeId: number }) {
           officeId={officeId}
           employees={employees}
           onClose={() => setDialog(null)}
-          onStarted={(r) => r.started.forEach((t) => say(t.employee_id, { text: "☀️ 출근했어요!", tone: "done" }, 4000))}
         />
       )}
       {dialog === "edit" && current && (

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useLive } from "@/shared/live";
+import { useLive, useLiveStatus } from "@/shared/live";
 import { workApi } from "../api";
 import type { Task, TaskEvent, WorkLiveMessage } from "../types";
 
@@ -13,18 +13,24 @@ export function useEmployeeTasks(employeeId: number) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [openId, setOpenId] = useState<number | null>(null);
   const [live, setLive] = useState<Record<number, TaskEvent[]>>({});
+  const online = useLiveStatus();
 
+  // Load on mount and again after the live connection comes back: task changes sent while it was down are lost.
   useEffect(() => {
+    if (!online) return;
     let alive = true;
-    workApi.tasks(employeeId).then((t) => {
-      if (!alive) return;
-      setTasks(t);
-      setOpenId(t[0]?.id ?? null);
-    });
+    workApi.tasks(employeeId).then(
+      (t) => {
+        if (!alive) return;
+        setTasks(t);
+        setOpenId((o) => o ?? t[0]?.id ?? null);
+      },
+      () => {},
+    );
     return () => {
       alive = false;
     };
-  }, [employeeId]);
+  }, [employeeId, online]);
 
   useLive<WorkLiveMessage>((m) => {
     if (m.type === "task" && m.task.employee_id === employeeId) {

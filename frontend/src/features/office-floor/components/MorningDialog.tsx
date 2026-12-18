@@ -11,12 +11,10 @@ export function MorningDialog({
   officeId,
   employees,
   onClose,
-  onStarted,
 }: {
   officeId: number;
   employees: Employee[];
   onClose: () => void;
-  onStarted: (result: MorningResult) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,9 +25,7 @@ export function MorningDialog({
     setBusy(true);
     setError(null);
     try {
-      const r = await workApi.startOfficeRoutines(officeId);
-      setResult(r);
-      onStarted(r);
+      setResult(await workApi.startOfficeRoutines(officeId));
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -59,10 +55,10 @@ export function MorningDialog({
     );
 
   return (
-    <Modal title="☀️ 모두 출근" onClose={onClose}>
+    <Modal title="☀️ 모두 출근" onClose={busy ? () => {} : onClose}>
       {ready.length > 0 ? (
         <>
-          <p className="text-sm">쉬고 있는 직원 {ready.length}명이 각자 기본 업무를 시작해요.</p>
+          <p className="text-sm">직원 {ready.length}명이 각자 기본 업무를 시작해요.</p>
           <ul className="mt-3 space-y-2">
             {ready.map((e) => (
               <li key={e.id} className="flex items-start gap-2 rounded-2xl border-2 border-line bg-white p-2">
@@ -88,7 +84,7 @@ export function MorningDialog({
       </p>
       {error && <p className="mt-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-600">{error}</p>}
       <div className="mt-4 flex justify-end gap-2">
-        <button type="button" className="btn btn-ghost" onClick={onClose}>취소</button>
+        <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>취소</button>
         <button type="button" className="btn btn-primary" onClick={start} disabled={busy || ready.length === 0}>
           {busy ? "출근하는 중…" : `☀️ ${ready.length}명 출근!`}
         </button>
