@@ -87,6 +87,6 @@ migrations/                    Alembic env.py와 versions/000N_*.py
 - SQLite는 ALTER가 제한적이라 `render_as_batch=True`로 생성된다(batch 모드). autogenerate가 놓치는 것(이름 바꾸기, 데이터 옮기기, 서버 기본값)은 손으로 쓴다. NOT NULL 컬럼을 더할 때는 기존 행을 위한 `server_default`를 준다.
 - 마이그레이션 파일은 그 시점의 스키마만 다룬다. 앱 코드(도메인·저장소)를 import하지 않는다. 데이터 이전이 필요하면 `op.execute`나 `sa.table`로 쓴다.
 - 새 마이그레이션은 `upgrade` → `downgrade base` → `upgrade head` → `alembic check` 순서로 임시 DB에서 확인한다. 실제 `data/` DB로 시험하지 않는다.
-- 마이그레이션 실행은 **전부 되거나 전부 안 된다.** 파이썬 sqlite3는 CREATE/ALTER를 혼자 커밋하므로, 마이그레이션 전용 엔진(`app/migrate.py`의 `migration_engine`: 자동 트랜잭션 끄고 BEGIN을 직접)으로 한 트랜잭션에서 돌린다. 앱 시작과 `alembic` 명령 둘 다 이 엔진을 쓴다. 중간에 실패해도 반쯤 만든 테이블이 남지 않는다(`test_failed_migration_rolls_back_completely`).
+- 마이그레이션 실행은 **전부 되거나 전부 안 된다.** 파이썬 sqlite3는 CREATE/ALTER를 혼자 커밋하므로, 마이그레이션 전용 엔진(`app/migrate.py`의 `migration_engine`: 자동 트랜잭션 끄고 BEGIN을 직접)으로 한 트랜잭션에서 돌린다. 앱 시작과 `alembic` 명령 둘 다 이 엔진을 쓴다. 중간에 실패해도 반쯤 만든 테이블이 남지 않는다(`test_failed_migration_rolls_back_*`). 대신 실행하는 동안 DB 쓰기 잠금을 쥐므로, 앱이 떠 있는 데이터 폴더에 `alembic` 명령을 돌리지 않는다.
 - Alembic 도입 전(`create_all`) DB는 시작할 때 자동으로 `0001`로 stamp된다(`app/migrate.py`의 `BASELINE`). `0001`의 내용은 바꾸지 않는다.
 - `data/`와 `.venv/`는 커밋하지 않는다.
