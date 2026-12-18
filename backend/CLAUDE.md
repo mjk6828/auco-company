@@ -28,7 +28,7 @@
 | `office` | `Office` | 작업 폴더는 존재하는 절대 경로. 일하는 직원이 있으면 닫을 수 없음 |
 | `staff` | `Employee` | 책상은 사무실당 최대 8개(`MAX_DESKS`). 일하는 중에는 내보낼 수 없음. "항상 허용" 규칙(`allowed_tools`)은 최대 50개. 👑 팀장(`is_lead`)은 사무실당 한 명(`AppointLead`가 기존 팀장을 내림) |
 | `work` | `Task` (자식 엔티티 `TaskEvent`) | 상태 전이 `queued→running→done/failed/cancelled`. 한 직원은 한 번에 한 업무 |
-| `skill` | `Skill` | 앱 전용 스킬 보관함. 들여오면 `pending`(검토 대기)이고 `approve` 전에는 쓸 수 없음. 파일은 `<data>/skills/<id>/<해시>/`의 읽기 전용 복사본. SKILL.md 머리말은 `name`·`description`만 남김. 이 컴퓨터에서 가져올 때는 `~/.claude/skills`와 `installed_plugins.json`의 `installPath`(plugins 폴더 안)만 보고, 화면은 키로만 고름 |
+| `skill` | `Skill` | 앱 전용 스킬 보관함. 들여오면 `pending`(검토 대기)이고 `approve` 전에는 쓸 수 없음. 파일은 `<data>/skills/<id>/<해시>/`의 읽기 전용 복사본. SKILL.md 머리말은 `name`·`description`만 남김. 이 컴퓨터에서 가져올 때는 `~/.claude/skills`와 `installed_plugins.json`의 `installPath`(plugins 폴더 안)만 보고, 화면은 키로만 고름. 버전을 바꾸는 일(새 버전 확인·받아들이기·버리기·지우기)은 스킬마다 `SkillLocks`로 하나씩. 직원에는 사용 중인 스킬만 최대 8개(`Employee.skills`), 스킬을 지우면 직원에게서도 뗌 |
 | `work` | `Issue` (자식 엔티티 `MeetingNote`) | `open→meeting→planned→in_progress→reporting→review→done`, 언제든 `closed`, 회의·보고 실패는 `failed`(다시 회의 가능). 업무 계획(`Plan`)은 에이전트 출력이라 `Plan.parse`로 검증하고 사용자가 확인한 뒤에만 실행. 이슈를 닫으면 그 이슈의 업무(`Task.issue_id`)를 취소. 설계: `docs/specs/2026-12-19-issue-meeting.md` |
 | `work` | `ApprovalRequest` | `pending→approved/denied/expired/cancelled`, 결정은 한 번(저장소 `close()`가 조건부 UPDATE). 업무가 끝나면 cancelled, 재시작하면 expired, 앱 종료 시 기다리던 요청을 모두 닫음. 위험한 명령은 "항상 허용" 불가(`is_risky`) |
 
@@ -79,13 +79,14 @@ migrations/                    Alembic env.py와 versions/000N_*.py
   - 직원이 나가도 이슈 업무 기록은 남는다(대기 중이던 것은 취소). 이슈 업무는 사무실을 닫을 때 지운다.
   - 이슈 단계는 DB 쓰기를 모두 마친 뒤에 알림을 보낸다(`_Changes`를 모아 `_announce`). 사이에 await를 넣지 않는다.
   - `/mcp`(`work/interface/mcp.py`)는 유효한 실행 토큰이 없으면 401. 승인을 묻는 업무는 토큰으로만 정하고 에이전트가 보낸 값으로 정하지 않는다. 도구는 `structured_output=False`(claude가 structuredContent를 거부). MCP 세션 매니저는 앱 lifespan 안에서 돈다.
+  - 🧰 스킬: 직원에게 붙은 스킬은 실행마다 0700 임시 폴더에 `auco-skills` 플러그인(`.claude-plugin/plugin.json` + `skills/<slug>/` 복사본)을 만들어 `--plugin-dir`로 주고 `finally`에서 지운다. 그 폴더에 hooks·MCP·commands를 넣지 않는다(플러그인 폴더의 hooks는 실제로 돈다). 실행 직전 `PrepareSkills`로 해시를 다시 보고 바뀐 것은 뺀다. 회의 차례에는 붙이지 않는다. 일지의 `Skill` 호출은 준 slug만 이름으로 남긴다.
   - 부모가 Claude Code 안에서 떠 있을 때를 대비해 `CLAUDECODE` 등 env를 지운다(`work/infrastructure/claude_cli.py`의 `_STRIP_ENV`).
   - stream-json 원문 해석은 이 파일 안에서만 한다. 밖으로는 `AgentOutput`/`AgentOutcome`만 나간다.
   - 에이전트 출력은 모양을 믿지 않는다. 예상과 다른 메시지·블록은 건너뛴다(`_blocks`). 읽다가 오류가 나거나 취소되면 `finally`에서 claude 프로세스를 반드시 끝낸다(고아 프로세스 금지).
 - 직원마다 `asyncio.Queue` 하나와 워커 하나를 둔다(`work/infrastructure/queue.py`). 업무 하나의 실패가 워커를 죽이지 않도록 `RunTask`가 예외를 삼키고 업무를 실패 처리한다.
 - 시작 순서: `RecoverWork`(실행 중이던 업무 실패 처리, 대기 업무 재등록) 다음에 `ResetStaffAfterRestart`. 순서를 바꾸면 복구가 직원을 오류 상태로 만든다.
 - stream-json 이벤트는 `TaskEvent`(text/tool/tool_result/result/error/system)로 짧게 요약해 저장한다. 원문 JSON 전체를 DB나 WebSocket으로 보내지 않는다.
-- WebSocket 메시지 형식(`employee`, `employee_removed`, `task`, `task_event`, `approval`, `issue`, `meeting_note`)을 바꾸면 프론트 타입도 같이 고친다. 응답 스키마 필드도 마찬가지다.
+- WebSocket 메시지 형식(`employee`, `employee_removed`, `task`, `task_event`, `approval`, `issue`, `meeting_note`, `skill`, `skill_removed`)을 바꾸면 프론트 타입도 같이 고친다. 응답 스키마 필드도 마찬가지다.
 
 ## DB 규칙 (SQLite + Alembic)
 
