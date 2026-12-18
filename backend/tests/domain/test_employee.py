@@ -109,7 +109,22 @@ def test_allow_tool_remembers_once():
     assert e.allowed_tools == ["Bash(npm test)"]
 
 
-@pytest.mark.parametrize("rule", ["", "   ", "Bash(a\nb)", "x" * 501])
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "",
+        "   ",
+        "Bash(a\nb)",
+        "x" * 501,
+        "Bash(a\x00b)",
+        "Bash(a),Read",
+        "-p",
+        "Bash(x) Bash(*)",
+        "Bash((x))",
+        "Bash(x",
+        "1Bash",
+    ],
+)
 def test_allow_tool_rejects_bad_rules(rule):
     with pytest.raises(Invalid):
         hire().allow_tool(rule)
@@ -134,3 +149,10 @@ def test_update_profile_replaces_allowed_tools():
     assert e.allowed_tools == ["Bash(b)"]
     with pytest.raises(Invalid):
         e.update_profile(allowed_tools=["  "])
+
+
+@pytest.mark.parametrize("rule", ["Bash(npm test)", "WebFetch(domain:docs.python.org)", "WebSearch"])
+def test_allow_tool_accepts_rule_shapes_claude_knows(rule):
+    e = hire()
+    e.allow_tool(rule)
+    assert e.allowed_tools == [rule]

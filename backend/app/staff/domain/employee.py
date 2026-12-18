@@ -12,6 +12,7 @@ MAX_DESKS = 8
 MAX_ROUTINE = 4000
 MAX_ALLOWED_TOOLS = 50
 MAX_RULE = 500
+_RULE_SHAPE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\([^()]+\))?")
 _HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 
@@ -68,8 +69,11 @@ def _routine(text: str) -> str:
 def allowed_tool_rule(rule: str) -> str:
     """A permission rule the claude CLI understands, e.g. `Bash(npm test)` or `WebFetch(domain:example.com)`."""
     rule = rule.strip()
-    if not rule or len(rule) > MAX_RULE or "\n" in rule:
+    if not rule or len(rule) > MAX_RULE or not rule.isprintable():
         raise Invalid(f"허용 규칙은 한 줄, {MAX_RULE}자까지예요.")
+    # a tool name, optionally with one (...) specifier: nothing that could split into more rules or more CLI flags
+    if not _RULE_SHAPE.fullmatch(rule) or "," in rule:
+        raise Invalid("허용 규칙 모양이 올바르지 않아요. 예: Bash(npm test)")
     return rule
 
 

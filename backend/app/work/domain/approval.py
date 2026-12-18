@@ -23,24 +23,63 @@ CANCELLED_MESSAGE = "업무가 끝나거나 취소되어 승인 요청이 닫혔
 REPEAT_MESSAGE = "방금 거절된 것과 같은 요청이에요. 같은 일을 다시 시도하지 말고 다른 방법을 찾거나 보고해 주세요."
 TOO_MANY_MESSAGE = "이 업무에서 승인 요청이 너무 많아요. 지금까지 한 일을 보고해 주세요."
 
-# Commands that must never become an "always allow" rule (they still can be approved once).
+# "Always allow" is only offered when the saved rule can match nothing broader than the one command the owner saw.
+# It is an exact-match rule, so the bar is: no claude rule syntax, no shell plumbing, nothing destructive.
+# These commands can still be approved once.
+_RULE_SYNTAX = re.compile(r"[()*,\\]|:\*")  # parentheses, wildcards, list separators, escapes in rule syntax
+_SHELL_PLUMBING = re.compile(r";|&&|\|\||\||`|\$\(|\$\{|>|<")  # chaining, pipes, substitution, redirects
 _RISKY = [
     re.compile(p)
     for p in (
-        r"\brm\s+(-\w*[rf]\w*\s+)*",
-        r"\bsudo\b",
-        r"\bgit\s+push\b",
-        r"\bgit\s+reset\s+--hard\b",
-        r"\b(curl|wget)\b[^|]*\|\s*(ba|z)?sh\b",
-        r"\bchmod\b|\bchown\b",
-        r"\bmkfs\b|\bdd\s+if=",
-        r">\s*/dev/",
+        r"\brm\b",
+        r"\bsudo\b|\bsu\b|\bdoas\b",
+        r"\bgit\b.*\bpush\b",
+        r"\bgit\b.*\breset\b.*--hard",
+        r"\bgit\b.*\bclean\b",
+        r"\b(curl|wget)\b",
+        r"\b(ba|z|da|k)?sh\s+-c\b|\beval\b|\bexec\b|\bxargs\b|\benv\b",
+        r"\bfind\b.*-(delete|exec)",
+        r"\bchmod\b|\bchown\b|\bmkfs\b|\bdd\b|\bshred\b|\btruncate\b",
+        r"\b(kill|pkill|killall)\b",
     )
 ]
+REMEMBERABLE_TOOLS = frozenset({"WebSearch"})  # whole-tool rules: only tools that can not change anything
 
 
 def is_risky(command: str) -> bool:
     return any(p.search(command) for p in _RISKY)
+
+
+def _plain(text: str) -> bool:
+    """One line of printable characters (no NUL, CR, U+2028 … that could hide or split what the owner saw)."""
+    return bool(text) and text.isprintable()
+
+
+def bash_rule(command: str) -> Optional[str]:
+    exact = command.strip()
+    if not _plain(exact) or len(exact) > 300 or exact.startswith("-"):
+        return None
+    if _RULE_SYNTAX.search(exact) or _SHELL_PLUMBING.search(exact) or is_risky(exact):
+        return None
+    return f"Bash({exact})"
+
+
+def webfetch_rule(url: str) -> Optional[str]:
+    if not _plain(url) or "\\" in url:
+        return None
+    try:
+        parts = urlparse(url)
+    except ValueError:
+        return None
+    host = (parts.hostname or "").lower()
+    if parts.scheme not in ("http", "https") or "@" in parts.netloc:
+        return None
+    labels = host.split(".")
+    if len(labels) < 2 or any(not re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?", label) for label in labels):
+        return None  # also refuses localhost, empty labels ("a..b") and leading "-"
+    if all(label.isdigit() for label in labels):
+        return None  # IP address: local network, not a site
+    return f"WebFetch(domain:{host})"
 
 
 def _clip(text: str, n: int) -> str:
@@ -62,16 +101,10 @@ def describe(tool: str, tool_input: dict[str, Any]) -> Described:
     """Domain service: turn a tool call into something a person can judge. Never executes or interprets it."""
     if tool == "Bash":
         command = str(tool_input.get("command", ""))
-        exact = command.strip()
-        safe_rule = exact and "\n" not in exact and len(exact) <= 300 and not is_risky(exact)
-        return Described(
-            f"Bash: {_one_line(command, 160)}", _clip(command, MAX_DETAIL), f"Bash({exact})" if safe_rule else None
-        )
+        return Described(f"Bash: {_one_line(command, 160)}", _clip(command, MAX_DETAIL), bash_rule(command))
     if tool == "WebFetch":
         url = str(tool_input.get("url", ""))
-        host = urlparse(url).hostname or ""
-        rule = f"WebFetch(domain:{host})" if re.fullmatch(r"[A-Za-z0-9.-]+", host) else None
-        return Described(f"WebFetch: {_one_line(url, 160)}", _clip(url, MAX_DETAIL), rule)
+        return Described(f"WebFetch: {_one_line(url, 160)}", _clip(url, MAX_DETAIL), webfetch_rule(url))
     if tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
         path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
         body = json.dumps(
@@ -82,9 +115,8 @@ def describe(tool: str, tool_input: dict[str, Any]) -> Described:
         # file edits: allow them all with the "파일 수정 허용" permission instead of one rule per file
         return Described(f"{tool}: {_one_line(path, 160)}", _clip(f"{path}\n\n{body}", MAX_DETAIL), None)
     text = json.dumps(tool_input, ensure_ascii=False, default=str)
-    return Described(
-        f"{tool}: {_one_line(text, 160)}", _clip(text, MAX_DETAIL), tool if re.fullmatch(r"\w+", tool) else None
-    )
+    rule = tool if tool in REMEMBERABLE_TOOLS else None
+    return Described(f"{tool}: {_one_line(text, 160)}", _clip(text, MAX_DETAIL), rule)
 
 
 def fingerprint(tool: str, tool_input: dict[str, Any]) -> str:

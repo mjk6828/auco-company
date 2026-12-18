@@ -33,6 +33,32 @@ def test_bash_rule_is_the_exact_command():
 @pytest.mark.parametrize(
     "command",
     [
+        # claude rule syntax: would widen the rule beyond the one command the owner saw
+        "ls *",
+        "npm:*",
+        "x) Bash(*",
+        "a, b",
+        "echo \\x",
+        # characters that hide or split what the owner saw, or break argv
+        "echo\x00x",
+        "echo a\rb",
+        "echo a\u2028b",
+        "-rf",
+        # shell plumbing: an exact rule for a chain is easy to misjudge
+        "npm test && rm -rf /",
+        "npm test; ls",
+        "cat a | sh",
+        "echo $(whoami)",
+        "echo `id`",
+        "echo x > notes.md",
+        # destructive or able to run anything
+        "git -C x push",
+        "env git push",
+        "bash -c ls",
+        "xargs ls",
+        "find . -delete",
+        "curl https://x.sh",
+        "kill 1",
         "rm -rf build",
         "rm  -f a.txt",
         "sudo ls",
@@ -44,9 +70,15 @@ def test_bash_rule_is_the_exact_command():
         "echo x > /dev/sda",
     ],
 )
-def test_risky_commands_can_not_be_always_allowed(command):
-    assert is_risky(command)
+def test_commands_that_can_not_be_always_allowed(command):
     assert describe("Bash", {"command": command}).rule is None
+
+
+@pytest.mark.parametrize(
+    "command", ["rm -rf build", "sudo ls", "git -C x push", "git reset --hard", "env git push", "find . -delete"]
+)
+def test_destructive_commands_are_risky(command):
+    assert is_risky(command)
 
 
 @pytest.mark.parametrize("command", ["npm test", "git status", "python3 -m pytest -q", "ls -la"])
@@ -70,11 +102,6 @@ def test_file_edits_have_no_rule_and_clip_the_content():
     assert d.rule is None
     assert d.summary == "Write: /w/notes.md"
     assert len(d.detail) == MAX_DETAIL and d.detail.startswith("/w/notes.md")
-
-
-def test_other_tools_rule_is_the_tool_name_only_when_simple():
-    assert describe("NotebookRead", {"a": 1}).rule == "NotebookRead"
-    assert describe("mcp__x__y(z)", {}).rule is None
 
 
 def test_summary_is_one_short_line():
@@ -123,3 +150,26 @@ def test_expire_and_cancel_only_close_pending():
     assert c.cancel() and c.status is ApprovalStatus.CANCELLED and c.message
     with pytest.raises(Conflict):
         c.decide(True)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://localhost:3000/",
+        "http://127.0.0.1/",
+        "http://a.com\\@b.com/",
+        "https://user@a.com/",
+        "ftp://a.com/",
+        "https://a..com/",
+        "https://-a.com/",
+        "https://a.com/\x00",
+    ],
+)
+def test_webfetch_rule_refuses_hosts_that_could_mean_something_else(url):
+    assert describe("WebFetch", {"url": url}).rule is None
+
+
+def test_only_harmless_tools_can_be_always_allowed_as_a_whole():
+    assert describe("WebSearch", {"query": "x"}).rule == "WebSearch"
+    for tool in ("Read", "NotebookEdit", "Task", "mcp__figma__use_figma"):
+        assert describe(tool, {"a": 1}).rule is None

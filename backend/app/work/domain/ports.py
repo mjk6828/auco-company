@@ -95,6 +95,9 @@ class ApprovalWaiter(Protocol):
         ...
 
     def wake(self, approval_id: int) -> None: ...
+    def discard(self, approval_id: int) -> None:
+        """Forget the wait (the caller stopped waiting): nothing stays behind per request."""
+        ...
 
 
 class ToolAllowlist(Protocol):

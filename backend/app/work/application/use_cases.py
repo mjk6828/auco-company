@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Optional
 
-from ...shared.domain import Conflict, NotFound, iso, utcnow
+from ...shared.domain import Conflict, DomainError, NotFound, iso, utcnow
 from ...shared.events import EventBus
 from ..domain.approval import (
     CANCELLED_MESSAGE,
@@ -16,7 +15,6 @@ from ..domain.approval import (
     RETRY_WINDOW,
     TOO_MANY_MESSAGE,
     ApprovalRequest,
-    fingerprint,
 )
 from ..domain.briefing import system_prompt
 from ..domain.events import AgentSessionSeen, ApprovalChanged, TaskChanged, TaskFinished, TaskLogged, TaskStarted
@@ -470,6 +468,14 @@ class RequestApproval:
         wait: timedelta,
     ) -> None:
         self.approvals, self.tasks, self.waiter, self.bus, self.wait = approvals, tasks, waiter, bus, wait
+        # auto-refusals already written to a task's diary: an agent stuck in a loop gets one line, not hundreds
+        self._noted: set[tuple[int, str]] = set()
+
+    async def _refuse(self, ask: ApprovalRequest, key: str, diary: str, message: str) -> Verdict:
+        if (ask.task_id, key) not in self._noted:
+            self._noted.add((ask.task_id, key))
+            await _diary(self.tasks, self.bus, ask, diary)
+        return Verdict(False, message)
 
     async def __call__(self, task_id: int, tool: str, tool_input: dict) -> Verdict:  # type: ignore[type-arg]
         task = self.tasks.get(task_id)
@@ -484,21 +490,23 @@ class RequestApproval:
             wait=self.wait,
         )
         if self.approvals.count_for_task(task_id) >= MAX_PER_TASK:
-            await _diary(self.tasks, self.bus, ask, f"🚫 승인 요청이 너무 많아 바로 거절했어요: {ask.summary}")
-            return Verdict(False, TOO_MANY_MESSAGE)
-        if self.approvals.refused_since(task_id, fingerprint(tool, tool_input), utcnow() - RETRY_WINDOW):
-            await _diary(self.tasks, self.bus, ask, f"🚫 방금 거절된 요청이라 바로 거절했어요: {ask.summary}")
-            return Verdict(False, REPEAT_MESSAGE)
+            note = f"🚫 승인 요청이 너무 많아 이 업무의 요청은 바로 거절해요: {ask.summary}"
+            return await self._refuse(ask, "too-many", note, TOO_MANY_MESSAGE)
+        if self.approvals.refused_since(task_id, ask.fingerprint, utcnow() - RETRY_WINDOW):
+            note = f"🚫 방금 거절된 요청이라 바로 거절했어요: {ask.summary}"
+            return await self._refuse(ask, ask.fingerprint, note, REPEAT_MESSAGE)
 
         a = self.approvals.add(ask)
         self.waiter.open(a.id)  # type: ignore[arg-type]
-        await _diary(self.tasks, self.bus, a, f"🙋 승인 요청: {a.summary}")
-        await self.bus.publish(ApprovalChanged(approval=a))
         try:
+            await _diary(self.tasks, self.bus, a, f"🙋 승인 요청: {a.summary}")
+            await self.bus.publish(ApprovalChanged(approval=a))
             await self.waiter.wait(a.id, self.wait.total_seconds())  # type: ignore[arg-type]
-        except asyncio.CancelledError:  # the CLI went away while asking (killed, cancelled)
+        except BaseException:  # the CLI went away while asking (killed, cancelled), or announcing it failed
             await self._end(a.id, "cancel", "🙅 승인 요청이 닫혔어요")  # type: ignore[arg-type]
             raise
+        finally:
+            self.waiter.discard(a.id)  # type: ignore[arg-type]
         current = await self._end(a.id, "expire", "⏰ 응답이 없어 거절됐어요")  # type: ignore[arg-type]
         if current is None:
             return Verdict(False, CANCELLED_MESSAGE)
@@ -542,12 +550,18 @@ class DecideApproval:
             self.allowlist.ensure_room(a.employee_id, a.rule)  # type: ignore[arg-type]
         if not self.approvals.close(a):
             raise Conflict("이미 처리된 승인 요청이에요.")
-        if remember:
-            await self.allowlist.allow(a.employee_id, a.rule)  # type: ignore[arg-type]
-        text = "✅ 허용됨" if allow else "🚫 거절됨"
-        await _diary(self.tasks, self.bus, a, f"{text} (항상 허용: {a.rule})" if remember else text)
-        await self.bus.publish(ApprovalChanged(approval=a))
+        # the decision is final from here: the waiting agent is told no matter what happens next
         self.waiter.wake(a.id)  # type: ignore[arg-type]
+        text = "✅ 허용됨" if allow else "🚫 거절됨"
+        try:
+            if remember:
+                await self.allowlist.allow(a.employee_id, a.rule)  # type: ignore[arg-type]
+                text = f"{text} (항상 허용: {a.rule})"
+        except DomainError as exc:  # e.g. the list filled up in between: allowed once, not remembered
+            log.warning("approval %s: could not remember %s: %s", a.id, a.rule, exc)
+            text = f"{text} (항상 허용은 저장하지 못했어요)"
+        await _diary(self.tasks, self.bus, a, text)
+        await self.bus.publish(ApprovalChanged(approval=a))
         return approval_view(a)
 
 

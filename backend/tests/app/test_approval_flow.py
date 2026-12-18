@@ -250,3 +250,42 @@ def test_live_message_on_ask_and_decide(api: Api):
                 assert m["approval"]["status"] == "approved"
                 break
         answer.result(timeout=5)
+
+
+def test_repeated_auto_refusals_write_one_diary_line(api: Api):
+    office, _, task = running(api)
+    first = ask(api, task["id"], "python3 x.py")
+    [a] = wait_pending(api, office["id"])
+    api.call("POST", f"/api/approvals/{a['id']}/decision", json={"allow": False})
+    first.result(timeout=5)
+    for _ in range(3):
+        assert ask(api, task["id"], "python3 x.py").result(timeout=5).message == REPEAT_MESSAGE
+    assert sum("방금 거절된 요청" in s for s in api.logs(task["id"])) == 1
+
+
+def test_agent_going_away_closes_its_request(api: Api):
+    office, _, task = running(api)
+    answer = ask(api, task["id"])
+    [a] = wait_pending(api, office["id"])
+    answer.cancel()  # like the CLI being killed mid-question: the waiting call is cancelled
+    api.wait(lambda: pending(api, office["id"]) == [], "request closed")
+    api.wait(lambda: "🙅 승인 요청이 닫혔어요" in api.logs(task["id"]), "diary line")
+    api.call("POST", f"/api/approvals/{a['id']}/decision", 409, json={"allow": True})
+
+
+def test_remember_failing_after_the_decision_still_answers_the_agent(api: Api, monkeypatch):
+    from app.shared.domain import Conflict
+    from app.staff.application.use_cases import AllowTool
+
+    async def full(self, employee_id, rule):  # type: ignore[no-untyped-def]
+        raise Conflict("가득 찼어요")
+
+    monkeypatch.setattr(AllowTool, "__call__", full)  # the list filled up between the check and the save
+    office, emp, task = running(api)
+    answer = ask(api, task["id"], "npm test")
+    [a] = wait_pending(api, office["id"])
+    decided = api.call("POST", f"/api/approvals/{a['id']}/decision", json={"allow": True, "remember": True})
+    assert decided["status"] == "approved"
+    assert answer.result(timeout=5).allow  # not left hanging until the expiry
+    assert "✅ 허용됨 (항상 허용은 저장하지 못했어요)" in api.logs(task["id"])
+    assert pending(api, office["id"]) == []

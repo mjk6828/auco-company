@@ -139,8 +139,9 @@ class AsyncioApprovalWaiter:
             return True
         except TimeoutError:
             return False
-        finally:
-            self._events.pop(approval_id, None)
+
+    def discard(self, approval_id: int) -> None:
+        self._events.pop(approval_id, None)
 
     def wake(self, approval_id: int) -> None:
         event = self._events.get(approval_id)
