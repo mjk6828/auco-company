@@ -36,8 +36,8 @@ class RemoteSource:
             url = f"https://github.com/{self.owner}/{self.repo}"
             if self.ref or skill_path:
                 url += f"/tree/{quote(self.ref or 'HEAD', safe='')}"  # HEAD = the default branch
-            return f"{url}/{skill_path}" if skill_path else url
-        return f"{self.url}#{skill_path}" if skill_path else self.url
+            return f"{url}/{quote(skill_path, safe='/')}" if skill_path else url
+        return f"{self.url}#{quote(skill_path, safe='/')}" if skill_path else self.url
 
 
 def parse_source(url: str) -> RemoteSource:
@@ -55,7 +55,8 @@ def parse_source(url: str) -> RemoteSource:
         segs = [unquote(s) for s in parts.path.split("/") if s]
         if len(segs) < 2:
             raise Invalid("GitHub 저장소 주소를 넣어 주세요 (예: https://github.com/<계정>/<저장소>).")
-        owner, repo = segs[0], segs[1].removesuffix(".git")
+        # GitHub names ignore case: one spelling, so the same skill is not brought in twice
+        owner, repo = segs[0].lower(), segs[1].removesuffix(".git").lower()
         if not _NAME.match(owner) or not _NAME.match(repo):
             raise Invalid("GitHub 저장소 주소를 확인해 주세요.")
         ref = subpath = ""
@@ -64,7 +65,7 @@ def parse_source(url: str) -> RemoteSource:
                 raise Invalid("GitHub 주소는 저장소나 폴더(/tree/<브랜치>/<폴더>)를 넣어 주세요.")
             # a branch name may contain "/": we only take one segment; deeper branches use the commit address
             ref, subpath = segs[3], "/".join(segs[4:])
-            if segs[2] == "blob" and subpath.endswith(SKILL_FILE):
+            if segs[2] == "blob" and (subpath == SKILL_FILE or subpath.endswith("/" + SKILL_FILE)):
                 subpath = subpath[: -len(SKILL_FILE)].rstrip("/")
             if not _REF.match(ref) or ".." in ref or any(p in ("", ".", "..") for p in subpath.split("/") if subpath):
                 raise Invalid("GitHub 주소를 확인해 주세요.")
@@ -72,6 +73,8 @@ def parse_source(url: str) -> RemoteSource:
         return RemoteSource(SourceKind.GITHUB, clean, owner, repo, ref, subpath)
     if not parts.path.lower().endswith(".zip"):
         raise Invalid("GitHub 저장소 주소나 .zip 파일 주소를 넣어 주세요.")
+    if parts.query:  # often a signed link: it would be kept and shown as the skill's source
+        raise Invalid("?가 붙은 주소(서명된 링크 등)는 받을 수 없어요. 공개된 .zip 주소를 넣어 주세요.")
     return RemoteSource(SourceKind.ZIP, parts._replace(fragment="").geturl())
 
 

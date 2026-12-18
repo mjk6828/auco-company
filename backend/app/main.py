@@ -88,6 +88,7 @@ def create_app(
     local_skills = ClaudeHomeSkillCatalog(settings.claude_home)
     fetcher = skill_fetcher if skill_fetcher is not None else HttpSkillFetcher()
     add_bundle, fetched = skill.AddBundle(skill_repo, skill_store, bus), skill.FetchedArchives()
+    skill_locks = skill.SkillLocks()
     skill_uses = SkillUses(
         list_skills=skill.ListSkills(skill_repo),
         get_skill=skill.GetSkill(skill_repo, skill_store),
@@ -95,13 +96,13 @@ def create_app(
         import_local=skill.ImportLocalSkills(skill_repo, local_skills, add_bundle),
         fetch=skill.FetchSkills(skill_repo, fetcher, fetched),
         add_fetched=skill.AddFetchedSkills(skill_repo, fetched, add_bundle),
-        check_update=skill.CheckSkillUpdate(skill_repo, skill_store, fetcher, local_skills, bus),
-        accept_update=skill.AcceptSkillUpdate(skill_repo, skill_store, bus),
-        discard_update=skill.DiscardSkillUpdate(skill_repo, skill_store, bus),
+        check_update=skill.CheckSkillUpdate(skill_repo, skill_store, fetcher, local_skills, bus, skill_locks),
+        accept_update=skill.AcceptSkillUpdate(skill_repo, skill_store, bus, skill_locks),
+        discard_update=skill.DiscardSkillUpdate(skill_repo, skill_store, bus, skill_locks),
         approve=skill.ApproveSkill(skill_repo, bus),
         disable=skill.DisableSkill(skill_repo, bus),
         enable=skill.EnableSkill(skill_repo, bus),
-        remove=skill.RemoveSkill(skill_repo, skill_store, bus),
+        remove=skill.RemoveSkill(skill_repo, skill_store, bus, skill_locks),
     )
     skill_library = SkillLibraryAdapter(skill.UsableSkills(skill_repo))
     skill_shelf = SkillShelfAdapter(skill.PrepareSkills(skill_repo, skill_store))

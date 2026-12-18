@@ -92,8 +92,24 @@ def test_addresses():
     assert (again.ref, again.subpath, again.location("a/b")) == ("HEAD", "a/b", root.location("a/b"))
     blob = parse_source("https://github.com/acme/skills/blob/main/prd/SKILL.md")
     assert blob.subpath == "prd"
-    z = parse_source("https://example.com/files/prd.zip?x=1#frag")
-    assert z.url == "https://example.com/files/prd.zip?x=1" and z.location("prd") == z.url + "#prd"
+    z = parse_source("https://example.com/files/prd.zip#frag")
+    assert z.url == "https://example.com/files/prd.zip" and z.location("prd") == z.url + "#prd"
+    with pytest.raises(Invalid, match="서명된 링크"):  # a query is often a secret: it would be stored and shown
+        parse_source("https://example.com/files/prd.zip?X-Amz-Signature=abc")
+    assert parse_source("https://github.com/Acme/Skills").location("") == "https://github.com/acme/skills"
+    assert parse_source("https://github.com/a/b/blob/main/prd/fooSKILL.md").subpath == "prd/fooSKILL.md"
+    assert parse_source("https://github.com/a/b/blob/main/SKILL.md").subpath == ""
+
+
+@pytest.mark.parametrize("folder", ["skills/my skill", "skills/a?b", "skills/a#b", "skills/100%25", "스킬/기획"])
+def test_odd_folder_names_survive_the_round_trip(folder):
+    g = parse_source("https://github.com/acme/skills")
+    assert parse_source(g.location(folder)).subpath == folder
+    z = parse_source("https://example.com/s.zip")
+    loc = z.location(folder)
+    from urllib.parse import unquote
+
+    assert parse_source(loc.split("#", 1)[0]).url == z.url and unquote(loc.partition("#")[2]) == folder
 
 
 @pytest.mark.parametrize(
@@ -207,3 +223,77 @@ async def test_zip_ref_is_its_hash_and_connection_errors_are_korean():
 
     with pytest.raises(Invalid, match="연결하지 못했어요"):
         await fetcher(down).download(parse_source("https://files.example.com/s.zip"))
+
+
+# ---------- review 2 ----------
+
+
+def test_broken_archives_are_a_korean_error_never_a_crash():
+    good = make_zip({"SKILL.md": MD, "notes.md": os.urandom(4000)})
+    # flip bytes in the compressed data and in the central directory: zlib errors, odd versions …
+    for i in range(0, len(good), 7):
+        bad = bytearray(good)
+        bad[i] ^= 0xFF
+        try:
+            unzip_skills(bytes(bad))
+        except Invalid:
+            pass
+
+
+def test_odd_names_outside_skill_folders_do_not_matter():
+    z = make_zip({"repo/skills/prd/SKILL.md": MD, "repo/docs/win\\path.txt": b"x", "repo/" + "d" * 300: b"y"})
+    assert [f.path for f in unzip_skills(z)] == ["skills/prd/SKILL.md"]
+    with pytest.raises(Invalid):
+        unzip_skills(make_zip({"repo/skills/prd/SKILL.md": MD, "repo/skills/prd/a\\b.md": b"x"}))
+
+
+async def test_the_host_checked_is_the_host_connected_to():
+    asked: list[str] = []
+
+    def resolver(host: str) -> list[str]:
+        asked.append(host)
+        return ["140.82.112.3"]
+
+    connected: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        connected.append(req.url.raw_host.decode())
+        return httpx.Response(200, content=make_zip({"SKILL.md": MD}))
+
+    await fetcher(handler, resolver).download(parse_source("https://faß.de/s.zip"))
+    assert asked == connected == ["xn--fa-hia.de"]
+
+
+async def test_nat64_addresses_are_refused():
+    f = fetcher(lambda req: httpx.Response(200, content=b""), resolver=lambda host: ["64:ff9b::a00:1"])
+    with pytest.raises(Invalid, match="내부 네트워크"):
+        await f.download(parse_source("https://files.example.com/s.zip"))
+
+
+async def test_compressed_replies_are_refused_and_identity_is_asked():
+    seen: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(req.headers.get("accept-encoding", ""))
+        return httpx.Response(200, headers={"content-encoding": "gzip"}, content=b"\x1f\x8b")
+
+    with pytest.raises(Invalid, match="압축해서"):
+        await fetcher(handler).download(parse_source("https://files.example.com/s.zip"))
+    assert seen == ["identity"]
+
+
+async def test_a_trickling_server_hits_the_total_time_limit():
+    import asyncio
+
+    async def slow():  # type: ignore[no-untyped-def]
+        while True:
+            await asyncio.sleep(0.05)
+            yield b"x"
+
+    f = HttpSkillFetcher(
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, content=slow())),
+        resolver=public,
+        total_timeout=0.3,
+    )
+    with pytest.raises(Invalid, match="너무 오래"):
+        await f.download(parse_source("https://files.example.com/s.zip"))

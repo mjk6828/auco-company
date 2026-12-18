@@ -5,6 +5,7 @@ import secrets
 import time
 from dataclasses import dataclass, field
 from typing import Optional
+from urllib.parse import unquote
 
 from ...shared.domain import DomainError, Invalid, NotFound, iso
 from ...shared.events import EventBus
@@ -28,6 +29,7 @@ class UpdateView:
     description: str
     has_scripts: bool
     stripped_keys: list[str]
+    content_hash: str
 
 
 @dataclass(frozen=True)
@@ -55,7 +57,11 @@ def _short(text: str) -> str:
 def to_view(s: Skill) -> SkillView:
     description = _short(s.description)
     p = s.pending
-    update = UpdateView(p.ref, p.name, _short(p.description), p.has_scripts, list(p.stripped_keys)) if p else None
+    update = (
+        UpdateView(p.ref, p.name, _short(p.description), p.has_scripts, list(p.stripped_keys), p.content_hash)
+        if p
+        else None
+    )
     return SkillView(
         id=s.id or 0,
         slug=s.slug,
@@ -156,7 +162,10 @@ class GetSkill:
         now = self._version(skill_id, skill.content_hash)
         update = changes = None
         if skill.pending is not None:
-            update = self._version(skill_id, skill.pending.content_hash)
+            try:
+                update = self._version(skill_id, skill.pending.content_hash)
+            except NotFound:  # the waiting version's files are gone: show the skill, offer no update
+                return SkillDetail(to_view(skill), now.files, now.skill_md, now.skill_md_cut, None, None)
             old = self.store.file_hashes(skill_id, skill.content_hash)
             new = self.store.file_hashes(skill_id, skill.pending.content_hash)
             changes = Changes(
@@ -377,6 +386,20 @@ class UpdateCheck:
     skill: SkillView
 
 
+class SkillLocks:
+    """One lock per skill for the steps that change its stored versions (check, accept, discard, remove).
+
+    A check waits on the internet; without this, two of them, or a check and an accept, would each act on
+    what they read before the wait and leave the skill pointing at removed files.
+    """
+
+    def __init__(self) -> None:
+        self._locks: dict[int, asyncio.Lock] = {}
+
+    def __call__(self, skill_id: int) -> asyncio.Lock:
+        return self._locks.setdefault(skill_id, asyncio.Lock())
+
+
 class CheckSkillUpdate:
     """Looks at the skill's source again. A different version is stored beside the current one, for review."""
 
@@ -387,8 +410,10 @@ class CheckSkillUpdate:
         fetcher: SkillFetcher,
         catalog: LocalSkillCatalog,
         bus: EventBus,
+        locks: SkillLocks,
     ) -> None:
         self.repo, self.store, self.fetcher, self.catalog, self.bus = repo, store, fetcher, catalog, bus
+        self.locks = locks
 
     async def _latest(self, skill: Skill) -> tuple[Bundle, str]:
         if skill.source.kind is SourceKind.LOCAL:
@@ -396,7 +421,7 @@ class CheckSkillUpdate:
             folder = skill.source.location.rstrip("/").rsplit("/", 1)[-1]
             return await asyncio.to_thread(Bundle.build, files, folder), ""
         source = parse_source(skill.source.location.split("#", 1)[0])
-        path = source.subpath if source.kind is SourceKind.GITHUB else skill.source.location.partition("#")[2]
+        path = source.subpath if source.kind is SourceKind.GITHUB else unquote(skill.source.location.partition("#")[2])
         archive = await self.fetcher.download(source)
         match = next((f for f in find_skills(archive.files, path) if f.path == path), None)
         if match is None:
@@ -404,47 +429,59 @@ class CheckSkillUpdate:
         return await asyncio.to_thread(Bundle.build, match.files, _folder_name(source, path)), archive.ref
 
     async def __call__(self, skill_id: int) -> UpdateCheck:
-        skill = _get(self.repo, skill_id)
-        bundle, ref = await self._latest(skill)
-        bundle = bundle.named(skill.slug)
-        previous = skill.pending
-        found = skill.offer_update(SkillVersion.of(bundle, ref or skill.source.ref))
-        if found:
-            try:
-                await asyncio.to_thread(self.store.put, skill_id, bundle)
-            except OSError as e:
-                raise Invalid("새 버전 파일을 저장할 수 없어요. 데이터 폴더 권한을 확인해 주세요.") from e
-        if previous is not None and previous.content_hash not in (skill.content_hash, bundle.content_hash):
-            self.store.remove_version(skill_id, previous.content_hash)  # an older waiting version is replaced
-        self.repo.save(skill)
+        async with self.locks(skill_id):
+            seen = _get(self.repo, skill_id)
+            bundle, ref = await self._latest(seen)
+            bundle = bundle.named(seen.slug)
+            # read again after the wait: the owner may have turned it off meanwhile, which must stay
+            skill = self.repo.get(skill_id)
+            if skill is None:
+                raise NotFound("스킬을 찾을 수 없어요.")
+            new_hash = bundle.content_hash
+            if new_hash != skill.content_hash and (skill.pending is None or skill.pending.content_hash != new_hash):
+                try:
+                    await asyncio.to_thread(self.store.put, skill_id, bundle)
+                except OSError as e:
+                    raise Invalid("새 버전 파일을 저장할 수 없어요. 데이터 폴더 권한을 확인해 주세요.") from e
+                skill = self.repo.get(skill_id)  # nothing else changes versions while we hold the lock
+                if skill is None:
+                    self.store.remove(skill_id)
+                    raise NotFound("스킬을 찾을 수 없어요.")
+            previous = skill.pending
+            found = skill.offer_update(SkillVersion.of(bundle, ref or skill.source.ref))
+            self.repo.save(skill)
+            if previous is not None and previous.content_hash not in (skill.content_hash, new_hash):
+                self.store.remove_version(skill_id, previous.content_hash)  # an older waiting version is replaced
         await self.bus.publish(SkillChanged(skill=skill))
         return UpdateCheck(found, to_view(skill))
 
 
 class AcceptSkillUpdate:
-    def __init__(self, repo: SkillRepository, store: SkillStore, bus: EventBus) -> None:
-        self.repo, self.store, self.bus = repo, store, bus
+    def __init__(self, repo: SkillRepository, store: SkillStore, bus: EventBus, locks: SkillLocks) -> None:
+        self.repo, self.store, self.bus, self.locks = repo, store, bus, locks
 
     async def __call__(self, skill_id: int) -> SkillView:
-        skill = _get(self.repo, skill_id)
-        if skill.pending is not None and not self.store.verify(skill_id, skill.pending.content_hash):
-            raise Invalid("받아 둔 새 버전 파일이 바뀌었어요. 버리고 다시 확인해 주세요.")
-        old = skill.accept_update()
-        self.repo.save(skill)
-        self.store.remove_version(skill_id, old)
+        async with self.locks(skill_id):
+            skill = _get(self.repo, skill_id)
+            if skill.pending is not None and not self.store.verify(skill_id, skill.pending.content_hash):
+                raise Invalid("받아 둔 새 버전 파일이 바뀌었어요. 버리고 다시 확인해 주세요.")
+            old = skill.accept_update()
+            self.repo.save(skill)
+            self.store.remove_version(skill_id, old)
         await self.bus.publish(SkillChanged(skill=skill))
         return to_view(skill)
 
 
 class DiscardSkillUpdate:
-    def __init__(self, repo: SkillRepository, store: SkillStore, bus: EventBus) -> None:
-        self.repo, self.store, self.bus = repo, store, bus
+    def __init__(self, repo: SkillRepository, store: SkillStore, bus: EventBus, locks: SkillLocks) -> None:
+        self.repo, self.store, self.bus, self.locks = repo, store, bus, locks
 
     async def __call__(self, skill_id: int) -> SkillView:
-        skill = _get(self.repo, skill_id)
-        dropped = skill.discard_update()
-        self.repo.save(skill)
-        self.store.remove_version(skill_id, dropped)
+        async with self.locks(skill_id):
+            skill = _get(self.repo, skill_id)
+            dropped = skill.discard_update()
+            self.repo.save(skill)
+            self.store.remove_version(skill_id, dropped)
         await self.bus.publish(SkillChanged(skill=skill))
         return to_view(skill)
 
@@ -531,11 +568,12 @@ class EnableSkill(_Transition):
 
 
 class RemoveSkill:
-    def __init__(self, repo: SkillRepository, store: SkillStore, bus: EventBus) -> None:
-        self.repo, self.store, self.bus = repo, store, bus
+    def __init__(self, repo: SkillRepository, store: SkillStore, bus: EventBus, locks: SkillLocks) -> None:
+        self.repo, self.store, self.bus, self.locks = repo, store, bus, locks
 
     async def __call__(self, skill_id: int) -> None:
-        _get(self.repo, skill_id)
-        self.store.remove(skill_id)  # files first: if that fails the skill stays listed, not half gone
-        self.repo.delete(skill_id)
+        async with self.locks(skill_id):  # waits for a running update check, so it cannot add files after
+            _get(self.repo, skill_id)
+            self.store.remove(skill_id)  # files first: if that fails the skill stays listed, not half gone
+            self.repo.delete(skill_id)
         await self.bus.publish(SkillRemoved(skill_id=skill_id))

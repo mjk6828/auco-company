@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import shutil
+import threading
 from pathlib import Path
 
 from app.skill.domain.bundle import BundleFile
@@ -107,3 +110,124 @@ def test_a_local_skill_can_be_checked_too(api, tmp_path: Path):
 
     shutil.rmtree(d)
     api.call("POST", f"/api/skills/{sid}/check-update", 404)
+
+
+# ---------- an update check waits on the internet: nothing done meanwhile may be lost ----------
+
+
+def _added(api, fetcher) -> int:
+    fetcher.archives[REPO] = archive()
+    got = api.call("POST", "/api/skills/fetch", json={"url": REPO})
+    sid = api.call("POST", f"/api/skills/fetch/{got['token']}/add", json={"paths": ["skills/prd"]})["added"][0]["id"]
+    api.call("POST", f"/api/skills/{sid}/approve")
+    return sid
+
+
+def _slow_check(api, fetcher, sid: int, expect: int = 200) -> tuple[threading.Thread, dict]:
+    fetcher.gate = threading.Event()
+    seen = len(fetcher.calls)
+    out: dict = {}
+    t = _in_background(lambda: out.update(r=api.call("POST", f"/api/skills/{sid}/check-update", expect)))
+    api.wait(lambda: len(fetcher.calls) > seen, "the check is downloading")
+    return t, out
+
+
+def _in_background(fn) -> threading.Thread:  # type: ignore[no-untyped-def]
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            fn()
+        except BaseException as e:  # noqa: BLE001 (re-raised by join_ok)
+            errors.append(e)
+
+    t = threading.Thread(target=run)
+    t.errors = errors  # type: ignore[attr-defined]
+    t.start()
+    return t
+
+
+def join_ok(*threads: threading.Thread) -> None:
+    for t in threads:
+        t.join(5)
+        assert not t.is_alive()
+        if t.errors:  # type: ignore[attr-defined]
+            raise t.errors[0]  # type: ignore[attr-defined]
+
+
+def _versions(data_dir: Path, sid: int) -> int:
+    return len([p for p in (data_dir / "skills" / str(sid)).iterdir() if not p.name.startswith(".")])
+
+
+def test_turning_off_during_a_check_stays_off(api, fetcher):
+    sid = _added(api, fetcher)
+    fetcher.archives[REPO] = archive(md=MD.replace(b"Write it.", b"v2"), ref="c" * 40)
+    t, out = _slow_check(api, fetcher, sid)
+    assert api.call("POST", f"/api/skills/{sid}/disable")["status"] == "disabled"
+    fetcher.gate.set()
+    join_ok(t)
+    assert out["r"]["found"] is True
+    assert api.call("GET", f"/api/skills/{sid}")["skill"]["status"] == "disabled"
+
+
+def test_accepting_during_a_check_keeps_the_skill_whole(api, fetcher, data_dir: Path):
+    sid = _added(api, fetcher)
+    fetcher.archives[REPO] = archive(md=MD.replace(b"Write it.", b"v2"), ref="c" * 40)
+    api.call("POST", f"/api/skills/{sid}/check-update")
+    fetcher.archives[REPO] = archive(md=MD.replace(b"Write it.", b"v3"), ref="d" * 40)
+    t, out = _slow_check(api, fetcher, sid)
+    accept = _in_background(lambda: api.call("POST", f"/api/skills/{sid}/accept-update"))  # waits for the check
+    fetcher.gate.set()
+    join_ok(t, accept)
+    detail = api.call("GET", f"/api/skills/{sid}")  # 200: the skill still points at files that exist
+    assert "v3" in detail["skill_md"] and detail["update"] is None
+    assert _versions(data_dir, sid) == 1
+
+
+def test_two_checks_leave_current_and_one_waiting(api, fetcher, data_dir: Path):
+    sid = _added(api, fetcher)
+    fetcher.archives[REPO] = archive(md=MD.replace(b"Write it.", b"v2"), ref="c" * 40)
+    t, _ = _slow_check(api, fetcher, sid)
+    fetcher.archives[REPO] = archive(md=MD.replace(b"Write it.", b"v3"), ref="d" * 40)
+    t2 = _in_background(lambda: api.call("POST", f"/api/skills/{sid}/check-update"))
+    fetcher.gate.set()
+    join_ok(t, t2)
+    detail = api.call("GET", f"/api/skills/{sid}")
+    assert detail["skill"]["update"]["ref"] == "d" * 40 and "v3" in detail["update"]["skill_md"]
+    assert _versions(data_dir, sid) == 2
+
+
+def test_removing_during_a_check_leaves_no_files(api, fetcher, data_dir: Path):
+    sid = _added(api, fetcher)
+    fetcher.archives[REPO] = archive(md=MD.replace(b"Write it.", b"v2"), ref="c" * 40)
+    t, _ = _slow_check(api, fetcher, sid)  # the removal waits for the check, then takes every version
+    rm = _in_background(lambda: api.call("DELETE", f"/api/skills/{sid}", 204))
+    fetcher.gate.set()
+    join_ok(t, rm)
+    assert not (data_dir / "skills" / str(sid)).exists()
+    api.call("GET", f"/api/skills/{sid}", 404)
+
+
+def test_same_version_drops_the_waiting_one_and_tampered_waiting_files_are_refused(api, fetcher, data_dir: Path):
+    sid = _added(api, fetcher)
+    fetcher.archives[REPO] = archive(md=MD.replace(b"Write it.", b"v2"), ref="c" * 40)
+    pending = api.call("POST", f"/api/skills/{sid}/check-update")["skill"]["update"]
+    f = data_dir / "skills" / str(sid) / pending["content_hash"][:12] / "SKILL.md"
+    os.chmod(f, 0o644)
+    f.write_text("tampered")
+    api.call("POST", f"/api/skills/{sid}/accept-update", 400)
+    fetcher.archives[REPO] = archive()  # the source went back to what is in use
+    assert api.call("POST", f"/api/skills/{sid}/check-update")["skill"]["update"] is None
+    assert _versions(data_dir, sid) == 1
+
+
+def test_a_missing_waiting_version_does_not_hide_the_skill(api, fetcher, data_dir: Path):
+    sid = _added(api, fetcher)
+    fetcher.archives[REPO] = archive(md=MD.replace(b"Write it.", b"v2"), ref="c" * 40)
+    pending = api.call("POST", f"/api/skills/{sid}/check-update")["skill"]["update"]
+    folder = data_dir / "skills" / str(sid) / pending["content_hash"][:12]
+    for p in folder.rglob("*"):
+        os.chmod(p, 0o644)
+    shutil.rmtree(folder)
+    detail = api.call("GET", f"/api/skills/{sid}")
+    assert detail["update"] is None and "Write it." in detail["skill_md"]

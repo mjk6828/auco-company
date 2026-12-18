@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Optional
@@ -91,11 +92,17 @@ class FakeFetcher:
 
         self.archives: dict[str, Archive] = {}
         self.calls: list[str] = []
+        self.gate: Optional[threading.Event] = None  # set: downloads wait until the test opens it
 
     async def download(self, source):  # type: ignore[no-untyped-def]
         from app.shared.domain import Invalid
 
         self.calls.append(source.url)
+        gate, archive = self.gate, self.archives.get(source.url)  # what the server had when asked
+        if gate is not None:  # a threading.Event (set from the test's thread): wait for it off the loop
+            await asyncio.to_thread(gate.wait, 10)
+        if archive is not None:
+            return archive
         if source.url not in self.archives:
             raise Invalid("주소에 연결하지 못했어요. 인터넷 연결과 주소를 확인해 주세요.")
         return self.archives[source.url]
