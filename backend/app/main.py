@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .migrate import upgrade_db
 from .office.application import use_cases as office
 from .office.domain.events import OfficeClosed
+from .office.infrastructure.folders import LocalFolderBrowser
 from .office.infrastructure.repository import SqlOfficeRepository
 from .office.infrastructure.staff_directory import StaffDirectoryAdapter
 from .office.interface.router import build_router as office_router
@@ -57,6 +58,7 @@ open_office = office.OpenOffice(office_repo)
 list_offices = office.ListOffices(office_repo, staff_directory)
 update_office = office.UpdateOffice(office_repo)
 close_office = office.CloseOffice(office_repo, staff_directory, bus)
+browse_folders = office.BrowseFolders(LocalFolderBrowser())
 
 # ---------- work ----------
 members, workplaces = MemberDirectoryAdapter(get_employee), WorkplaceDirectoryAdapter(get_office)
@@ -119,7 +121,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 register_error_handlers(app)
-app.include_router(office_router(open_office, get_office, list_offices, update_office, close_office))
+app.include_router(office_router(open_office, get_office, list_offices, update_office, close_office, browse_folders))
 app.include_router(staff_router(hire, update_employee, fire, list_employees))
 app.include_router(work_router(assign, cancel, list_tasks, list_logs, check_agent))
 app.include_router(live_router)

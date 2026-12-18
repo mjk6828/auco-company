@@ -19,3 +19,12 @@ export interface Health {
   ok: boolean;
   claude: { bin: string; path: string | null; version: string | null };
 }
+
+/** One level of the work-folder picker. Only folder names, never files. */
+export interface FolderListing {
+  path: string;
+  parent: string | null;
+  home: string;
+  folders: string[];
+  truncated: boolean;
+}

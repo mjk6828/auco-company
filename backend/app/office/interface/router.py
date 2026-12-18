@@ -7,7 +7,15 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from ...shared.domain import iso
-from ..application.use_cases import CloseOffice, GetOffice, ListOffices, OpenOffice, OfficeSummary, UpdateOffice
+from ..application.use_cases import (
+    BrowseFolders,
+    CloseOffice,
+    GetOffice,
+    ListOffices,
+    OfficeSummary,
+    OpenOffice,
+    UpdateOffice,
+)
 from ..domain.office import Office
 
 
@@ -38,26 +46,32 @@ def build_router(
     list_offices: ListOffices,
     update_office: UpdateOffice,
     close_office: CloseOffice,
+    browse_folders: BrowseFolders,
 ) -> APIRouter:
-    r = APIRouter(prefix="/api/offices", tags=["office"])
+    r = APIRouter(prefix="/api", tags=["office"])
 
-    @r.get("")
+    @r.get("/folders")
+    def folders(path: Optional[str] = None, hidden: bool = False) -> dict[str, Any]:
+        """Sub-folder names of `path` (default: home) for the work-folder picker. Never lists files."""
+        return asdict(browse_folders(path, hidden))
+
+    @r.get("/offices")
     def list_() -> list[dict[str, Any]]:
         return [summary_json(s) for s in list_offices()]
 
-    @r.post("", status_code=201)
+    @r.post("/offices", status_code=201)
     def create(body: OfficeIn) -> dict[str, Any]:
         return office_json(open_office(body.name, body.workdir, body.theme))
 
-    @r.get("/{office_id}")
+    @r.get("/offices/{office_id}")
     def get(office_id: int) -> dict[str, Any]:
         return office_json(get_office(office_id))
 
-    @r.patch("/{office_id}")
+    @r.patch("/offices/{office_id}")
     def patch(office_id: int, body: OfficePatch) -> dict[str, Any]:
         return office_json(update_office(office_id, **body.model_dump(exclude_unset=True)))
 
-    @r.delete("/{office_id}", status_code=204)
+    @r.delete("/offices/{office_id}", status_code=204)
     async def delete(office_id: int) -> None:
         await close_office(office_id)
 

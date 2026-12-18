@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Modal } from "@/shared/ui";
 import { officeApi } from "../api";
 import { THEMES } from "../model/themes";
+import { FolderPicker } from "./FolderPicker";
 
 export function CreateOfficeDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (id: number) => void }) {
   const [name, setName] = useState("");
@@ -11,6 +12,7 @@ export function CreateOfficeDialog({ onClose, onCreated }: { onClose: () => void
   const [themeKey, setThemeKey] = useState("mint");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [picking, setPicking] = useState(false);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -34,15 +36,20 @@ export function CreateOfficeDialog({ onClose, onCreated }: { onClose: () => void
         </div>
         <div>
           <label className="label" htmlFor="office-dir">작업 폴더 (내 컴퓨터의 절대 경로)</label>
-          <input
-            id="office-dir"
-            className="input font-mono text-sm"
-            value={workdir}
-            onChange={(e) => setWorkdir(e.target.value)}
-            placeholder="/Users/me/projects/my-app"
-            required
-          />
-          <p className="mt-1 text-xs text-ink-soft">이 팀의 직원들은 이 폴더 안에서 일해요.</p>
+          <div className="flex gap-2">
+            <input
+              id="office-dir"
+              className="input font-mono text-sm"
+              value={workdir}
+              onChange={(e) => setWorkdir(e.target.value)}
+              placeholder="/Users/me/projects/my-app"
+              required
+            />
+            <button type="button" className="btn btn-ghost shrink-0 !px-3 !text-sm" onClick={() => setPicking(true)}>
+              📁 고르기
+            </button>
+          </div>
+          <p className="mt-1 text-xs text-ink-soft">이 팀의 직원들은 이 폴더 안에서 일해요. 경로를 붙여넣거나 ‘고르기’로 찾아보세요.</p>
         </div>
         <div>
           <span className="label">바닥 색</span>
@@ -66,6 +73,16 @@ export function CreateOfficeDialog({ onClose, onCreated }: { onClose: () => void
           <button className="btn btn-primary" disabled={busy}>{busy ? "만드는 중…" : "사무실 열기"}</button>
         </div>
       </form>
+      {picking && (
+        <FolderPicker
+          initialPath={workdir.trim().startsWith("/") ? workdir.trim() : null}
+          onClose={() => setPicking(false)}
+          onPick={(p) => {
+            setWorkdir(p);
+            setPicking(false);
+          }}
+        />
+      )}
     </Modal>
   );
 }
