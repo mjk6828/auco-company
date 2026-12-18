@@ -6,6 +6,7 @@ import { theme } from "@/features/office";
 import { Avatar, EmployeeDialog, roleEmoji } from "@/features/staff";
 import { useApprovals } from "@/features/work";
 import { useBubbles } from "../hooks/useBubbles";
+import { useLessMotion } from "../hooks/useLessMotion";
 import { useOfficeRoster } from "../hooks/useOfficeRoster";
 import { firstAskByEmployee } from "../model/asking";
 import { DESK_COUNT } from "../model/layout";
@@ -22,6 +23,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
   );
   const { bubbles, say } = useBubbles(officeId);
   const { approvals, resolved } = useApprovals(officeId);
+  const [lessMotion, toggleMotion] = useLessMotion();
 
   if (error)
     return (
@@ -66,6 +68,15 @@ export function OfficeView({ officeId }: { officeId: number }) {
             <span className={`h-2 w-2 rounded-full ${online ? "bg-[#3faf7e]" : "bg-[#d9534f]"}`} />
             {online ? "실시간" : "연결 끊김"}
           </span>
+          <button
+            type="button"
+            className="flex items-center gap-1 rounded-full bg-white px-3 py-1 shadow-sm hover:bg-[#fff6ec]"
+            aria-pressed={lessMotion}
+            onClick={toggleMotion}
+            title={lessMotion ? "직원들이 다시 돌아다니고 잡담해요" : "걷기·잡담 없이 말풍선만 보여줘요"}
+          >
+            🎬 {lessMotion ? "연출 줄임" : "연출 켜짐"}
+          </button>
         </div>
         <button className="btn btn-ghost" onClick={() => setDialog("morning")} disabled={employees.length === 0} title="쉬고 있는 직원 모두 기본 업무 시작">
           ☀️ 모두 출근
@@ -83,6 +94,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
             employees={employees}
             bubbles={bubbles}
             asking={asking}
+            lessMotion={lessMotion}
             selectedId={selected}
             onSelect={setSelected}
           />

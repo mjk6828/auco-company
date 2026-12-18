@@ -195,6 +195,7 @@ export function OfficeMap({
   employees,
   bubbles,
   asking,
+  lessMotion = false,
   selectedId,
   onSelect,
 }: {
@@ -204,6 +205,8 @@ export function OfficeMap({
   bubbles: Record<number, Bubble | undefined>;
   /** The first open approval request of each employee, by employee id. */
   asking: Map<number, Approval>;
+  /** "연출 줄이기": no walking about or small talk, bubbles only */
+  lessMotion?: boolean;
   selectedId: number | null;
   onSelect: (id: number | null) => void;
 }) {
@@ -226,7 +229,7 @@ export function OfficeMap({
   }, []);
 
   const byDesk = new Map(employees.map((e) => [e.desk, e]));
-  const cast = useDirector(employees, asking);
+  const cast = useDirector(employees, asking, lessMotion);
 
   return (
     <div ref={wrap} className="w-full">

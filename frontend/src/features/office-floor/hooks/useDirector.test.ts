@@ -185,4 +185,76 @@ describe("Stage (the director)", () => {
     expect(view(1).pos).toEqual(target);
     expect(view(1).emp.name).toBe("새이름");
   });
+
+  describe("small talk", () => {
+    const resting = () => {
+      stage.sync([emp(1), emp(2)], none, T0);
+      vi.advanceTimersByTime(9000); // both walked in (~8s) and are resting in the lounge (rng 0.5: same spot)
+    };
+
+    it("lets two resting colleagues meet and swap emoji", () => {
+      resting();
+      stage.maybeChat(T0);
+      vi.advanceTimersByTime(100);
+      const a = view(1);
+      const b = view(2);
+      expect(Math.abs(a.pos.x - b.pos.x)).toBe(60);
+      vi.advanceTimersByTime(2000);
+      expect([view(1).bubble, view(2).bubble].some((x) => x !== undefined)).toBe(true);
+    });
+
+    it("stops the partner too when one is called to work", () => {
+      resting();
+      stage.maybeChat(T0);
+      stage.sync([emp(1, "working", 1), emp(2)], none, T0);
+      // the partner never says a line to nobody
+      for (let t = 0; t < 60; t++) {
+        vi.advanceTimersByTime(200);
+        expect(view(2).bubble).toBeUndefined();
+      }
+      vi.advanceTimersByTime(30_000);
+      expect(view(1).pose).toBe("typing");
+    });
+
+    it("does not chat with less motion, and nobody walks", () => {
+      stage.setReduced(true);
+      stage.sync([emp(1), emp(2)], none, T0);
+      vi.advanceTimersByTime(FIRST_FRAME_MS + 5000);
+      const spot = view(1).pos;
+      expect(view(1)).toMatchObject({ walking: false, dur: 0 });
+      stage.maybeChat(T0);
+      vi.advanceTimersByTime(60_000);
+      expect(view(1).pos).toEqual(spot); // stays put instead of hopping about
+      expect(view(1).bubble).toBeUndefined();
+    });
+
+    it("reports with a ✅ in place instead of walking to the box, with less motion", () => {
+      stage.setReduced(true);
+      stage.sync([emp(1, "working", 0)], none, T0);
+      vi.advanceTimersByTime(1000);
+      stage.taskEnded(1, "done");
+      stage.sync([emp(1, "idle", 0)], none, T0);
+      vi.advanceTimersByTime(REPORT_SETTLE_MS);
+      expect(view(1).bubble).toEqual({ text: "✅ 끝났어요!", tone: "done" });
+      expect(view(1).pos).not.toEqual(REPORT_SPOT);
+    });
+
+    it("starts strolling again when motion is turned back on", () => {
+      stage.dispose();
+      let i = 0;
+      stage = new Stage(() => [0.1, 0.9, 0.4, 0.7, 0.3][i++ % 5]); // different spots each time
+      stage.setReduced(true);
+      stage.sync([emp(1)], none, T0);
+      vi.advanceTimersByTime(30_000);
+      const spot = view(1).pos;
+      stage.setReduced(false);
+      const seen = new Set<string>();
+      for (let t = 0; t < 30; t++) {
+        vi.advanceTimersByTime(1000);
+        seen.add(`${view(1).pos.x},${view(1).pos.y}`);
+      }
+      expect(seen.size).toBeGreaterThan(1); // moving about again
+      expect(seen.has(`${spot.x},${spot.y}`) && seen.size === 1).toBe(false);
+    });
+  });
 });

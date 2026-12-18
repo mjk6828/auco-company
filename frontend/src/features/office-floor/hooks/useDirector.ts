@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
-import type { Employee } from "@/features/staff";
+import { type Employee, roleEmoji } from "@/features/staff";
 import { type Approval, type Bubble, type WorkLiveMessage, parseServerTime } from "@/features/work";
 import { useLive } from "@/shared/live";
 import {
@@ -14,7 +14,9 @@ import {
   askingStage,
   baseKind,
   baseScript,
+  chatKey,
   leaveScript,
+  pickChat,
   reportScene,
   shouldReplace,
   waveScript,
@@ -46,6 +48,8 @@ export type ActorView = {
 export const REPORT_SETTLE_MS = 1500;
 /** A newcomer is shown at the door this long before walking in. */
 export const FIRST_FRAME_MS = 60;
+/** How often the director looks for two resting colleagues to chat (a random time in this range). */
+export const CHAT_EVERY_MS: [number, number] = [10_000, 20_000];
 
 type Actor = ActorView & {
   script?: Script;
@@ -75,6 +79,11 @@ export class Stage {
   private order: number[] = [];
   /** after the first sync, anyone new on the roster was just hired */
   private synced = false;
+  /** less motion: no walking animation, no strolling about, no small talk (only bubbles) */
+  private reduced = false;
+  private chatTimer?: ReturnType<typeof setTimeout>;
+  /** when each pair last chatted (chatKey → ms) */
+  private recentChats = new Map<string, number>();
 
   constructor(private rng: () => number = Math.random) {}
 
@@ -173,6 +182,7 @@ export class Stage {
         dirty = true;
       }
     }
+    if (!this.synced) this.scheduleChat();
     this.synced = true;
     // only on a real change: a new snapshot on every call would re-render the map forever
     if (dirty) this.changed();
@@ -194,7 +204,8 @@ export class Stage {
     clearTimeout(a.sceneTimer);
     a.sceneTimer = setTimeout(() => {
       if (a.leaving || this.actors.get(id) !== a) return;
-      const scene = reportScene(outcome, a.standing.status === "working");
+      // with less motion nobody walks to the box: the ✅ shows where they are
+      const scene = reportScene(outcome, this.reduced || a.standing.status === "working");
       if ("desk" in scene) this.say(a, scene.desk, 3000);
       else this.play(a, scene.script);
       this.changed();
@@ -216,7 +227,13 @@ export class Stage {
     clearTimeout(a.timer);
     // cut short mid-walk: carry on from where they really are now (the CSS transition is there too)
     if (a.walking) a.pos = this.here(a);
+    const prev = a.script;
     a.script = script;
+    // a chat needs two: when one is called away (to work, a question…), the other stops too
+    if (prev?.kind === "chat" && prev.with !== undefined && script !== prev) {
+      const p = this.actors.get(prev.with);
+      if (p?.script?.kind === "chat" && p.script.with === a.emp.id) this.play(p, baseScript(p.standing, this.rng), true);
+    }
     a.step = 0;
     a.walking = false;
     a.walk = undefined;
@@ -233,7 +250,8 @@ export class Stage {
       const st = s.steps[a.step];
       if (st.do === "walk") {
         const ms = walkMs(a.pos, st.to);
-        if (ms < 25) {
+        if (ms < 25 || this.reduced) {
+          a.dur = 0;
           a.pos = st.to;
           a.step++;
           continue;
@@ -289,6 +307,8 @@ export class Stage {
     const s = a.script;
     if (s && (s.kind === "work" || s.kind === "ask")) return;
     a.script = undefined;
+    // with less motion, resting people stay where they are instead of hopping from spot to spot
+    if (this.reduced && baseKind(a.standing) === "stroll") return;
     a.timer = setTimeout(() => {
       this.play(a, baseScript(a.standing, this.rng));
       this.changed();
@@ -310,7 +330,50 @@ export class Stage {
     clearTimeout(a.sceneTimer);
   }
 
+  /** Turn less motion on or off. Off again: whoever stood still resumes strolling. */
+  setReduced(on: boolean) {
+    if (on === this.reduced) return;
+    this.reduced = on;
+    if (on) {
+      for (const a of this.actors.values()) if (a.script?.kind === "chat") this.play(a, baseScript(a.standing, this.rng), true);
+    } else {
+      for (const a of this.actors.values())
+        if (!a.script && !a.leaving && a.started) this.play(a, baseScript(a.standing, this.rng));
+    }
+    this.changed();
+  }
+
+  /** Now and then, two colleagues resting in the lounge meet and swap emoji (decoration, see pickChat). */
+  private scheduleChat() {
+    clearTimeout(this.chatTimer);
+    const [lo, hi] = CHAT_EVERY_MS;
+    this.chatTimer = setTimeout(() => {
+      this.maybeChat(Date.now());
+      this.scheduleChat();
+    }, lo + this.rng() * (hi - lo));
+  }
+
+  maybeChat(now: number) {
+    if (this.reduced) return;
+    const cast = [...this.actors.values()].filter((a) => !a.leaving);
+    const chat = pickChat(
+      cast.map((a) => ({ id: a.emp.id, pos: a.pos, kind: a.script?.kind, walking: a.walking, roleEmoji: roleEmoji(a.emp.role) })),
+      now,
+      this.rng,
+      this.recentChats,
+    );
+    if (!chat) return;
+    this.recentChats.set(chatKey(chat), now);
+    for (const id of [chat.a, chat.b]) {
+      const a = this.actors.get(id);
+      if (a) this.play(a, chat.scripts[id]);
+    }
+    this.changed();
+  }
+
   dispose() {
+    clearTimeout(this.chatTimer);
+    this.recentChats.clear();
     this.actors.forEach((a) => this.stop(a));
     this.actors.clear();
     this.order = [];
@@ -319,8 +382,12 @@ export class Stage {
 }
 
 /** Every character on the floor, as the director currently has them. */
-export function useDirector(employees: Employee[], asking: Map<number, Approval>): ActorView[] {
+export function useDirector(employees: Employee[], asking: Map<number, Approval>, lessMotion = false): ActorView[] {
   const [stage] = useState(() => new Stage());
+
+  useLayoutEffect(() => {
+    stage.setReduced(lessMotion);
+  }, [stage, lessMotion]);
   const [now, setNow] = useState(() => Date.now());
 
   // questions turn to the door after a while: re-check the stages now and then (only while someone is asking)
