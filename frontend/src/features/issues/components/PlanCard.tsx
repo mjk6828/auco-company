@@ -56,10 +56,13 @@ export function PlanCard({
   async function run(approve: boolean) {
     setBusy(true);
     setError(null);
+    let saving = false;
     try {
       let key = seenKey;
       if (dirty) {
+        saving = true;
         const saved = await issuesApi.revisePlan(issue.id, draft, seenKey);
+        saving = false;
         key = saved.plan!.key;
         setSeenKey(key);
         setDirty(false);
@@ -67,11 +70,11 @@ export function PlanCard({
       }
       if (approve) onChanged(await issuesApi.approve(issue.id, key));
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409 && issue.plan) {
-        // the plan changed under these edits: show the current one rather than run or save over it
-        setDraft(issue.plan);
-        setSeenKey(issue.plan.key);
+      if (saving && err instanceof ApiError && err.status === 409) {
+        // the plan changed under these edits: drop them and take whatever plan the server has, now or when its
+        // live message arrives (the `issue` this function closed over may already be out of date)
         setDirty(false);
+        setSyncedKey("");
         setError(`${err.message} 지금 계획을 다시 보여드려요.`);
       } else {
         setError((err as Error).message);
