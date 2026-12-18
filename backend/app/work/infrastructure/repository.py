@@ -89,9 +89,9 @@ class SqlTaskRepository:
             s.add(r)
             entries = task.pull_new_logs()
             rows = [
-                TaskEventRow(task_id=r.id, kind=e.kind.value, summary=e.summary, created_at=e.created_at)
+                TaskEventRow(task_id=r.id, kind=e.kind.value, summary=e.summary, created_at=e.created_at)  # type: ignore[arg-type]
                 for e in entries
-            ]  # type: ignore[arg-type]
+            ]
             s.add_all(rows)
             s.commit()
             for e, row in zip(entries, rows, strict=True):

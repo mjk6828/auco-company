@@ -15,7 +15,7 @@ dev = [
     "pytest>=8",
     "pytest-timeout>=2",
     "httpx>=0.27",  # fastapi.testclient
-    "ruff>=0.8",
+    "ruff==0.17.8",  # pinned: a new ruff release must not turn unrelated PRs red
 ]
 
 [build-system]
@@ -42,11 +42,7 @@ extend-exclude = ["migrations/versions"]  # generated, and merged migrations are
 select = ["E", "F", "W", "I", "UP", "B", "ASYNC", "S"]
 ignore = [
     "S101",  # assert is fine in tests and for type narrowing
-    "S603",  # subprocess without shell: the claude CLI call is deliberate (argv list, prompt on stdin)
     "UP045",  # keep Optional[X]: the codebase uses it consistently
     "B008",  # FastAPI Depends/Query in defaults
     "UP042",  # (str, Enum) on purpose: StrEnum would change str() of values used in messages
 ]
-
-[tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S108"]  # literal /tmp paths in fake rows are not real temp files

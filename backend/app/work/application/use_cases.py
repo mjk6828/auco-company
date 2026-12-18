@@ -111,7 +111,7 @@ class AssignTask:
 
 
 class AssignRoutine:
-    """ "▶ 기본 업무": the employee does their default work. Queues behind other orders like any task."""
+    """▶ 기본 업무: the employee does their default work. Queues behind other orders like any task."""
 
     def __init__(self, repo: TaskRepository, members: MemberDirectory, queue: TaskQueue, bus: EventBus) -> None:
         self.repo, self.members, self.queue, self.bus = repo, members, queue, bus
@@ -136,7 +136,7 @@ class MorningResult:
 
 
 class StartOfficeRoutines:
-    """ "☀️ 모두 출근": every free employee with a routine starts it; the rest are listed with a reason."""
+    """☀️ 모두 출근: every free employee with a routine starts it; the rest are listed with a reason."""
 
     def __init__(
         self,

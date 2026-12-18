@@ -9,6 +9,7 @@ describe("floor layout", () => {
       const s = SEAT(d);
       expect(s.x).toBeGreaterThan(0);
       expect(s.x).toBeLessThan(W);
+      expect(s.y).toBeGreaterThan(0);
       expect(s.y).toBeLessThan(H);
     }
   });

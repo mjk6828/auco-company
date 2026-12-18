@@ -26,7 +26,8 @@ describe("display tables", () => {
 });
 
 describe("clockTime", () => {
-  it("reads server times as UTC with or without the Z suffix", () => {
-    expect(clockTime("2026-12-18T03:04:00")).toBe(clockTime("2026-12-18T03:04:00Z"));
+  it("reads server times as UTC with or without the Z suffix (tests run in Asia/Seoul, UTC+9)", () => {
+    expect(clockTime("2026-12-18T03:04:00")).toBe("오후 12:04");
+    expect(clockTime("2026-12-18T03:04:00Z")).toBe("오후 12:04");
   });
 });
