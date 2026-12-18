@@ -88,10 +88,13 @@ class SqlTaskRepository:
             r.started_at, r.finished_at = task.started_at, task.finished_at
             s.add(r)
             entries = task.pull_new_logs()
-            rows = [TaskEventRow(task_id=r.id, kind=e.kind.value, summary=e.summary, created_at=e.created_at) for e in entries]  # type: ignore[arg-type]
+            rows = [
+                TaskEventRow(task_id=r.id, kind=e.kind.value, summary=e.summary, created_at=e.created_at)
+                for e in entries
+            ]  # type: ignore[arg-type]
             s.add_all(rows)
             s.commit()
-            for e, row in zip(entries, rows):
+            for e, row in zip(entries, rows, strict=True):
                 e.id, e.task_id = row.id, row.task_id
             return entries
 
@@ -103,7 +106,11 @@ class SqlTaskRepository:
     def list_active(self, employee_id: int) -> list[Task]:
         active = (TaskStatus.QUEUED.value, TaskStatus.RUNNING.value)
         with self.db.session() as s:
-            q = select(TaskRow).where(TaskRow.employee_id == employee_id, col(TaskRow.status).in_(active)).order_by(col(TaskRow.id))
+            q = (
+                select(TaskRow)
+                .where(TaskRow.employee_id == employee_id, col(TaskRow.status).in_(active))
+                .order_by(col(TaskRow.id))
+            )
             return [_task(r) for r in s.exec(q).all()]
 
     def list_by_status(self, status: TaskStatus) -> list[Task]:

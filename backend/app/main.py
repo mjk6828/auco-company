@@ -18,8 +18,8 @@ from .office.infrastructure.folders import LocalFolderBrowser
 from .office.infrastructure.repository import SqlOfficeRepository
 from .office.infrastructure.staff_directory import StaffDirectoryAdapter
 from .office.interface.router import build_router as office_router
-from .shared.events import EventBus
 from .settings import Settings
+from .shared.events import EventBus
 from .shared.infrastructure.db import Database
 from .shared.infrastructure.live import Hub
 from .shared.interface.http import register_error_handlers
@@ -78,31 +78,29 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
     assign_routine = work.AssignRoutine(task_repo, members, queue, bus)
     start_office_routines = work.StartOfficeRoutines(task_repo, members, workplaces, queue, bus)
     cancel = work.CancelTask(task_repo, runner, bus)
-    list_tasks, list_logs, check_agent = work.ListTasks(task_repo), work.ListTaskLogs(task_repo), work.CheckAgent(runner)
+    list_tasks, list_logs, check_agent = (
+        work.ListTasks(task_repo),
+        work.ListTaskLogs(task_repo),
+        work.CheckAgent(runner),
+    )
     recover_work = work.RecoverWork(task_repo, queue)
     clear_employee_work = work.ClearEmployeeWork(task_repo, queue)
-
 
     # ---------- cross-context reactions ----------
     async def _office_closed(ev: OfficeClosed) -> None:
         await dismiss_office_staff(ev.office_id)
 
-
     async def _employee_removed(ev: EmployeeRemoved) -> None:
         await clear_employee_work(ev.employee_id)
-
 
     async def _task_started(ev: TaskStarted) -> None:
         await track_work.started(ev.employee_id)
 
-
     async def _task_finished(ev: TaskFinished) -> None:
         await track_work.finished(ev.employee_id, succeeded=ev.status is not TaskStatus.FAILED)
 
-
     async def _session_seen(ev: AgentSessionSeen) -> None:
         await track_work.session_seen(ev.employee_id, ev.session_id)
-
 
     bus.subscribe(OfficeClosed, _office_closed)
     bus.subscribe(EmployeeRemoved, _employee_removed)
@@ -133,7 +131,9 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
         allow_headers=["*"],
     )
     register_error_handlers(app)
-    app.include_router(office_router(open_office, get_office, list_offices, update_office, close_office, browse_folders))
+    app.include_router(
+        office_router(open_office, get_office, list_offices, update_office, close_office, browse_folders)
+    )
     app.include_router(staff_router(hire, update_employee, fire, list_employees))
     app.include_router(
         work_router(assign, assign_routine, start_office_routines, cancel, list_tasks, list_logs, check_agent)

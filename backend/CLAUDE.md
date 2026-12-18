@@ -10,6 +10,7 @@
   - 새 마이그레이션: 모델(`<context>/infrastructure/repository.py`의 `*Row`)을 고친 뒤 `.venv/bin/alembic revision --autogenerate --rev-id 000N -m "설명"`. 생성된 파일은 반드시 읽고 고친다.
   - 모델과 마이그레이션 일치 확인: `.venv/bin/alembic check` ("No new upgrade operations detected."가 나와야 함)
   - 임시 DB로 하려면 앞에 `AUTOCO_DATA_DIR=<임시폴더>`를 붙인다. 기본값은 실제 데이터 `data/`다.
+- 린트·포맷: `.venv/bin/ruff check .` 와 `.venv/bin/ruff format --check .` (고치기: `ruff check --fix .`, `ruff format .`). 설정은 `pyproject.toml`, `migrations/versions/`는 제외.
 - 테스트: `.venv/bin/pytest -q` (루트에서 `make test`). 바꾸기 전과 후에 돌리고, 결과 줄(`N passed`)을 그대로 적는다.
   - `tests/domain/`: 도메인 단위 테스트(DB 없음).
   - `tests/app/`: `create_app(Settings(data_dir=임시), runner=FakeRunner())`로 앱 전체를 임시 SQLite에서 돌리는 시나리오 테스트. 유스케이스와 컨텍스트 간 반응을 실제 배선 그대로 시험한다.

@@ -7,8 +7,17 @@ from app.work.domain.task import Task, TaskKind
 
 
 def member(routine="점검"):
-    return Member(id=1, office_id=1, name="토리", role="QA", persona="", model="haiku",
-                  permission_mode="acceptEdits", session_id=None, routine=routine)
+    return Member(
+        id=1,
+        office_id=1,
+        name="토리",
+        role="QA",
+        persona="",
+        model="haiku",
+        permission_mode="acceptEdits",
+        session_id=None,
+        routine=routine,
+    )
 
 
 ORDER = Task.assign(1, 1, "지시")

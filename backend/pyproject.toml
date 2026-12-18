@@ -32,3 +32,21 @@ filterwarnings = [
     "error::pytest.PytestUnraisableExceptionWarning",
     "ignore:Using `httpx` with `starlette.testclient`",
 ]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["migrations/versions"]  # generated, and merged migrations are never edited
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "ASYNC", "S"]
+ignore = [
+    "S101",  # assert is fine in tests and for type narrowing
+    "S603",  # subprocess without shell: the claude CLI call is deliberate (argv list, prompt on stdin)
+    "UP045",  # keep Optional[X]: the codebase uses it consistently
+    "B008",  # FastAPI Depends/Query in defaults
+    "UP042",  # (str, Enum) on purpose: StrEnum would change str() of values used in messages
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S108"]  # literal /tmp paths in fake rows are not real temp files

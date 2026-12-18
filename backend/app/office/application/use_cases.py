@@ -5,9 +5,9 @@ from typing import Any, Optional
 
 from ...shared.domain import NotFound
 from ...shared.events import EventBus
-from ..domain.office import Office, WorkDir
 from ..domain.events import OfficeClosed
 from ..domain.folders import FolderBrowser, FolderListing
+from ..domain.office import Office, WorkDir
 from ..domain.ports import OfficeRepository, StaffDirectory
 
 

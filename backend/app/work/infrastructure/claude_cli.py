@@ -6,7 +6,8 @@ import asyncio
 import json
 import os
 import shutil
-from typing import Any, Awaitable, Callable, Optional
+from collections.abc import Awaitable, Callable
+from typing import Any, Optional
 
 from ..domain.ports import AgentEnd, AgentInfo, AgentOutcome, AgentOutput, AgentRequest
 from ..domain.task import LogKind
@@ -151,9 +152,15 @@ class ClaudeCliRunner:
         if final is None:
             if proc.returncode in (-15, 143):
                 return AgentOutcome(AgentEnd.CANCELLED)
-            if request.resume_session and not spoke and ("No conversation found" in stderr or "session" in stderr.lower()):
+            if (
+                request.resume_session
+                and not spoke
+                and ("No conversation found" in stderr or "session" in stderr.lower())
+            ):
                 return AgentOutcome(AgentEnd.RESUME_FAILED, error=stderr)
-            return AgentOutcome(AgentEnd.CRASHED, error=stderr.strip() or f"claude가 코드 {proc.returncode}로 종료됐어요.")
+            return AgentOutcome(
+                AgentEnd.CRASHED, error=stderr.strip() or f"claude가 코드 {proc.returncode}로 종료됐어요."
+            )
 
         failed = bool(final.get("is_error")) or final.get("subtype", "success") != "success"
         return AgentOutcome(

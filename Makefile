@@ -15,7 +15,8 @@ frontend:
 
 # automated tests (never call the real claude CLI)
 test:
-	cd backend && .venv/bin/pytest -q
+	cd backend && .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/pytest -q
+	cd frontend && pnpm test
 
 # run both; Ctrl+C stops both
 dev:

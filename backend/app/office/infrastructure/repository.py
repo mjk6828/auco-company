@@ -39,7 +39,9 @@ class SqlOfficeRepository:
 
     def add(self, office: Office) -> Office:
         with self.db.session() as s:
-            row = OfficeRow(name=office.name, workdir=office.workdir.path, theme=office.theme, created_at=office.created_at)
+            row = OfficeRow(
+                name=office.name, workdir=office.workdir.path, theme=office.theme, created_at=office.created_at
+            )
             s.add(row)
             s.commit()
             office.id = row.id

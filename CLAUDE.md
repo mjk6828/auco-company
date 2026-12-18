@@ -19,6 +19,7 @@ AI 직원(로컬 `claude` CLI 프로세스)이 사용자 컴퓨터에서 실제�
 - UI 문구와 API 오류 메시지(`HTTPException.detail`)는 한국어. 오류 메시지는 화면에 그대로 뜬다.
 - 실제 claude를 부르는 수동 테스트는 사용량이 든다: `model: haiku` 직원, 스크래치 작업 폴더, `AUTOCO_DATA_DIR`를 임시 폴더로 지정해서 한다. 자동 테스트에서는 실제 CLI를 부르지 않는다(가짜 CLI는 `AUTOCO_CLAUDE_BIN`으로 주입).
 - **같은 데이터 폴더로 백엔드를 두 개 띄우지 않는다.** 시작 시 `runner.recover()`가 실행 중인 업무를 실패로 바꾸므로 다른 인스턴스의 업무를 망가뜨린다.
-- 완료는 **실제로 돌린 결과**(빌드·린트 출력, 실행 확인)로만 말한다. 돌리지 못한 확인은 못 했다고 적는다.
+- 완료는 **실제로 돌린 결과**(테스트·빌드·린트 출력, 실행 확인)로만 말한다. 돌리지 못한 확인은 못 했다고 적는다.
+- CI(`.github/workflows/ci.yml`)는 PR마다 backend(ruff, pytest, alembic check)와 frontend(tsc, lint, vitest, build)를 돌린다. 로컬 검사 명령은 각 폴더의 CLAUDE.md에 있고, 바꾸면 CI도 같이 고친다.
 - 마치기 전에 다시 본다: 입력 검증(경로, 권한 모드), 실패·취소·프로세스 종료 처리, 에이전트 출력이 어디로 흘러가는지.
 - 규칙이나 구조가 바뀌면 같은 변경에서 해당 CLAUDE.md와 README도 고친다.

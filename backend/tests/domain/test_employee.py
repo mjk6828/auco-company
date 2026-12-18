@@ -15,7 +15,9 @@ LOOK = AvatarLook("#FFE3CC", "#2E2522", 0, "#7CC6FE")
 
 
 def hire(taken=frozenset(), **kw):
-    args = dict(name="토리", role="개발자", persona="", model="sonnet", permission_mode=PermissionMode.ACCEPT_EDITS, look=LOOK)
+    args = dict(
+        name="토리", role="개발자", persona="", model="sonnet", permission_mode=PermissionMode.ACCEPT_EDITS, look=LOOK
+    )
     args.update(kw)
     return Employee.hire(1, set(taken), **args)
 

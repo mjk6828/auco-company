@@ -64,13 +64,22 @@ def test_0002_fills_defaults_for_existing_rows(tmp_path: Path):
     db = Database(tmp_path)
     alembic(db, command.upgrade, "0001")
     with db.engine.begin() as c:
-        c.execute(text("insert into office (name, workdir, theme, created_at) values ('팀', '/tmp', 'mint', '2026-01-01')"))
-        c.execute(text(
-            "insert into employee (office_id, name, role, persona, model, permission_mode, skin, hair, hair_style,"
-            " shirt, desk, status, created_at) values (1, '토리', 'QA', '', 'haiku', 'acceptEdits', '#FFFFFF',"
-            " '#000000', 0, '#7CC6FE', 0, 'idle', '2026-01-01')"
-        ))
-        c.execute(text("insert into task (office_id, employee_id, prompt, status, created_at) values (1, 1, '일', 'done', '2026-01-01')"))
+        c.execute(
+            text("insert into office (name, workdir, theme, created_at) values ('팀', '/tmp', 'mint', '2026-01-01')")
+        )
+        c.execute(
+            text(
+                "insert into employee (office_id, name, role, persona, model, permission_mode, skin, hair, hair_style,"
+                " shirt, desk, status, created_at) values (1, '토리', 'QA', '', 'haiku', 'acceptEdits', '#FFFFFF',"
+                " '#000000', 0, '#7CC6FE', 0, 'idle', '2026-01-01')"
+            )
+        )
+        c.execute(
+            text(
+                "insert into task (office_id, employee_id, prompt, status, created_at)"
+                " values (1, 1, '일', 'done', '2026-01-01')"
+            )
+        )
     upgrade_db(db.engine)
     with db.engine.connect() as c:
         assert c.execute(text("select routine from employee")).scalar_one() == ""
@@ -81,7 +90,9 @@ def test_database_from_before_alembic_is_stamped_and_upgraded(tmp_path: Path):
     db = Database(tmp_path)
     alembic(db, command.upgrade, "0001")
     with db.engine.begin() as c:
-        c.execute(text("insert into office (name, workdir, theme, created_at) values ('옛 팀', '/tmp', 'mint', '2026-01-01')"))
+        c.execute(
+            text("insert into office (name, workdir, theme, created_at) values ('옛 팀', '/tmp', 'mint', '2026-01-01')")
+        )
         c.execute(text("drop table alembic_version"))  # what create_all left behind
     upgrade_db(db.engine)
     assert head(db) == "0002"

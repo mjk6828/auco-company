@@ -23,9 +23,14 @@ def main():
     if record:
         with open(record, "w") as f:
             json.dump(
-                {"argv": sys.argv[1:], "cwd": os.getcwd(), "stdin": prompt,
-                 "env": {k: os.environ.get(k) for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "KEEP_ME")}},
-                f, ensure_ascii=False,
+                {
+                    "argv": sys.argv[1:],
+                    "cwd": os.getcwd(),
+                    "stdin": prompt,
+                    "env": {k: os.environ.get(k) for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "KEEP_ME")},
+                },
+                f,
+                ensure_ascii=False,
             )
     scenario = os.environ.get("FAKE_CLAUDE_SCENARIO", "success")
     resume = sys.argv[sys.argv.index("--resume") + 1] if "--resume" in sys.argv else None
@@ -44,25 +49,56 @@ def main():
     if scenario == "garbage":
         print("not json at all", flush=True)
         emit(["a", "list", "is", "not", "a", "message"])
-    emit({"type": "assistant", "message": {"content": [
-        {"type": "tool_use", "name": "Bash", "input": {"command": "ls   -la\n  docs"}},
-        {"type": "tool_use", "name": "Mystery", "input": {"x": 1}},
-    ]}})
-    emit({"type": "user", "message": {"content": [
-        {"type": "tool_result", "is_error": True, "content": [{"type": "text", "text": "permission denied"}]},
-        {"type": "tool_result", "is_error": False, "content": "fine"},
-    ]}})
+    emit(
+        {
+            "type": "assistant",
+            "message": {
+                "content": [
+                    {"type": "tool_use", "name": "Bash", "input": {"command": "ls   -la\n  docs"}},
+                    {"type": "tool_use", "name": "Mystery", "input": {"x": 1}},
+                ]
+            },
+        }
+    )
+    emit(
+        {
+            "type": "user",
+            "message": {
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "is_error": True,
+                        "content": [{"type": "text", "text": "permission denied"}],
+                    },
+                    {"type": "tool_result", "is_error": False, "content": "fine"},
+                ]
+            },
+        }
+    )
     if scenario == "slow":
         time.sleep(30)
-    emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "  다 했어요  "}, {"type": "text", "text": "   "}]}})
+    emit(
+        {
+            "type": "assistant",
+            "message": {"content": [{"type": "text", "text": "  다 했어요  "}, {"type": "text", "text": "   "}]},
+        }
+    )
     if scenario == "error_result":
         emit({"type": "result", "subtype": "success", "is_error": True, "result": "API 오류", "session_id": sid})
         return 1
     if scenario == "max_turns":
         emit({"type": "result", "subtype": "error_max_turns", "is_error": False, "session_id": sid})
         return 0
-    emit({"type": "result", "subtype": "success", "is_error": False, "result": "최종 보고", "session_id": sid,
-          "total_cost_usd": 0.0123})
+    emit(
+        {
+            "type": "result",
+            "subtype": "success",
+            "is_error": False,
+            "result": "최종 보고",
+            "session_id": sid,
+            "total_cost_usd": 0.0123,
+        }
+    )
     return 0
 
 

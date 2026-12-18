@@ -22,7 +22,7 @@ def ensure_routine_can_start(member: Member, active: list[Task]) -> None:
 
 
 def why_not_join_morning(member: Member, active: list[Task]) -> Optional[str]:
-    """"모두 출근": only people who are free and have a routine. Returns the reason to skip, or None."""
+    """ "모두 출근": only people who are free and have a routine. Returns the reason to skip, or None."""
     if not member.routine.strip():
         return NO_ROUTINE
     if any(t.kind is TaskKind.ROUTINE for t in active):

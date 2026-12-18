@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Awaitable, Callable, Optional
+from typing import Optional
 
 from app.work.domain.ports import AgentEnd, AgentInfo, AgentOutcome, AgentOutput, AgentRequest
 from app.work.domain.task import LogKind
@@ -20,7 +21,9 @@ class FakeRunner:
     """
 
     outcome: Callable[[AgentRequest], AgentOutcome] = field(
-        default=lambda r: AgentOutcome(AgentEnd.DONE, result=f"보고: {r.prompt}", cost_usd=0.01, session_id=f"s-{r.task_id}")
+        default=lambda r: AgentOutcome(
+            AgentEnd.DONE, result=f"보고: {r.prompt}", cost_usd=0.01, session_id=f"s-{r.task_id}"
+        )
     )
     hold: bool = False
     lost_sessions: set[str] = field(default_factory=set)

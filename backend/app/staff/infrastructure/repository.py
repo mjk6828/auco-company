@@ -76,7 +76,9 @@ class SqlEmployeeRepository:
 
     def add(self, employee: Employee) -> Employee:
         with self.db.session() as s:
-            r = EmployeeRow(name=employee.name, role=employee.role, office_id=employee.office_id, created_at=employee.created_at)
+            r = EmployeeRow(
+                name=employee.name, role=employee.role, office_id=employee.office_id, created_at=employee.created_at
+            )
             _write(r, employee)
             s.add(r)
             s.commit()

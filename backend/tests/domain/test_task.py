@@ -25,16 +25,16 @@ def test_lifecycle_done():
 
 def test_cannot_complete_or_fail_before_start():
     t = Task.assign(1, 2, "x")
-    with pytest.raises(Exception):
+    with pytest.raises(Conflict):
         t.complete("r", None)
-    with pytest.raises(Exception):
+    with pytest.raises(Conflict):
         t.fail("r")
 
 
 def test_cannot_start_twice():
     t = Task.assign(1, 2, "x")
     t.start()
-    with pytest.raises(Exception):
+    with pytest.raises(Conflict):
         t.start()
 
 

@@ -77,7 +77,9 @@ def task_view(t: Task) -> TaskView:
 
 
 def log_view(e: LogEntry) -> LogView:
-    return LogView(id=e.id or 0, task_id=e.task_id or 0, kind=e.kind.value, summary=e.summary, created_at=iso(e.created_at))
+    return LogView(
+        id=e.id or 0, task_id=e.task_id or 0, kind=e.kind.value, summary=e.summary, created_at=iso(e.created_at)
+    )
 
 
 # ---------- commands ----------
@@ -109,7 +111,7 @@ class AssignTask:
 
 
 class AssignRoutine:
-    """"▶ 기본 업무": the employee does their default work. Queues behind other orders like any task."""
+    """ "▶ 기본 업무": the employee does their default work. Queues behind other orders like any task."""
 
     def __init__(self, repo: TaskRepository, members: MemberDirectory, queue: TaskQueue, bus: EventBus) -> None:
         self.repo, self.members, self.queue, self.bus = repo, members, queue, bus
@@ -134,7 +136,7 @@ class MorningResult:
 
 
 class StartOfficeRoutines:
-    """"☀️ 모두 출근": every free employee with a routine starts it; the rest are listed with a reason."""
+    """ "☀️ 모두 출근": every free employee with a routine starts it; the rest are listed with a reason."""
 
     def __init__(
         self,
@@ -160,7 +162,9 @@ class StartOfficeRoutines:
             if reason:
                 skipped.append(Skipped(member.id, member.name, reason))
                 continue
-            started.append(await _enqueue(self.repo, self.queue, self.bus, member, member.routine, TaskKind.ROUTINE, False))
+            started.append(
+                await _enqueue(self.repo, self.queue, self.bus, member, member.routine, TaskKind.ROUTINE, False)
+            )
         return MorningResult(started, skipped)
 
 
@@ -248,7 +252,9 @@ class RunTask:
         async def on_session(session_id: str) -> None:
             await self.bus.publish(AgentSessionSeen(employee_id=member.id, session_id=session_id))
 
-        await self._log(task, LogKind.SYSTEM, "이전 대화에 이어서 업무를 시작했어요." if resume else "업무를 시작했어요.")
+        await self._log(
+            task, LogKind.SYSTEM, "이전 대화에 이어서 업무를 시작했어요." if resume else "업무를 시작했어요."
+        )
         request = AgentRequest(
             task_id=task.id,  # type: ignore[arg-type]
             prompt=task.prompt,
