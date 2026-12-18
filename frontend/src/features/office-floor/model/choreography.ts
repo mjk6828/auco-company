@@ -117,7 +117,11 @@ export function strollScript(rng: () => number = Math.random, first = false): Sc
 /* ---------- one-off scenes for things that happened ---------- */
 
 /** A task ended. Off to the report box, unless the next task already started: then just a ✅ at the desk. */
-export function reportScene(outcome: "done" | "failed", stillWorking: boolean): { desk: Bubble } | { script: Script } {
+export function reportScene(
+  outcome: "done" | "failed",
+  stillWorking: boolean,
+  slot = 0,
+): { desk: Bubble } | { script: Script } {
   const bubble: Bubble =
     outcome === "done" ? { text: "✅ 끝났어요!", tone: "done" } : { text: "😥 잘 안 됐어요…", tone: "error" };
   if (stillWorking) return { desk: bubble };
@@ -126,7 +130,8 @@ export function reportScene(outcome: "done" | "failed", stillWorking: boolean): 
     kind: "report",
     steps: [
       { do: "pose", pose: "stand" },
-      { do: "walk", to: REPORT_SPOT },
+      // a few people reporting at once queue side by side instead of standing on one spot
+      { do: "walk", to: { x: REPORT_SPOT.x + (slot % 3) * 26, y: REPORT_SPOT.y } },
       { do: "face", toward: REPORT_BOX },
       { do: "say", bubble, ms: 2600 },
       { do: "drop" },
@@ -163,6 +168,17 @@ export function waveScript(toward: Point, rng: () => number = Math.random): Scri
       { do: "pose", pose: "stand" },
     ],
   };
+}
+
+/**
+ * Which bubble a character shows. A question always; then work in progress; then the scene's own line
+ * (a report, a goodbye, a wave, small talk), which wins over the lingering bubble of a finished task's result:
+ * otherwise "✅ 끝났어요!" at the report box would always be hidden behind the 9-second result bubble.
+ */
+export function pickBubble(question: Bubble | undefined, work: Bubble | undefined, scene: Bubble | undefined) {
+  if (question) return question;
+  if (work && work.tone === "work") return work;
+  return scene ?? work;
 }
 
 /* ---------- small talk: emoji only ---------- */

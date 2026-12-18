@@ -5,7 +5,7 @@ import { theme as getTheme } from "@/features/office";
 import { Avatar, roleEmoji, type Employee } from "@/features/staff";
 import type { Approval, Bubble } from "@/features/work";
 import { type ActorView, useDirector } from "../hooks/useDirector";
-import { askBubble } from "../model/choreography";
+import { askBubble, pickBubble } from "../model/choreography";
 import { DESKS, DOOR, H, REPORT_BOX, TILE, W, WALL } from "../model/layout";
 
 /* ---------- one character (the director in useDirector moves it; this only draws) ---------- */
@@ -27,9 +27,7 @@ function Walker({
   const { emp, pos, dur, walking, facingLeft, pose, leaving, drop } = actor;
   // what is really going on comes first: a question, then work bubbles, then the scene's own bubble.
   // short on purpose: neighbours' bubbles must not cover each other; the request itself is in the panel
-  const bubble: Bubble | undefined = asking
-    ? askBubble(actor.asking ?? "fresh")
-    : (workBubble ?? actor.bubble);
+  const bubble = pickBubble(asking ? askBubble(actor.asking ?? "fresh") : undefined, workBubble, actor.bubble);
   const seated = pose === "typing" && !walking;
   return (
     <div

@@ -186,6 +186,45 @@ describe("Stage (the director)", () => {
     expect(view(1).emp.name).toBe("새이름");
   });
 
+  it("walks back in when an older roster still lists someone who was walking out", () => {
+    stage.sync([emp(1), emp(2)], none, T0);
+    vi.advanceTimersByTime(30_000);
+    stage.sync([emp(2)], none, T0); // employee_removed
+    stage.sync([emp(1), emp(2)], none, T0); // a re-sync that started before the removal comes back late
+    vi.advanceTimersByTime(30_000);
+    expect(stage.getSnapshot().map((a) => a.emp.id)).toEqual([1, 2]); // floor matches the roster
+    expect(view(1).leaving).toBe(false);
+    expect(view(2).bubble).toBeUndefined(); // not greeted as a newcomer
+  });
+
+  it("only colleagues resting in the lounge wave, not someone walking or still by their desk", () => {
+    stage.sync([emp(1), emp(2, "working", 2), emp(3)], none, T0);
+    vi.advanceTimersByTime(30_000);
+    stage.sync([emp(1), emp(2, "idle", 2), emp(3)], none, T0); // 2 just finished: standing by the desk
+    stage.sync([emp(1), emp(2, "idle", 2), emp(3), emp(4)], none, T0);
+    vi.advanceTimersByTime(1000);
+    expect(view(1).bubble).toEqual({ text: "👋", tone: "work" });
+    expect(view(2).bubble).toBeUndefined();
+  });
+
+  it("goes straight to the desk when the next task starts during the report walk", () => {
+    stage.sync([emp(1, "working", 0)], none, T0);
+    vi.advanceTimersByTime(20_000);
+    stage.taskEnded(1, "done");
+    stage.sync([emp(1, "idle", 0)], none, T0);
+    vi.advanceTimersByTime(REPORT_SETTLE_MS + 500); // on the way to the box
+    stage.sync([emp(1, "working", 0)], none, T0);
+    vi.advanceTimersByTime(20_000);
+    expect(view(1)).toMatchObject({ pos: SEAT(0), pose: "typing" });
+  });
+
+  it("ignores a task that ended for someone not on this floor", () => {
+    stage.sync([emp(1)], none, T0);
+    expect(() => stage.taskEnded(99, "done")).not.toThrow();
+    vi.advanceTimersByTime(REPORT_SETTLE_MS);
+    expect(stage.getSnapshot().map((a) => a.emp.id)).toEqual([1]);
+  });
+
   describe("small talk", () => {
     const resting = () => {
       stage.sync([emp(1), emp(2)], none, T0);

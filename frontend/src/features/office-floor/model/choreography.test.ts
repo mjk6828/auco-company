@@ -11,6 +11,7 @@ import {
   baseScript,
   chatKey,
   leaveScript,
+  pickBubble,
   pickChat,
   reportScene,
   shouldReplace,
@@ -238,4 +239,34 @@ describe("pickChat", () => {
 it("drops small talk when motion is reduced, keeps everything real", () => {
   expect(allowedWhenReduced(script("chat"))).toBe(false);
   for (const k of ["leave", "ask", "work", "report", "wave", "stroll"] as const) expect(allowedWhenReduced(script(k))).toBe(true);
+});
+
+describe("pickBubble", () => {
+  const q = { text: "🙋 확인해 주세요!", tone: "ask" } as const;
+  const working = { text: "🔧 Bash: npm test", tone: "work" } as const;
+  const result = { text: "✅ 업무 완료!", tone: "done" } as const;
+  const scene = { text: "✅ 끝났어요!", tone: "done" } as const;
+  it("always shows a question first", () => {
+    expect(pickBubble(q, working, scene)).toBe(q);
+  });
+  it("keeps work in progress over a scene", () => {
+    expect(pickBubble(undefined, working, scene)).toBe(working);
+  });
+  it("lets the scene's line win over the lingering result of a finished task", () => {
+    expect(pickBubble(undefined, result, scene)).toBe(scene);
+    expect(pickBubble(undefined, { text: "❌ 실패", tone: "error" }, scene)).toBe(scene);
+  });
+  it("falls back to whatever there is", () => {
+    expect(pickBubble(undefined, result, undefined)).toBe(result);
+    expect(pickBubble(undefined, undefined, undefined)).toBeUndefined();
+  });
+});
+
+it("queues several reporters side by side at the box", () => {
+  const spots = [0, 1, 2].map((slot) => {
+    const r = reportScene("done", false, slot);
+    return "script" in r ? walks(r.script)[0].to : null;
+  });
+  expect(new Set(spots.map((p) => p!.x)).size).toBe(3);
+  expect(spots[0]).toEqual(REPORT_SPOT);
 });

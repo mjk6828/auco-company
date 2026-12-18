@@ -17,8 +17,8 @@ export const LOUNGE = { x0: 640, x1: 830, y0: 230, y1: 480 };
 export const DOOR = { x: 96, y: H - 20 };
 
 /** 📥 report box by the door (bottom centre of the furniture), and where a reporting employee stands. */
-export const REPORT_BOX = { x: 176, y: 496 };
-export const REPORT_SPOT = { x: 222, y: 506 };
+export const REPORT_BOX = { x: 176, y: 480 };
+export const REPORT_SPOT = { x: 222, y: 488 };
 /** Walking speed in px/s. */
 export const SPEED = 90;
 

@@ -22,7 +22,7 @@ import {
   waveScript,
   walkMs,
 } from "../model/choreography";
-import { DOOR } from "../model/layout";
+import { DOOR, inLounge } from "../model/layout";
 
 /** What the map draws for one character. */
 export type ActorView = {
@@ -79,6 +79,8 @@ export class Stage {
   private order: number[] = [];
   /** after the first sync, anyone new on the roster was just hired */
   private synced = false;
+  /** ids on the roster at the last sync */
+  private roster = new Set<number>();
   /** less motion: no walking animation, no strolling about, no small talk (only bubbles) */
   private reduced = false;
   private chatTimer?: ReturnType<typeof setTimeout>;
@@ -120,6 +122,7 @@ export class Stage {
   sync(employees: Employee[], asking: Map<number, Approval>, now: number) {
     let dirty = false;
     const ids = new Set(employees.map((e) => e.id));
+    this.roster = ids;
     // whoever left the roster says goodbye and walks out of the door (removed on `exit`)
     for (const a of this.actors.values())
       if (!ids.has(a.emp.id) && !a.leaving) {
@@ -168,7 +171,7 @@ export class Stage {
         a.started = true;
         // the base state moved on: it takes over from the old base script, but not from a scene in progress
         let next = baseScript(standing, this.rng, first);
-        // work just ended: stand by the desk a moment, a report walk may follow (see taskEnded)
+        // work just ended (done, failed or cancelled): stand by the desk a moment, a report walk may follow (taskEnded)
         if (a.script?.kind === "work" && next.kind === "stroll")
           next = { ...next, steps: [{ do: "wait", ms: REPORT_SETTLE_MS + 300 }, ...next.steps] };
         if (isNew) {
@@ -191,7 +194,8 @@ export class Stage {
   /** Someone new came in through the door: colleagues resting in the lounge wave at them. */
   private welcome(newcomer: number) {
     for (const a of this.actors.values())
-      if (a.emp.id !== newcomer && !a.leaving && a.script?.kind === "stroll") this.play(a, waveScript(DOOR, this.rng));
+      if (a.emp.id !== newcomer && !a.leaving && a.script?.kind === "stroll" && !a.walking && inLounge(a.pos))
+        this.play(a, waveScript(DOOR, this.rng));
   }
 
   /**
@@ -205,7 +209,8 @@ export class Stage {
     a.sceneTimer = setTimeout(() => {
       if (a.leaving || this.actors.get(id) !== a) return;
       // with less motion nobody walks to the box: the ✅ shows where they are
-      const scene = reportScene(outcome, this.reduced || a.standing.status === "working");
+      const reporting = [...this.actors.values()].filter((o) => o.script?.kind === "report").length;
+      const scene = reportScene(outcome, this.reduced || a.standing.status === "working", reporting);
       if ("desk" in scene) this.say(a, scene.desk, 3000);
       else this.play(a, scene.script);
       this.changed();
@@ -278,6 +283,14 @@ export class Stage {
         return;
       }
       if (st.do === "exit") {
+        if (this.roster.has(a.emp.id)) {
+          // an older roster (a re-sync that crossed the removal) still lists them: the floor follows the roster
+          a.leaving = false;
+          a.key = "";
+          a.script = undefined;
+          this.play(a, baseScript(a.standing, this.rng));
+          return;
+        }
         this.stop(a);
         this.actors.delete(a.emp.id);
         this.order = this.order.filter((id) => id !== a.emp.id);
