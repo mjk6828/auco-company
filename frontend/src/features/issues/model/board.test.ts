@@ -28,6 +28,7 @@ function note(id: number, meeting = 1): MeetingNote {
 }
 
 const plan: Plan = {
+  key: "k",
   summary: "s",
   tasks: [
     { assignee_id: 2, prompt: "a", after: [] },

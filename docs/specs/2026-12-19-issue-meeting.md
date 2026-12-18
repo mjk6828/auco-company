@@ -143,7 +143,7 @@ open → meeting → planned → in_progress → reporting → review → done
 - `POST /api/issues/{id}/start` `{rounds}` → 팀장 없음 400, 이미 진행 중 409
 - `GET /api/issues/{id}` → 이슈와 회의록, 연결된 업무 요약
 - `PUT /api/issues/{id}/plan` `{tasks}` → 사용자가 고친 계획(검증)
-- `POST /api/issues/{id}/plan/approve`, `POST /api/issues/{id}/rethink` `{note}`, `POST /api/issues/{id}/done`, `POST /api/issues/{id}/close`
+- `POST /api/issues/{id}/plan/approve` `{plan_key}`(본 계획의 `plan.key`), `POST /api/issues/{id}/rethink` `{note}`, `POST /api/issues/{id}/done`, `POST /api/issues/{id}/close`
 - `POST /api/employees/{id}/lead` → 팀장 지정
 - WebSocket: `issue`(이슈 뷰), `meeting_note`(새 발언). 프론트 새 feature `issues`가 소유한다.
 
@@ -172,11 +172,13 @@ open → meeting → planned → in_progress → reporting → review → done
   - 계획 승인 후 담당자가 `calc.py`에 `sub`를 추가하고 `test_calc.py`를 만들었다(직접 pytest를 돌려 3개 통과).
   - 담당자가 테스트 실행(Bash)을 승인 요청하자 그 부분이 막혔다. 답하지 않은 요청은 약 5분 만에 claude CLI 쪽에서 "sent no response or progress"로 끝났다. `MCP_TOOL_TIMEOUT`을 대기 시간 + 60초로 넣었는데도 그랬다. 그 요청 줄은 화면 목록에서 대기 중으로 남았다.
   - 이것은 승인 요청 기능의 문제라 이 브랜치에서 고치지 않았다. 팀장 보고 단계는 실제 claude로는 확인하지 못했다(가짜 CLI로만 확인).
+  - 이슈 닫기는 실행 중인 업무 취소, 대기 승인 닫기, claude 프로세스 종료까지 정상이었다.
   - 이후 승인 쪽에서 고쳤다(`2026-12-19-approval.md`의 "승인 대기 5분 끊김 고침").
 - **팀장 보고까지 실제 haiku로 확인(2026-12-19, 승인 고친 뒤):** 팀장 1명과 문서 담당 1명, 바퀴 1, 스크래치 폴더, 이슈 "README.md 만들기".
   - 회의 → 계획(확인 업무 → 작성 업무, `after` 순서) → ▶ 진행 → 업무 2개 완료(승인 요청 3건 허용) → 팀장 보고 → `review`까지 이어졌다.
   - 보고 차례는 `Glob`·`Read`만 썼고 승인 요청이나 파일 변경은 없었다. 보고 글은 한 일, 검증, 사용자가 확인할 점(미리 있던 파일, 추측한 문장)을 실제 결과와 맞게 적었다.
-  - 이슈 닫기는 실행 중인 업무 취소, 대기 승인 닫기, claude 프로세스 종료까지 정상이었다.
+- **후속 수정(2026-12-19):**
+  - ▶ 진행은 사용자가 본 계획만 실행한다. 이슈 응답의 `plan.key`(계획 내용의 해시)를 `POST /plan/approve` `{plan_key}`로 돌려보내고, 그사이 계획이 바뀌었으면(다시 회의, 다른 탭에서 고침) 409로 거절한다. 계획 카드는 손대지 않은 동안 새 계획이 오면 그것으로 바꿔 보여준다.
 
 ## 사용량
 

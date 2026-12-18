@@ -29,6 +29,13 @@ export function PlanCard({
 }) {
   const [draft, setDraft] = useState<Plan>(issue.plan!);
   const [dirty, setDirty] = useState(false);
+  // the plan the owner is looking at; ▶ 진행 runs only that one (the server refuses a plan changed since)
+  const [seenKey, setSeenKey] = useState(issue.plan!.key);
+  if (!dirty && issue.plan && issue.plan.key !== seenKey) {
+    // a new plan arrived (edited elsewhere) and nothing here was touched: show it instead of the old one
+    setSeenKey(issue.plan.key);
+    setDraft(issue.plan);
+  }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const editing = issue.status === "planned";
@@ -45,11 +52,14 @@ export function PlanCard({
     setError(null);
     try {
       let current = issue;
+      let key = seenKey;
       if (dirty) {
         current = await issuesApi.revisePlan(issue.id, draft);
+        key = current.plan!.key;
+        setSeenKey(key);
         setDirty(false);
       }
-      if (approve) current = await issuesApi.approve(issue.id);
+      if (approve) current = await issuesApi.approve(issue.id, key);
       onChanged(current);
     } catch (err) {
       setError((err as Error).message);

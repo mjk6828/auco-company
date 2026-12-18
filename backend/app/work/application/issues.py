@@ -34,6 +34,7 @@ class PlanItemView:
 class PlanView:
     summary: str
     tasks: list[PlanItemView]
+    key: str  # send back with ▶ 진행 (see Issue.ensure_plan_seen)
 
 
 @dataclass(frozen=True)
@@ -95,7 +96,9 @@ def plan_states(issue: Issue, made: dict[int, Task], present: set[int]) -> list[
 
 def issue_view(i: Issue) -> IssueView:
     plan = (
-        PlanView(i.plan.summary, [PlanItemView(t.assignee_id, t.prompt, list(t.after)) for t in i.plan.items])
+        PlanView(
+            i.plan.summary, [PlanItemView(t.assignee_id, t.prompt, list(t.after)) for t in i.plan.items], i.plan.key
+        )
         if i.plan
         else None
     )
@@ -542,8 +545,9 @@ class RevisePlan(_Meeting):
 class ApprovePlan(_Meeting):
     """▶ 진행: the owner approved the plan; the first items start."""
 
-    async def __call__(self, issue_id: int) -> IssueView:
+    async def __call__(self, issue_id: int, plan_key: str) -> IssueView:
         issue = _load(self.issues, issue_id)
+        issue.ensure_plan_seen(plan_key)
         if issue.plan is not None:  # someone in the plan may have left since the meeting
             issue.revise_plan(
                 Plan.parse(issue.plan.to_dict(), {m.id for m in self.members.members_of(issue.office_id)})

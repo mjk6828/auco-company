@@ -25,6 +25,7 @@ describe("meeting room", () => {
 
   it("hands work to each assignee once, never to the lead", () => {
     const plan = {
+      key: "k",
       summary: "",
       tasks: [
         { assignee_id: 3, prompt: "a", after: [] },

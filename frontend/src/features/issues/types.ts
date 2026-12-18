@@ -25,6 +25,8 @@ export interface PlanItem {
 export interface Plan {
   summary: string;
   tasks: PlanItem[];
+  /** Names this exact plan (from the server). ▶ 진행 sends it back so a plan changed since is not run. */
+  key: string;
 }
 
 export interface Issue {
