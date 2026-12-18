@@ -42,8 +42,9 @@ from .staff.infrastructure.office_directory import OfficeDirectoryAdapter
 from .staff.infrastructure.repository import SqlEmployeeRepository
 from .staff.infrastructure.skill_library import SkillLibraryAdapter
 from .staff.interface.router import build_router as staff_router
+from .work.application import issues as issue_cases
 from .work.application import use_cases as work
-from .work.domain.events import AgentSessionSeen, TaskFinished, TaskStarted
+from .work.domain.events import AgentSessionSeen, TaskChanged, TaskFinished, TaskStarted
 from .work.domain.ports import AgentRunner
 from .work.domain.task import TaskStatus
 from .work.infrastructure.approvals import AsyncioApprovalWaiter, SqlApprovalRepository
@@ -53,11 +54,13 @@ from .work.infrastructure.directories import (
     ToolAllowlistAdapter,
     WorkplaceDirectoryAdapter,
 )
+from .work.infrastructure.issues import SqlIssueRepository
 from .work.infrastructure.live import publish_work_to_live
 from .work.infrastructure.queue import AsyncioTaskQueue
 from .work.infrastructure.repository import SqlTaskRepository
 from .work.infrastructure.skill_shelf import SkillShelfAdapter
 from .work.infrastructure.tokens import InMemoryRunTokens
+from .work.interface.issues import build_router as issues_router
 from .work.interface.mcp import PATH as MCP_PATH
 from .work.interface.mcp import build_mcp
 from .work.interface.router import build_router as work_router
@@ -112,6 +115,7 @@ def create_app(
     detach_skill = staff.DetachSkill(employee_repo, bus)
     fire = staff.FireEmployee(employee_repo, bus)
     allow_tool = staff.AllowTool(employee_repo, bus)
+    appoint_lead = staff.AppointLead(employee_repo, bus)
     track_work = staff.TrackWork(employee_repo, bus)
     dismiss_office_staff = staff.DismissOfficeStaff(fire, employee_repo)
     reset_staff = staff.ResetStaffAfterRestart(employee_repo)
@@ -146,15 +150,28 @@ def create_app(
     list_approvals = work.ListApprovals(approval_repo)
     close_task_approvals = work.CloseTaskApprovals(approval_repo, waiter, bus)
     mcp_server, mcp_app = build_mcp(request_approval, tokens)
+    issue_repo = SqlIssueRepository(db)
+    post_issue = issue_cases.PostIssue(issue_repo, workplaces, bus)
+    edit_issue = issue_cases.EditIssue(issue_repo, bus)
+    list_issues, get_issue = issue_cases.ListIssues(issue_repo), issue_cases.GetIssue(issue_repo, task_repo, members)
+    close_issue = issue_cases.CloseIssue(issue_repo, task_repo, cancel, bus)
+    clear_office_issues = issue_cases.ClearOfficeIssues(issue_repo, task_repo)
+    meeting_deps = (issue_repo, task_repo, members, queue, bus)
+    start_issue, rethink_issue = issue_cases.StartIssue(*meeting_deps), issue_cases.RethinkIssue(*meeting_deps)
+    advance_issue = issue_cases.AdvanceIssue(*meeting_deps)
+    revise_plan, approve_plan = issue_cases.RevisePlan(*meeting_deps), issue_cases.ApprovePlan(*meeting_deps)
+    finish_issue = issue_cases.FinishIssue(issue_repo, bus)
     recover_work = work.RecoverWork(task_repo, queue, approval_repo)
     clear_employee_work = work.ClearEmployeeWork(task_repo, queue, approval_repo)
 
     # ---------- cross-context reactions ----------
     async def _office_closed(ev: OfficeClosed) -> None:
+        clear_office_issues(ev.office_id)  # first: cancellations while the staff leaves must not move issues on
         await dismiss_office_staff(ev.office_id)
 
     async def _employee_removed(ev: EmployeeRemoved) -> None:
         await clear_employee_work(ev.employee_id)
+        await advance_issue.after_leaving(ev.office_id)  # an issue waiting on their (now deleted) queue goes on
 
     async def _task_started(ev: TaskStarted) -> None:
         await track_work.started(ev.employee_id)
@@ -169,7 +186,11 @@ def create_app(
     async def _session_seen(ev: AgentSessionSeen) -> None:
         await track_work.session_seen(ev.employee_id, ev.session_id)
 
+    async def _task_changed(ev: TaskChanged) -> None:
+        await advance_issue(ev.task)
+
     bus.subscribe(OfficeClosed, _office_closed)
+    bus.subscribe(TaskChanged, _task_changed)
     bus.subscribe(EmployeeRemoved, _employee_removed)
     bus.subscribe(TaskStarted, _task_started)
     bus.subscribe(TaskFinished, _task_finished)
@@ -185,6 +206,8 @@ def create_app(
         try:
             upgrade_db(db.engine)
             recover_work()  # before the staff reset, so recovery does not flag anyone as failed
+            for t in advance_issue.after_restart():  # after recovery: a turn or task that was running is gone now
+                queue.submit(t.employee_id, t.id)  # type: ignore[arg-type]
             reset_staff()
             async with mcp_server.session_manager.run():
                 yield
@@ -207,7 +230,7 @@ def create_app(
     app.include_router(
         office_router(open_office, get_office, list_offices, update_office, close_office, browse_folders)
     )
-    app.include_router(staff_router(hire, update_employee, fire, list_employees))
+    app.include_router(staff_router(hire, update_employee, fire, list_employees, appoint_lead))
     app.include_router(
         work_router(
             assign,
@@ -222,6 +245,20 @@ def create_app(
         )
     )
     app.include_router(skill_router(skill_uses))
+    app.include_router(
+        issues_router(
+            post_issue,
+            edit_issue,
+            list_issues,
+            get_issue,
+            close_issue,
+            start_issue,
+            rethink_issue,
+            revise_plan,
+            approve_plan,
+            finish_issue,
+        )
+    )
     app.include_router(live_router(hub))
     app.router.add_route(MCP_PATH, mcp_app, methods=["GET", "POST", "DELETE"], include_in_schema=False)
     app.state.request_approval = request_approval  # tests ask approvals directly through this

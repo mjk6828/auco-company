@@ -9,6 +9,7 @@ from typing import Optional
 
 from ...shared.domain import Conflict, DomainError, NotFound, iso, utcnow
 from ...shared.events import EventBus
+from ..domain import meeting_brief
 from ..domain.approval import (
     CANCELLED_MESSAGE,
     MAX_PER_TASK,
@@ -203,6 +204,9 @@ class CancelTask:
         await self.bus.publish(TaskChanged(task=task))
 
 
+REPORT_DENIED = ("Bash", "Edit", "Write", "NotebookEdit")  # the lead's report: read, don't touch
+
+
 class RunTask:
     """Takes one queued task through the agent, from start to finish. Called by the queue worker."""
 
@@ -251,11 +255,12 @@ class RunTask:
             return await self._fail(task, "claude CLI가 설치되어 있지 않아요.")
 
         kit = SkillKit()
-        if member.skills and self.skills is not None:
+        if member.skills and self.skills is not None and not task.kind.is_talk:  # meeting turns only talk
             kit = await asyncio.to_thread(self.skills.prepare, member.skills)  # hashes files: off the loop
             for note in kit.notes:
                 await self._log(task, LogKind.SYSTEM, note)
-        resume = None if fresh else member.session_id
+        # a meeting turn never continues (or touches) the employee's work session
+        resume = member.session_id if task.kind.keeps_session and not fresh else None
         outcome, last_text = await self._attempt(task, member, place, resume, kit)
         if outcome.end is AgentEnd.RESUME_FAILED:
             await self._log(task, LogKind.SYSTEM, "이전 대화를 이어갈 수 없어 새 세션으로 시작해요.")
@@ -275,13 +280,18 @@ class RunTask:
             await self._log(task, out.kind, out.summary)
 
         async def on_session(session_id: str) -> None:
-            await self.bus.publish(AgentSessionSeen(employee_id=member.id, session_id=session_id))
+            if task.kind.keeps_session:
+                await self.bus.publish(AgentSessionSeen(employee_id=member.id, session_id=session_id))
 
-        await self._log(
-            task, LogKind.SYSTEM, "이전 대화에 이어서 업무를 시작했어요." if resume else "업무를 시작했어요."
-        )
-        # bypassPermissions never asks; everything else asks the owner through /mcp with a one-time token
-        token = None if member.permission_mode == "bypassPermissions" else self.tokens.issue(task.id)  # type: ignore[arg-type]
+        if task.kind.is_talk:
+            started = "회의에서 말할 차례예요."
+        else:
+            started = "이전 대화에 이어서 업무를 시작했어요." if resume else "업무를 시작했어요."
+        await self._log(task, LogKind.SYSTEM, started)
+        # bypassPermissions never asks; a meeting turn has no tools to ask about; everything else asks the
+        # owner through /mcp with a one-time token
+        asks = not task.kind.is_talk and member.permission_mode != "bypassPermissions"
+        token = self.tokens.issue(task.id) if asks else None  # type: ignore[arg-type]
         try:
             return await self._run_agent(task, member, place, resume, token, kit, on_output, on_session), last_text
         finally:
@@ -299,22 +309,39 @@ class RunTask:
         on_output: Callable[[AgentOutput], Awaitable[None]],
         on_session: Callable[[str], Awaitable[None]],
     ) -> AgentOutcome:
-        request = AgentRequest(
-            task_id=task.id,  # type: ignore[arg-type]
-            prompt=task.prompt,
-            workdir=place.workdir,
-            model=member.model,
-            permission_mode=member.permission_mode,
-            system_prompt=system_prompt(member, place, tuple(m.slug for m in kit.mounts)),
-            resume_session=resume,
-            allowed_tools=member.allowed_tools,
-            approval_token=token,
-            skills=kit.mounts,
-        )
+        if task.kind.is_talk:
+            model, schema = meeting_brief.turn_settings(task.kind, member)
+            request = AgentRequest(
+                task_id=task.id,  # type: ignore[arg-type]
+                prompt=task.prompt,
+                workdir=place.workdir,
+                model=model,
+                permission_mode=member.permission_mode,
+                system_prompt=meeting_brief.system_prompt(member, place.name),
+                resume_session=None,
+                talk_only=True,
+                json_schema=schema,
+            )
+        else:
+            request = AgentRequest(
+                task_id=task.id,  # type: ignore[arg-type]
+                prompt=task.prompt,
+                workdir=place.workdir,
+                model=member.model,
+                permission_mode=member.permission_mode,
+                system_prompt=system_prompt(member, place, tuple(m.slug for m in kit.mounts)),
+                resume_session=resume,
+                allowed_tools=member.allowed_tools,
+                approval_token=token,
+                # the report reads other agents' results: it may look at the folder, never change it
+                disallowed_tools=REPORT_DENIED if task.kind is TaskKind.REPORT else (),
+                persist_session=task.kind.keeps_session,
+                skills=kit.mounts,
+            )
         return await self.runner.run(request, on_output, on_session)
 
     async def _conclude(self, task: Task, outcome: AgentOutcome, last_text: str) -> None:
-        if outcome.session_id:
+        if outcome.session_id and task.kind.keeps_session:
             await self.bus.publish(AgentSessionSeen(employee_id=task.employee_id, session_id=outcome.session_id))
 
         if outcome.end is AgentEnd.CANCELLED:
@@ -332,8 +359,10 @@ class RunTask:
             await self._log(task, LogKind.RESULT, clip(result, 400) or "업무에 실패했어요.")
             return await self._fail(task, result or None, outcome.cost_usd)
 
-        # the report is usually the last message already in the diary; don't repeat it
-        summary = clip(result, 400) if result and clip(result, 400) != last_text else "업무 완료!"
+        # the report is usually the last message already in the diary; don't repeat it. A structured meeting
+        # answer is JSON (kept as the result for the issue to read); the diary and the bubble get its words
+        shown = meeting_brief.readable(task.kind, result) if task.kind.is_talk else result
+        summary = clip(shown, 400) if shown and clip(shown, 400) != last_text else "업무 완료!"
         await self._log(task, LogKind.RESULT, summary)
         task.complete(result or None, outcome.cost_usd)
         await self._close(task)
@@ -410,6 +439,11 @@ class ClearEmployeeWork:
 
     async def __call__(self, employee_id: int) -> None:
         self.queue.forget(employee_id)
+        # issue work stays with the issue; what was still waiting can't run any more (their queue is gone)
+        for t in self.repo.list_active(employee_id):
+            if t.issue_id is not None:
+                t.cancel()
+                self.repo.save(t)
         self.repo.delete_by_employee(employee_id)
         self.approvals.delete_by_employee(employee_id)
 

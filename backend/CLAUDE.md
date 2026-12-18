@@ -26,9 +26,10 @@
 | 컨텍스트 | 애그리거트 루트 | 주요 규칙 |
 |---|---|---|
 | `office` | `Office` | 작업 폴더는 존재하는 절대 경로. 일하는 직원이 있으면 닫을 수 없음 |
-| `staff` | `Employee` | 책상은 사무실당 최대 8개(`MAX_DESKS`). 일하는 중에는 내보낼 수 없음. "항상 허용" 규칙(`allowed_tools`)은 최대 50개 |
+| `staff` | `Employee` | 책상은 사무실당 최대 8개(`MAX_DESKS`). 일하는 중에는 내보낼 수 없음. "항상 허용" 규칙(`allowed_tools`)은 최대 50개. 👑 팀장(`is_lead`)은 사무실당 한 명(`AppointLead`가 기존 팀장을 내림) |
 | `work` | `Task` (자식 엔티티 `TaskEvent`) | 상태 전이 `queued→running→done/failed/cancelled`. 한 직원은 한 번에 한 업무 |
 | `skill` | `Skill` | 앱 전용 스킬 보관함. 들여오면 `pending`(검토 대기)이고 `approve` 전에는 쓸 수 없음. 파일은 `<data>/skills/<id>/<해시>/`의 읽기 전용 복사본. SKILL.md 머리말은 `name`·`description`만 남김. 이 컴퓨터에서 가져올 때는 `~/.claude/skills`와 `installed_plugins.json`의 `installPath`(plugins 폴더 안)만 보고, 화면은 키로만 고름 |
+| `work` | `Issue` (자식 엔티티 `MeetingNote`) | `open→meeting→planned→in_progress→reporting→review→done`, 언제든 `closed`, 회의·보고 실패는 `failed`(다시 회의 가능). 업무 계획(`Plan`)은 에이전트 출력이라 `Plan.parse`로 검증하고 사용자가 확인한 뒤에만 실행. 이슈를 닫으면 그 이슈의 업무(`Task.issue_id`)를 취소. 설계: `docs/specs/2026-12-19-issue-meeting.md` |
 | `work` | `ApprovalRequest` | `pending→approved/denied/expired/cancelled`, 결정은 한 번(저장소 `close()`가 조건부 UPDATE). 업무가 끝나면 cancelled, 재시작하면 expired, 앱 종료 시 기다리던 요청을 모두 닫음. 위험한 명령은 "항상 허용" 불가(`is_risky`) |
 
 ## 폴더 구조
@@ -72,6 +73,11 @@ migrations/                    Alembic env.py와 versions/000N_*.py
 - claude 호출: `claude -p --output-format stream-json --verbose --model --permission-mode --append-system-prompt [--resume]`
   - 프롬프트는 stdin으로 넘기고, `cwd`는 사무실 폴더다.
   - 승인: `bypassPermissions`가 아니면 업무마다 일회용 토큰(`RunTokens`)을 발급해 `--mcp-config <0600 임시 파일> --permission-prompt-tool mcp__<실행마다 무작위 서버 이름>__approve`를 붙이고, 실행이 끝나면 파일을 지우고 토큰을 폐기한다. 토큰은 argv·로그에 넣지 않는다. `MCP_TOOL_TIMEOUT`은 우리 만료보다 길게. "항상 허용" 규칙은 `--allowedTools`로 넘긴다.
+  - 회의 차례(`TaskKind.is_talk`: `meeting_open`·`meeting_opinion`·`meeting_close`)는 `--tools "" --strict-mcp-config --no-session-persistence --setting-sources ""`로 말만 하게 돌린다(설정 파일의 hooks도 안 돎). 직원의 업무 세션을 잇지도 바꾸지도 않고, 승인 토큰·항상 허용도 넘기지 않는다. 팀장 차례는 `--json-schema`로 구조화 답을 받는다(결과의 `structured_output`을 JSON 글로 넘김, `StructuredOutput` 도구 호출은 일지에 안 남김).
+  - 한 에이전트의 출력(회의록·업무 결과)을 다른 에이전트의 프롬프트에 넣는 곳은 `work/domain/meeting_brief.py`뿐이다. `block()`으로 자르고 제어·서식 문자를 지우고 `<`·`>`를 모두 바꾼 데이터 블록으로만 넣는다.
+  - 팀장 보고(`report`)는 업무 세션을 잇지도 남기지도 않고 `Bash`·`Edit`·`Write`·`NotebookEdit`를 막는다(`TaskKind.keeps_session`, `REPORT_DENIED`).
+  - 직원이 나가도 이슈 업무 기록은 남는다(대기 중이던 것은 취소). 이슈 업무는 사무실을 닫을 때 지운다.
+  - 이슈 단계는 DB 쓰기를 모두 마친 뒤에 알림을 보낸다(`_Changes`를 모아 `_announce`). 사이에 await를 넣지 않는다.
   - `/mcp`(`work/interface/mcp.py`)는 유효한 실행 토큰이 없으면 401. 승인을 묻는 업무는 토큰으로만 정하고 에이전트가 보낸 값으로 정하지 않는다. 도구는 `structured_output=False`(claude가 structuredContent를 거부). MCP 세션 매니저는 앱 lifespan 안에서 돈다.
   - 부모가 Claude Code 안에서 떠 있을 때를 대비해 `CLAUDECODE` 등 env를 지운다(`work/infrastructure/claude_cli.py`의 `_STRIP_ENV`).
   - stream-json 원문 해석은 이 파일 안에서만 한다. 밖으로는 `AgentOutput`/`AgentOutcome`만 나간다.
@@ -79,7 +85,7 @@ migrations/                    Alembic env.py와 versions/000N_*.py
 - 직원마다 `asyncio.Queue` 하나와 워커 하나를 둔다(`work/infrastructure/queue.py`). 업무 하나의 실패가 워커를 죽이지 않도록 `RunTask`가 예외를 삼키고 업무를 실패 처리한다.
 - 시작 순서: `RecoverWork`(실행 중이던 업무 실패 처리, 대기 업무 재등록) 다음에 `ResetStaffAfterRestart`. 순서를 바꾸면 복구가 직원을 오류 상태로 만든다.
 - stream-json 이벤트는 `TaskEvent`(text/tool/tool_result/result/error/system)로 짧게 요약해 저장한다. 원문 JSON 전체를 DB나 WebSocket으로 보내지 않는다.
-- WebSocket 메시지 형식(`employee`, `employee_removed`, `task`, `task_event`, `approval`)을 바꾸면 프론트 타입도 같이 고친다. 응답 스키마 필드도 마찬가지다.
+- WebSocket 메시지 형식(`employee`, `employee_removed`, `task`, `task_event`, `approval`, `issue`, `meeting_note`)을 바꾸면 프론트 타입도 같이 고친다. 응답 스키마 필드도 마찬가지다.
 
 ## DB 규칙 (SQLite + Alembic)
 

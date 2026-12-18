@@ -7,6 +7,7 @@ from enum import Enum
 from typing import Optional, Protocol
 
 from .approval import ApprovalRequest
+from .issue import Issue, IssueStatus, MeetingNote
 from .task import LogEntry, LogKind, Task, TaskStatus
 
 # ---------- what work needs to know about other contexts ----------
@@ -27,6 +28,7 @@ class Member:
     routine: str = ""
     allowed_tools: tuple[str, ...] = ()
     skills: tuple[int, ...] = ()  # 🧰 skill library ids
+    is_lead: bool = False
 
 
 @dataclass(frozen=True)
@@ -79,11 +81,31 @@ class TaskRepository(Protocol):
         ...
 
     def logs(self, task_id: int) -> list[LogEntry]: ...
+    def list_by_issue(self, issue_id: int) -> list[Task]: ...
     def append_log(self, task_id: int, kind: LogKind, summary: str) -> LogEntry:
         """Add one diary line without touching the task itself (safe while another holder runs it)."""
         ...
 
-    def delete_by_employee(self, employee_id: int) -> None: ...
+    def delete_by_employee(self, employee_id: int) -> None:
+        """Their own work (issue work stays with the issue)."""
+        ...
+
+    def delete_issue_work(self, office_id: int) -> None: ...
+
+
+class IssueRepository(Protocol):
+    def add(self, issue: Issue) -> Issue: ...
+    def get(self, issue_id: int) -> Optional[Issue]: ...
+    def save(self, issue: Issue, expect: Optional[IssueStatus] = None) -> bool:
+        """Store it. With `expect`, only if the stored status is still that one (False: someone moved it, e.g.
+        the owner closed it while a turn was being written up)."""
+        ...
+
+    def list_by_office(self, office_id: int, status: Optional[IssueStatus] = None) -> list[Issue]: ...
+    def list_by_status(self, status: IssueStatus) -> list[Issue]: ...
+    def add_note(self, note: MeetingNote) -> MeetingNote: ...
+    def notes(self, issue_id: int, meeting: Optional[int] = None) -> list[MeetingNote]: ...
+    def delete_by_office(self, office_id: int) -> None: ...
 
 
 class ApprovalRepository(Protocol):
@@ -157,6 +179,10 @@ class AgentRequest:
     allowed_tools: tuple[str, ...] = ()  # "항상 허용" rules (--allowedTools)
     approval_token: Optional[str] = None  # set: unknown permissions are asked to the owner with this one-time token
     skills: tuple[SkillMount, ...] = ()  # given to claude as one plugin (--plugin-dir), built per run
+    disallowed_tools: tuple[str, ...] = ()  # never available, whatever the permission mode
+    persist_session: bool = True  # False: --no-session-persistence (nothing of this run is kept)
+    talk_only: bool = False  # a meeting turn: no tools, no MCP servers, no session saved
+    json_schema: Optional[str] = None  # ask for a structured answer (the outcome's result is then that JSON)
 
 
 @dataclass(frozen=True)

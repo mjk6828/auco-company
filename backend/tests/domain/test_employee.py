@@ -170,3 +170,12 @@ def test_skills_attach_only_when_usable_and_up_to_eight():
     with pytest.raises(Invalid):
         e.set_skills(list(range(MAX_SKILLS + 1)), set(range(MAX_SKILLS + 1)))
     assert e.detach_skill(1) and e.skills == [2] and not e.detach_skill(1)
+
+
+def test_lead_flag():
+    e = hire()
+    assert not e.is_lead
+    e.appoint_lead()
+    assert e.is_lead
+    e.step_down()
+    assert not e.is_lead

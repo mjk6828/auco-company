@@ -20,6 +20,7 @@ def _member(e: EmployeeView) -> Member:
         permission_mode=e.permission_mode,
         allowed_tools=tuple(e.allowed_tools),
         skills=tuple(e.skills),
+        is_lead=e.is_lead,
         session_id=e.session_id,
         routine=e.routine,
     )

@@ -1,4 +1,4 @@
-import type { Task, TaskEvent } from "../types";
+import type { Task, TaskEvent, TaskKind } from "../types";
 
 export const TASK_STATUS: Record<Task["status"], { label: string; cls: string }> = {
   queued: { label: "대기", cls: "bg-[#fff4d6] text-[#b58300]" },
@@ -35,4 +35,22 @@ export function parseServerTime(iso: string): number {
 
 export function clockTime(iso: string) {
   return new Date(parseServerTime(iso)).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
+}
+
+/** A small tag for task kinds other than a plain order (null: no tag). */
+export function kindTag(kind: TaskKind): { label: string; title: string } | null {
+  switch (kind) {
+    case "routine":
+      return { label: "🔁 기본", title: "기본 업무" };
+    case "meeting_open":
+    case "meeting_opinion":
+    case "meeting_close":
+      return { label: "🗣️ 회의", title: "이슈 회의 차례 (도구 없이 말만 해요)" };
+    case "issue":
+      return { label: "📋 이슈", title: "이슈 업무 계획의 업무" };
+    case "report":
+      return { label: "📝 보고", title: "이슈 결과 보고" };
+    default:
+      return null;
+  }
 }

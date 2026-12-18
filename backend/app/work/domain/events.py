@@ -5,6 +5,7 @@ from typing import Optional
 
 from ...shared.domain import DomainEvent
 from .approval import ApprovalRequest
+from .issue import Issue, MeetingNote
 from .task import LogEntry, Task, TaskStatus
 
 
@@ -48,3 +49,18 @@ class ApprovalChanged(DomainEvent):
     """Asked, decided, expired or cancelled. Carries a snapshot for live views."""
 
     approval: ApprovalRequest
+
+
+@dataclass(frozen=True, kw_only=True)
+class IssueChanged(DomainEvent):
+    """Posted, edited or moved to another stage. Carries a snapshot for live views."""
+
+    issue: Issue
+
+
+@dataclass(frozen=True, kw_only=True)
+class MeetingNoted(DomainEvent):
+    """Someone said something in a meeting (agent output: shown as text only)."""
+
+    office_id: int
+    note: MeetingNote

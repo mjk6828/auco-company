@@ -6,7 +6,8 @@ import { Avatar, roleEmoji, type Employee } from "@/features/staff";
 import type { Approval, Bubble } from "@/features/work";
 import { type ActorView, useDirector } from "../hooks/useDirector";
 import { askBubble, pickBubble } from "../model/choreography";
-import { DESKS, DOOR, H, REPORT_BOX, TILE, W, WALL } from "../model/layout";
+import type { Issue } from "@/features/issues";
+import { BOARD, DESKS, DOOR, H, MEETING_SEATS, MEETING_TABLE, REPORT_BOX, TILE, W, WALL } from "../model/layout";
 
 /* ---------- one character (the director in useDirector moves it; this only draws) ---------- */
 
@@ -95,6 +96,7 @@ function Walker({
           typing={seated}
           raising={pose === "raising" && !walking}
           sad={emp.status === "error"}
+          crown={emp.is_lead}
         />
       </div>
       <div
@@ -157,15 +159,58 @@ function ReportBox() {
   );
 }
 
+/** 🗣️ the meeting room (upper right): a table with five chairs, the lead's at the left end. */
+function MeetingRoom({ active }: { active: boolean }) {
+  return (
+    <>
+      <div className="absolute rounded-[28px] bg-[#e9e4ff] ring-[6px] ring-[#dcd4ff]" style={{ left: 628, top: 104, width: 214, height: 172, zIndex: 1 }} />
+      <div className="absolute rounded-lg bg-white/90 px-2 py-0.5 font-display text-[11px] text-[#7a52c7]" style={{ left: 640, top: 110, zIndex: 2 }}>
+        🗣️ 회의실{active ? " · 회의 중" : ""}
+      </div>
+      {MEETING_SEATS.map((s, i) => (
+        <div key={i} className="absolute h-4 w-6 rounded-md bg-[#b9a8ef]" style={{ left: s.x - 12, top: s.y - 14, zIndex: Math.round(s.y) - 1 }} />
+      ))}
+      <div
+        className="absolute rounded-2xl bg-[#f3d6ae] shadow-[0_4px_0_#dcb184]"
+        style={{ left: MEETING_TABLE.x - 48, top: MEETING_TABLE.y - 24, width: 96, height: 46, zIndex: MEETING_TABLE.y + 22 }}
+      >
+        <div className="pt-2 text-center text-sm">{active ? "📝" : "🌷"}</div>
+      </div>
+    </>
+  );
+}
+
+/** 📌 the issue board on the back wall: opens the board. */
+function IssueBoardPin({ waiting, onOpen }: { waiting: number; onOpen?: () => void }) {
+  return (
+    <button
+      type="button"
+      className="absolute flex h-14 w-16 flex-col items-center justify-center rounded-lg border-4 border-[#c99a6b] bg-[#fff3d9] shadow-sm transition hover:-translate-y-0.5"
+      style={{ left: BOARD.x - 32, top: BOARD.y, zIndex: 5 }}
+      onClick={onOpen}
+      aria-label={`이슈 보드 열기${waiting ? ` (확인할 이슈 ${waiting}개)` : ""}`}
+    >
+      <span className="text-lg leading-none">📌</span>
+      <span className="font-display text-[10px] text-[#a98058]">이슈</span>
+      {waiting > 0 && (
+        <span className="absolute -right-2 -top-2 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#ff7a59] px-1 text-[10px] font-bold text-white">
+          {waiting}
+        </span>
+      )}
+    </button>
+  );
+}
+
 function Lounge() {
   return (
     <>
       {/* rug */}
-      <div className="absolute rounded-[40px] bg-[#ffe1e8] ring-[6px] ring-[#ffd0dc]" style={{ left: 628, top: 220, width: 214, height: 270, zIndex: 1 }} />
+      <div className="absolute rounded-[40px] bg-[#ffe1e8] ring-[6px] ring-[#ffd0dc]" style={{ left: 628, top: 292, width: 214, height: 198, zIndex: 1 }} />
+      <div className="absolute rounded-lg bg-white/90 px-2 py-0.5 font-display text-[11px] text-ink-soft" style={{ left: 640, top: 298, zIndex: 2 }}>☕ 라운지</div>
       {/* sofa */}
-      <div className="absolute" style={{ left: 660, top: 118, width: 150, zIndex: 150 }}>
-        <div className="h-8 rounded-t-2xl bg-[#ff9fb2]" />
-        <div className="-mt-1 h-7 rounded-xl bg-[#ffb7c5] shadow-[0_3px_0_#e8879b]" />
+      <div className="absolute" style={{ left: 660, top: 448, width: 150, zIndex: 490 }}>
+        <div className="h-7 rounded-xl bg-[#ffb7c5] shadow-[0_3px_0_#e8879b]" />
+        <div className="-mt-1 h-5 rounded-b-2xl bg-[#ff9fb2]" />
       </div>
       {/* coffee machine */}
       <div className="absolute" style={{ left: 806, top: 300, zIndex: 330 }}>
@@ -175,11 +220,11 @@ function Lounge() {
         </div>
       </div>
       {/* plants */}
-      {[{ l: 846, t: 118 }, { l: 600, t: 470 }, { l: 846, t: 470 }].map((p, i) => (
+      {[{ l: 846, t: 290 }, { l: 600, t: 470 }, { l: 846, t: 470 }].map((p, i) => (
         <div key={i} className="absolute text-3xl" style={{ left: p.l - 16, top: p.t - 30, zIndex: p.t }}>🪴</div>
       ))}
       {/* low table */}
-      <div className="absolute rounded-xl bg-[#f3d6ae] shadow-[0_3px_0_#dcb184]" style={{ left: 700, top: 336, width: 70, height: 34, zIndex: 336 }}>
+      <div className="absolute rounded-xl bg-[#f3d6ae] shadow-[0_3px_0_#dcb184]" style={{ left: 700, top: 360, width: 70, height: 34, zIndex: 360 }}>
         <div className="pt-1 text-center text-sm">🍩</div>
       </div>
     </>
@@ -195,6 +240,9 @@ export function OfficeMap({
   bubbles,
   asking,
   lessMotion = false,
+  issues = [],
+  waitingIssues = 0,
+  onBoard,
   selectedId,
   onSelect,
 }: {
@@ -206,6 +254,11 @@ export function OfficeMap({
   asking: Map<number, Approval>;
   /** "연출 줄이기": no walking about or small talk, bubbles only */
   lessMotion?: boolean;
+  /** The office's issues: who is in the meeting room, and the lead's walks. */
+  issues?: Issue[];
+  /** Issues waiting for the owner (badge on the 📌 board). */
+  waitingIssues?: number;
+  onBoard?: () => void;
   selectedId: number | null;
   onSelect: (id: number | null) => void;
 }) {
@@ -228,7 +281,8 @@ export function OfficeMap({
   }, []);
 
   const byDesk = new Map(employees.map((e) => [e.desk, e]));
-  const cast = useDirector(employees, asking, lessMotion);
+  const cast = useDirector(employees, asking, lessMotion, issues);
+  const meeting = issues.some((i) => i.status === "meeting");
 
   return (
     <div ref={wrap} className="w-full">
@@ -259,7 +313,6 @@ export function OfficeMap({
               {name}
             </div>
             <div className="absolute right-[200px] top-4 flex h-11 w-11 items-center justify-center rounded-full border-4 border-white bg-[#fffaf2] text-lg">🕒</div>
-            <div className="absolute right-6 top-4 rounded-lg bg-white/90 px-2 py-1 font-display text-xs text-ink-soft">☕ 라운지</div>
           </div>
           {/* door */}
           <div className="absolute rounded-t-xl bg-[#c99a6b]" style={{ left: DOOR.x - 30, top: H - 14, width: 60, height: 14, zIndex: 3 }} />
@@ -267,8 +320,10 @@ export function OfficeMap({
           {DESKS.map((d, i) => (
             <Desk key={i} {...d} owner={byDesk.get(i)} on={byDesk.get(i)?.status === "working"} accent={t.accent} />
           ))}
+          <MeetingRoom active={meeting} />
           <Lounge />
           <ReportBox />
+          <IssueBoardPin waiting={waitingIssues} onOpen={onBoard} />
           {/* people */}
           {cast.map((a) => (
             <Walker

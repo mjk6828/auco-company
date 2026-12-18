@@ -1,0 +1,207 @@
+"""IssueRepository adapter: issues and their meeting notes in SQLite."""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Sequence
+from datetime import datetime
+from typing import Optional
+
+from sqlmodel import Field, SQLModel, col, delete, select
+
+from ...shared.domain import utcnow
+from ...shared.infrastructure.db import Database
+from ..domain.issue import Issue, IssueStatus, MeetingNote, NoteKind, Plan, PlanItem, Priority
+
+log = logging.getLogger(__name__)
+
+
+class IssueRow(SQLModel, table=True):
+    __tablename__ = "issue"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    office_id: int = Field(index=True)
+    title: str
+    body: str = ""
+    priority: str = "normal"
+    status: str = Field(default="open", index=True)
+    lead_id: Optional[int] = None
+    rounds: int = 1
+    meetings: int = 0
+    attendees: str = "[]"  # JSON list of employee ids
+    plan: Optional[str] = None  # JSON of Plan.to_dict()
+    report: Optional[str] = None
+    notes: str = "[]"  # JSON list of the owner's memos
+    failure: Optional[str] = None
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class MeetingNoteRow(SQLModel, table=True):
+    __tablename__ = "meeting_note"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    issue_id: int = Field(index=True)
+    meeting: int = 1
+    speaker_id: int
+    kind: str
+    round: int = 0
+    text: str
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+def _plan(raw: Optional[str]) -> Optional[Plan]:
+    """Stored plans were validated when made; read them back without re-checking who still works here."""
+    if not raw:
+        return None
+    try:
+        d = json.loads(raw)
+        items = tuple(
+            PlanItem(int(t["assignee_id"]), str(t["prompt"]), tuple(int(a) for a in t.get("after", [])))
+            for t in d["tasks"]
+        )
+        return Plan(str(d.get("summary", "")), items)
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def _list(raw: str) -> list[str]:
+    try:
+        value = json.loads(raw or "[]")
+    except json.JSONDecodeError:
+        return []
+    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+
+
+def _ids(raw: str) -> list[int]:
+    try:
+        value = json.loads(raw or "[]")
+    except json.JSONDecodeError:
+        return []
+    return [v for v in value if isinstance(v, int)] if isinstance(value, list) else []
+
+
+def _issue(r: IssueRow) -> Issue:
+    return Issue(
+        id=r.id,
+        office_id=r.office_id,
+        title=r.title,
+        body=r.body,
+        priority=Priority(r.priority),
+        status=IssueStatus(r.status),
+        lead_id=r.lead_id,
+        rounds=r.rounds,
+        meetings=r.meetings,
+        attendees=_ids(r.attendees),
+        plan=_plan(r.plan),
+        report=r.report,
+        notes=_list(r.notes),
+        failure=r.failure,
+        created_at=r.created_at,
+        updated_at=r.updated_at,
+    )
+
+
+def _readable(rows: Sequence[IssueRow]) -> list[Issue]:
+    """A row we can't read (hand-edited, from a newer version) is skipped, not a 500 for the whole board."""
+    out = []
+    for r in rows:
+        try:
+            out.append(_issue(r))
+        except ValueError:
+            log.warning("issue %s has an unreadable row: skipped", r.id)
+    return out
+
+
+def _write(r: IssueRow, i: Issue) -> None:
+    r.office_id, r.title, r.body, r.priority, r.status = i.office_id, i.title, i.body, i.priority.value, i.status.value
+    r.lead_id, r.rounds, r.meetings, r.report, r.failure = i.lead_id, i.rounds, i.meetings, i.report, i.failure
+    r.plan = json.dumps(i.plan.to_dict(), ensure_ascii=False) if i.plan else None
+    r.notes = json.dumps(i.notes, ensure_ascii=False)
+    r.attendees = json.dumps(i.attendees)
+    r.created_at, r.updated_at = i.created_at, i.updated_at
+
+
+def _note(r: MeetingNoteRow) -> MeetingNote:
+    return MeetingNote(
+        id=r.id,
+        issue_id=r.issue_id,
+        meeting=r.meeting,
+        speaker_id=r.speaker_id,
+        kind=NoteKind(r.kind),
+        round=r.round,
+        text=r.text,
+        created_at=r.created_at,
+    )
+
+
+class SqlIssueRepository:
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    def add(self, issue: Issue) -> Issue:
+        with self.db.session() as s:
+            row = IssueRow(office_id=issue.office_id, title=issue.title)
+            _write(row, issue)
+            s.add(row)
+            s.commit()
+            issue.id = row.id
+            return issue
+
+    def get(self, issue_id: int) -> Optional[Issue]:
+        with self.db.session() as s:
+            row = s.get(IssueRow, issue_id)
+            return _issue(row) if row else None
+
+    def save(self, issue: Issue, expect: Optional[IssueStatus] = None) -> bool:
+        with self.db.session() as s:
+            row = s.get(IssueRow, issue.id)
+            if row is None or (expect is not None and row.status != expect.value):
+                return False
+            _write(row, issue)
+            s.add(row)
+            s.commit()  # one process, one event loop, no await in here: the check and the write can't interleave
+            return True
+
+    def list_by_office(self, office_id: int, status: Optional[IssueStatus] = None) -> list[Issue]:
+        with self.db.session() as s:
+            q = select(IssueRow).where(IssueRow.office_id == office_id)
+            if status is not None:
+                q = q.where(IssueRow.status == status.value)
+            return _readable(s.exec(q.order_by(col(IssueRow.id).desc())).all())
+
+    def list_by_status(self, status: IssueStatus) -> list[Issue]:
+        with self.db.session() as s:
+            return _readable(s.exec(select(IssueRow).where(IssueRow.status == status.value)).all())
+
+    def add_note(self, note: MeetingNote) -> MeetingNote:
+        with self.db.session() as s:
+            row = MeetingNoteRow(
+                issue_id=note.issue_id,
+                meeting=note.meeting,
+                speaker_id=note.speaker_id,
+                kind=note.kind.value,
+                round=note.round,
+                text=note.text,
+                created_at=note.created_at,
+            )
+            s.add(row)
+            s.commit()
+            note.id = row.id
+            return note
+
+    def notes(self, issue_id: int, meeting: Optional[int] = None) -> list[MeetingNote]:
+        with self.db.session() as s:
+            q = select(MeetingNoteRow).where(MeetingNoteRow.issue_id == issue_id)
+            if meeting is not None:
+                q = q.where(MeetingNoteRow.meeting == meeting)
+            return [_note(r) for r in s.exec(q.order_by(col(MeetingNoteRow.id))).all()]
+
+    def delete_by_office(self, office_id: int) -> None:
+        with self.db.session() as s:
+            ids = list(s.exec(select(IssueRow.id).where(IssueRow.office_id == office_id)).all())
+            if ids:
+                s.exec(delete(MeetingNoteRow).where(col(MeetingNoteRow.issue_id).in_(ids)))  # type: ignore[call-overload]
+                s.exec(delete(IssueRow).where(col(IssueRow.id).in_(ids)))  # type: ignore[call-overload]
+            s.commit()

@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { workApi } from "../api";
 import { useTaskEvents } from "../hooks/useTaskEvents";
-import { EVENT_ICON, TASK_STATUS, clockTime } from "../model/display";
+import { EVENT_ICON, TASK_STATUS, clockTime, kindTag } from "../model/display";
 import type { Task, TaskEvent } from "../types";
 
 /** One entry of an employee's work log: prompt, live event list, result, cancel. */
@@ -16,14 +16,15 @@ export function TaskCard({ task, open, onToggle, liveEvents }: { task: Task; ope
   }, [open, all.length]);
 
   const s = TASK_STATUS[task.status];
+  const tag = kindTag(task.kind);
   const active = task.status === "running" || task.status === "queued";
   return (
     <div className="rounded-2xl border-2 border-line bg-white">
       <button className="flex w-full items-start gap-2 p-3 text-left" onClick={onToggle}>
         <span className={`mt-0.5 shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${s.cls}`}>{s.label}</span>
-        {task.kind === "routine" && (
-          <span className="mt-0.5 shrink-0 rounded-full bg-[#fff1d6] px-2 py-0.5 text-[11px] font-bold text-[#b7791f]" title="기본 업무">
-            🔁 기본
+        {tag && (
+          <span className="mt-0.5 shrink-0 rounded-full bg-[#fff1d6] px-2 py-0.5 text-[11px] font-bold text-[#b7791f]" title={tag.title}>
+            {tag.label}
           </span>
         )}
         <span className={`flex-1 text-sm ${open ? "" : "line-clamp-2"}`}>{task.prompt}</span>

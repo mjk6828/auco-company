@@ -7,6 +7,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from ..application.use_cases import (
+    AppointLead,
     FireEmployee,
     HireEmployee,
     ListEmployees,
@@ -30,6 +31,10 @@ class EmployeeIn(BaseModel):
     skills: list[int] = []
 
 
+class LeadIn(BaseModel):
+    lead: bool = True
+
+
 class EmployeePatch(BaseModel):
     name: Optional[str] = None
     role: Optional[str] = None
@@ -47,7 +52,11 @@ class EmployeePatch(BaseModel):
 
 
 def build_router(
-    hire: HireEmployee, update: UpdateEmployee, fire: FireEmployee, list_employees: ListEmployees
+    hire: HireEmployee,
+    update: UpdateEmployee,
+    fire: FireEmployee,
+    list_employees: ListEmployees,
+    appoint_lead: AppointLead,
 ) -> APIRouter:
     r = APIRouter(prefix="/api", tags=["staff"])
 
@@ -64,6 +73,11 @@ def build_router(
     @r.patch("/employees/{employee_id}")
     async def patch(employee_id: int, body: EmployeePatch) -> dict[str, Any]:
         return asdict(await update(employee_id, ProfilePatch(**body.model_dump(exclude_unset=True))))
+
+    @r.post("/employees/{employee_id}/lead")
+    async def lead(employee_id: int, body: LeadIn) -> dict[str, Any]:
+        """👑 팀장 지정(사무실당 한 명) 또는 해제."""
+        return asdict(await appoint_lead(employee_id, body.lead))
 
     @r.delete("/employees/{employee_id}", status_code=204)
     async def delete(employee_id: int) -> None:

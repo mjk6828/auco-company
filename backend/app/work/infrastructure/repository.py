@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-from sqlmodel import Field, SQLModel, col, delete, select
+from sqlmodel import Field, Session, SQLModel, col, delete, select
 
 from ...shared.domain import utcnow
 from ...shared.infrastructure.db import Database
@@ -21,6 +21,8 @@ class TaskRow(SQLModel, table=True):
     status: str = "queued"
     result: Optional[str] = None
     cost_usd: Optional[float] = None
+    issue_id: Optional[int] = Field(default=None, index=True)
+    issue_step: Optional[int] = None
     created_at: datetime = Field(default_factory=utcnow)
     started_at: Optional[datetime] = None
     finished_at: Optional[datetime] = None
@@ -46,6 +48,8 @@ def _task(r: TaskRow) -> Task:
         status=TaskStatus(r.status),
         result=r.result,
         cost_usd=r.cost_usd,
+        issue_id=r.issue_id,
+        issue_step=r.issue_step,
         created_at=r.created_at,
         started_at=r.started_at,
         finished_at=r.finished_at,
@@ -72,6 +76,8 @@ class SqlTaskRepository:
                 employee_id=task.employee_id,
                 prompt=task.prompt,
                 kind=task.kind.value,
+                issue_id=task.issue_id,
+                issue_step=task.issue_step,
                 created_at=task.created_at,
             )
             s.add(r)
@@ -113,6 +119,11 @@ class SqlTaskRepository:
             )
             return [_task(r) for r in s.exec(q).all()]
 
+    def list_by_issue(self, issue_id: int) -> list[Task]:
+        with self.db.session() as s:
+            q = select(TaskRow).where(TaskRow.issue_id == issue_id).order_by(col(TaskRow.id))
+            return [_task(r) for r in s.exec(q).all()]
+
     def list_by_status(self, status: TaskStatus) -> list[Task]:
         with self.db.session() as s:
             return [_task(r) for r in s.exec(select(TaskRow).where(TaskRow.status == status.value)).all()]
@@ -130,9 +141,19 @@ class SqlTaskRepository:
             return _entry(row)
 
     def delete_by_employee(self, employee_id: int) -> None:
+        """Their own work goes; issue work stays (the issue's record of who did what)."""
         with self.db.session() as s:
-            ids = list(s.exec(select(TaskRow.id).where(TaskRow.employee_id == employee_id)).all())
-            if ids:
-                s.exec(delete(TaskEventRow).where(col(TaskEventRow.task_id).in_(ids)))  # type: ignore[call-overload]
-                s.exec(delete(TaskRow).where(col(TaskRow.id).in_(ids)))  # type: ignore[call-overload]
-            s.commit()
+            q = select(TaskRow.id).where(TaskRow.employee_id == employee_id, col(TaskRow.issue_id).is_(None))
+            self._delete(s, list(s.exec(q).all()))
+
+    def delete_issue_work(self, office_id: int) -> None:
+        with self.db.session() as s:
+            q = select(TaskRow.id).where(TaskRow.office_id == office_id, col(TaskRow.issue_id).is_not(None))
+            self._delete(s, list(s.exec(q).all()))
+
+    @staticmethod
+    def _delete(s: Session, ids: list[Optional[int]]) -> None:
+        if ids:
+            s.exec(delete(TaskEventRow).where(col(TaskEventRow.task_id).in_(ids)))  # type: ignore[call-overload]
+            s.exec(delete(TaskRow).where(col(TaskRow.id).in_(ids)))  # type: ignore[call-overload]
+        s.commit()

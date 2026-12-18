@@ -6,4 +6,5 @@ def import_all_tables() -> None:
     from .skill.infrastructure import repository as _skill  # noqa: F401
     from .staff.infrastructure import repository as _staff  # noqa: F401
     from .work.infrastructure import approvals as _approvals  # noqa: F401
+    from .work.infrastructure import issues as _issues  # noqa: F401
     from .work.infrastructure import repository as _work  # noqa: F401
