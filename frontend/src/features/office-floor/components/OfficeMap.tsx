@@ -1,80 +1,36 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { theme as getTheme } from "@/features/office";
 import { Avatar, roleEmoji, type Employee } from "@/features/staff";
 import type { Approval, Bubble } from "@/features/work";
-import { DESKS, DOOR, H, SEAT, TILE, W, WALL, randomLoungeSpot } from "../model/layout";
+import { type ActorView, useDirector } from "../hooks/useDirector";
+import { askBubble } from "../model/choreography";
+import { DESKS, DOOR, H, TILE, W, WALL } from "../model/layout";
 
-/* ---------- one walking character ---------- */
+/* ---------- one character (the director in useDirector moves it; this only draws) ---------- */
 
 function Walker({
-  emp,
+  actor,
   bubble: workBubble,
   asking,
   selected,
   onClick,
 }: {
-  emp: Employee;
+  actor: ActorView;
   bubble?: Bubble;
-  /** An approval request waiting for the owner: hand up, ❗, and the question as the bubble. */
+  /** An approval request waiting for the owner: hand up, ❗, and a short bubble. */
   asking?: Approval;
   selected: boolean;
   onClick: () => void;
 }) {
+  const { emp, pos, dur, walking, facingLeft, pose } = actor;
+  // what is really going on comes first: a question, then work bubbles, then the scene's own bubble.
   // short on purpose: neighbours' bubbles must not cover each other; the request itself is in the panel
-  const bubble: Bubble | undefined = asking ? { text: "🙋 확인해 주세요!", tone: "ask" } : workBubble;
-  const [pos, setPos] = useState(DOOR);
-  const [dur, setDur] = useState(0);
-  const [walking, setWalking] = useState(false);
-  const [facingLeft, setFacingLeft] = useState(false);
-  const posRef = useRef(pos);
-  const working = emp.status === "working";
-
-  function walkTo(target: { x: number; y: number }) {
-    const from = posRef.current;
-    const dist = Math.hypot(target.x - from.x, target.y - from.y);
-    if (dist < 2) return 0;
-    const ms = (dist / 90) * 1000; // 90 px/s
-    setFacingLeft(target.x < from.x);
-    setDur(ms);
-    setWalking(true);
-    setPos(target);
-    posRef.current = target;
-    return ms;
-  }
-
-  // Working → go sit at the desk. Otherwise wander around the lounge.
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    let alive = true;
-    const arrive = (ms: number, then?: () => void) => {
-      timer = setTimeout(() => {
-        if (!alive) return;
-        setWalking(false);
-        then?.();
-      }, ms);
-    };
-    if (working) {
-      arrive(walkTo(SEAT(emp.desk)));
-    } else {
-      const wander = () => {
-        const ms = walkTo(randomLoungeSpot());
-        arrive(ms, () => {
-          timer = setTimeout(wander, 2500 + Math.random() * 5000);
-        });
-      };
-      // first stroll in from the door after a small random delay
-      timer = setTimeout(wander, 300 + Math.random() * 1200);
-    }
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-    };
-  }, [working, emp.desk]);
-
-  // asking: stand up at the desk with a hand raised, in front of it so the hand shows
-  const seated = working && !walking && !asking;
+  const bubble: Bubble | undefined = asking
+    ? askBubble(actor.asking ?? "fresh")
+    : (workBubble ?? actor.bubble);
+  const seated = pose === "typing" && !walking;
   return (
     <div
       className="absolute cursor-pointer"
@@ -127,7 +83,7 @@ function Walker({
           size={44}
           walking={walking}
           typing={seated}
-          raising={!!asking && !walking}
+          raising={pose === "raising" && !walking}
           sad={emp.status === "error"}
         />
       </div>
@@ -244,6 +200,7 @@ export function OfficeMap({
   }, []);
 
   const byDesk = new Map(employees.map((e) => [e.desk, e]));
+  const cast = useDirector(employees, asking);
 
   return (
     <div ref={wrap} className="w-full">
@@ -282,14 +239,14 @@ export function OfficeMap({
           ))}
           <Lounge />
           {/* people */}
-          {employees.map((e) => (
+          {cast.map((a) => (
             <Walker
-              key={e.id}
-              emp={e}
-              bubble={bubbles[e.id]}
-              asking={asking.get(e.id)}
-              selected={selectedId === e.id}
-              onClick={() => onSelect(e.id)}
+              key={a.emp.id}
+              actor={a}
+              bubble={bubbles[a.emp.id]}
+              asking={asking.get(a.emp.id)}
+              selected={selectedId === a.emp.id}
+              onClick={() => onSelect(a.emp.id)}
             />
           ))}
           {employees.length === 0 && (
