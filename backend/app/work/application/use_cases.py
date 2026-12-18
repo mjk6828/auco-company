@@ -41,6 +41,7 @@ class TaskView:
     office_id: int
     employee_id: int
     prompt: str
+    kind: str
     status: str
     result: Optional[str]
     cost_usd: Optional[float]
@@ -64,6 +65,7 @@ def task_view(t: Task) -> TaskView:
         office_id=t.office_id,
         employee_id=t.employee_id,
         prompt=t.prompt,
+        kind=t.kind.value,
         status=t.status.value,
         result=t.result,
         cost_usd=t.cost_usd,

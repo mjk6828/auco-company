@@ -7,7 +7,7 @@ from sqlmodel import Field, SQLModel, col, delete, select
 
 from ...shared.domain import utcnow
 from ...shared.infrastructure.db import session
-from ..domain.task import LogEntry, LogKind, Task, TaskStatus
+from ..domain.task import LogEntry, LogKind, Task, TaskKind, TaskStatus
 
 
 class TaskRow(SQLModel, table=True):
@@ -17,6 +17,7 @@ class TaskRow(SQLModel, table=True):
     office_id: int = Field(index=True)
     employee_id: int = Field(index=True)
     prompt: str
+    kind: str = "order"
     status: str = "queued"
     result: Optional[str] = None
     cost_usd: Optional[float] = None
@@ -41,6 +42,7 @@ def _task(r: TaskRow) -> Task:
         office_id=r.office_id,
         employee_id=r.employee_id,
         prompt=r.prompt,
+        kind=TaskKind(r.kind),
         status=TaskStatus(r.status),
         result=r.result,
         cost_usd=r.cost_usd,
@@ -62,7 +64,13 @@ class SqlTaskRepository:
 
     def add(self, task: Task) -> Task:
         with session() as s:
-            r = TaskRow(office_id=task.office_id, employee_id=task.employee_id, prompt=task.prompt, created_at=task.created_at)
+            r = TaskRow(
+                office_id=task.office_id,
+                employee_id=task.employee_id,
+                prompt=task.prompt,
+                kind=task.kind.value,
+                created_at=task.created_at,
+            )
             s.add(r)
             s.commit()
             task.id = r.id

@@ -26,6 +26,7 @@ class EmployeeIn(BaseModel):
     hair: str = "#5B3A29"
     hair_style: int = 0
     shirt: str = "#7CC6FE"
+    routine: str = ""
 
 
 class EmployeePatch(BaseModel):
@@ -39,6 +40,7 @@ class EmployeePatch(BaseModel):
     hair_style: Optional[int] = None
     shirt: Optional[str] = None
     desk: Optional[int] = None
+    routine: Optional[str] = None
 
 
 def build_router(

@@ -26,6 +26,7 @@ class EmployeeView:
     hair_style: int
     shirt: str
     desk: int
+    routine: str
     status: str
     session_id: Optional[str]
     created_at: Optional[str]
@@ -45,6 +46,7 @@ def to_view(e: Employee) -> EmployeeView:
         hair_style=e.look.hair_style,
         shirt=e.look.shirt,
         desk=e.desk,
+        routine=e.routine,
         status=e.status.value,
         session_id=e.session_id,
         created_at=iso(e.created_at),
@@ -62,6 +64,7 @@ class Profile:
     hair: str = "#5B3A29"
     hair_style: int = 0
     shirt: str = "#7CC6FE"
+    routine: str = ""
 
 
 @dataclass(frozen=True)
@@ -76,6 +79,7 @@ class ProfilePatch:
     hair_style: Optional[int] = None
     shirt: Optional[str] = None
     desk: Optional[int] = None
+    routine: Optional[str] = None
 
 
 def _load(repo: EmployeeRepository, employee_id: int) -> Employee:
@@ -102,6 +106,7 @@ class HireEmployee:
             model=p.model,
             permission_mode=PermissionMode.parse(p.permission_mode),
             look=AvatarLook(p.skin, p.hair, p.hair_style, p.shirt),
+            routine=p.routine,
         )
         self.repo.add(emp)
         await self.bus.publish(EmployeeChanged(employee=emp))
@@ -130,6 +135,7 @@ class UpdateEmployee:
             model=p.model,
             permission_mode=PermissionMode.parse(p.permission_mode) if p.permission_mode is not None else None,
             look=look,
+            routine=p.routine,
         )
         if p.desk is not None and p.desk != emp.desk:
             others = {e.desk for e in self.repo.list_by_office(emp.office_id) if e.id != emp.id}

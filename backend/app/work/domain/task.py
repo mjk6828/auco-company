@@ -16,6 +16,11 @@ class TaskStatus(str, Enum):
     CANCELLED = "cancelled"
 
 
+class TaskKind(str, Enum):
+    ORDER = "order"  # the owner wrote this order
+    ROUTINE = "routine"  # the employee's default work ("▶ 기본 업무")
+
+
 class LogKind(str, Enum):
     TEXT = "text"
     TOOL = "tool"
@@ -43,6 +48,7 @@ class Task:
     office_id: int
     employee_id: int
     prompt: str
+    kind: TaskKind = TaskKind.ORDER
     status: TaskStatus = TaskStatus.QUEUED
     result: Optional[str] = None
     cost_usd: Optional[float] = None
@@ -53,10 +59,10 @@ class Task:
     _new_logs: list[LogEntry] = field(default_factory=list, repr=False, compare=False)
 
     @classmethod
-    def assign(cls, office_id: int, employee_id: int, prompt: str) -> Task:
+    def assign(cls, office_id: int, employee_id: int, prompt: str, kind: TaskKind = TaskKind.ORDER) -> Task:
         if not prompt.strip():
             raise Invalid("업무 내용을 입력해 주세요.")
-        return cls(office_id=office_id, employee_id=employee_id, prompt=prompt.strip())
+        return cls(office_id=office_id, employee_id=employee_id, prompt=prompt.strip(), kind=kind)
 
     @property
     def is_active(self) -> bool:
