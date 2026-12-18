@@ -1,0 +1,7 @@
+"""Every table of every context, for Alembic and startup. Like main.py, this module may know all contexts."""
+
+
+def import_all_tables() -> None:
+    from .office.infrastructure import repository as _office  # noqa: F401
+    from .staff.infrastructure import repository as _staff  # noqa: F401
+    from .work.infrastructure import repository as _work  # noqa: F401
