@@ -171,13 +171,14 @@ export function waveScript(toward: Point, rng: () => number = Math.random): Scri
 }
 
 /**
- * Which bubble a character shows. A question always; then work in progress; then the scene's own line
- * (a report, a goodbye, a wave, small talk), which wins over the lingering bubble of a finished task's result:
- * otherwise "✅ 끝났어요!" at the report box would always be hidden behind the 9-second result bubble.
+ * Which bubble a character shows. A question always; then work in progress; then bad news (a failed or
+ * cancelled task: no scene repeats it); then the scene's own line (a report, a goodbye, a wave, small talk),
+ * which wins over the lingering bubble of a finished task's result: otherwise "✅ 끝났어요!" at the report
+ * box would always be hidden behind the 9-second result bubble.
  */
 export function pickBubble(question: Bubble | undefined, work: Bubble | undefined, scene: Bubble | undefined) {
   if (question) return question;
-  if (work && work.tone === "work") return work;
+  if (work && (work.tone === "work" || work.tone === "error")) return work;
   return scene ?? work;
 }
 

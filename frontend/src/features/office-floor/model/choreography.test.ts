@@ -254,7 +254,11 @@ describe("pickBubble", () => {
   });
   it("lets the scene's line win over the lingering result of a finished task", () => {
     expect(pickBubble(undefined, result, scene)).toBe(scene);
-    expect(pickBubble(undefined, { text: "❌ 실패", tone: "error" }, scene)).toBe(scene);
+  });
+  it("never hides bad news (failed, cancelled) behind decoration", () => {
+    const cancelled = { text: "🙅 업무가 취소됐어요", tone: "error" } as const;
+    expect(pickBubble(undefined, cancelled, { text: "👋", tone: "work" })).toBe(cancelled);
+    expect(pickBubble(undefined, cancelled, { text: "☕", tone: "work" })).toBe(cancelled);
   });
   it("falls back to whatever there is", () => {
     expect(pickBubble(undefined, result, undefined)).toBe(result);

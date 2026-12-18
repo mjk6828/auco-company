@@ -70,12 +70,14 @@ export function OfficeView({ officeId }: { officeId: number }) {
           </span>
           <button
             type="button"
-            className="flex items-center gap-1 rounded-full bg-white px-3 py-1 shadow-sm hover:bg-[#fff6ec]"
+            className={`flex items-center gap-1 rounded-full px-3 py-1 shadow-sm ${
+              lessMotion ? "bg-[#ffe7c7] ring-2 ring-[#ffcf8a]" : "bg-white hover:bg-[#fff6ec]"
+            }`}
             aria-pressed={lessMotion}
             onClick={toggleMotion}
-            title={lessMotion ? "직원들이 다시 돌아다니고 잡담해요" : "걷기·잡담 없이 말풍선만 보여줘요"}
+            title={lessMotion ? "켜져 있어요: 걷기·잡담 없이 말풍선만. 누르면 다시 움직여요" : "걷기·잡담 없이 말풍선만 보여줘요"}
           >
-            🎬 {lessMotion ? "연출 줄임" : "연출 켜짐"}
+            🎬 연출 줄이기
           </button>
         </div>
         <button className="btn btn-ghost" onClick={() => setDialog("morning")} disabled={employees.length === 0} title="쉬고 있는 직원 모두 기본 업무 시작">

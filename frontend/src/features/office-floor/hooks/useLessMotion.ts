@@ -18,11 +18,14 @@ function subscribe(fn: () => void) {
   };
 }
 
+// when storage is blocked the choice still holds until the page is reloaded
+let memoryChoice: MotionChoice = null;
+
 function readChoice(): MotionChoice {
   try {
-    return parseChoice(localStorage.getItem(MOTION_KEY));
+    return parseChoice(localStorage.getItem(MOTION_KEY)) ?? memoryChoice;
   } catch {
-    return null; // storage blocked
+    return memoryChoice; // storage blocked
   }
 }
 
@@ -34,8 +37,9 @@ export function useLessMotion(): [boolean, () => void] {
     () => false,
   );
   function toggle() {
+    memoryChoice = less ? "full" : "less";
     try {
-      localStorage.setItem(MOTION_KEY, less ? "full" : "less");
+      localStorage.setItem(MOTION_KEY, memoryChoice);
     } catch {}
     window.dispatchEvent(new Event(CHANGED));
   }

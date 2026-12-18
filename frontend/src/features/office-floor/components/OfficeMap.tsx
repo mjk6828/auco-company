@@ -36,7 +36,8 @@ function Walker({
         left: pos.x,
         top: pos.y,
         transform: "translate(-50%, -100%)",
-        transition: `left ${dur}ms linear, top ${dur}ms linear`,
+        // "none" (not 0ms) when there is no walk: only that cancels a transition already running (less motion)
+        transition: dur > 0 ? `left ${dur}ms linear, top ${dur}ms linear` : "none",
         // characters behind a desk (seated) must render under it
         zIndex: seated ? Math.round(pos.y) : Math.round(pos.y) + 60,
       }}
@@ -233,7 +234,9 @@ export function OfficeMap({
     <div ref={wrap} className="w-full">
       <div style={{ height: H * scale, width: W * scale }} className="relative mx-auto">
         <div
-          className="absolute left-0 top-0 origin-top-left overflow-hidden rounded-[28px] border-[6px] shadow-[0_8px_0_rgba(0,0,0,0.08)]"
+          className={`absolute left-0 top-0 origin-top-left overflow-hidden rounded-[28px] border-[6px] shadow-[0_8px_0_rgba(0,0,0,0.08)] ${
+            lessMotion ? "less-motion" : ""
+          }`}
           style={{ width: W, height: H, transform: `scale(${scale})`, borderColor: t.wall }}
           onClick={(e) => e.target === e.currentTarget && onSelect(null)}
         >

@@ -194,6 +194,7 @@ describe("Stage (the director)", () => {
     vi.advanceTimersByTime(30_000);
     expect(stage.getSnapshot().map((a) => a.emp.id)).toEqual([1, 2]); // floor matches the roster
     expect(view(1).leaving).toBe(false);
+    expect(view(1).bubble).toBeUndefined(); // not still saying goodbye
     expect(view(2).bubble).toBeUndefined(); // not greeted as a newcomer
   });
 
@@ -218,6 +219,24 @@ describe("Stage (the director)", () => {
     expect(view(1)).toMatchObject({ pos: SEAT(0), pose: "typing" });
   });
 
+  it("lines reporters up at the first free place, also when someone in the middle has left", () => {
+    const team = [emp(1, "working", 0), emp(2, "working", 1), emp(3, "working", 2), emp(4, "working", 3)];
+    stage.sync(team, none, T0);
+    vi.advanceTimersByTime(20_000);
+    const idle = (ids: number[]) => team.map((e) => (ids.includes(e.id) ? { ...e, status: "idle" as const } : e));
+    for (const id of [1, 2, 3]) stage.taskEnded(id, "done");
+    stage.sync(idle([1, 2, 3]), none, T0);
+    vi.advanceTimersByTime(REPORT_SETTLE_MS);
+    const xs = [1, 2, 3].map((id) => view(id).pos.x);
+    expect(new Set(xs).size).toBe(3);
+    // 1 is called back to work: its place frees up, and the next reporter takes it rather than 3's
+    stage.sync(idle([2, 3]), none, T0);
+    stage.taskEnded(4, "done");
+    stage.sync(idle([2, 3, 4]), none, T0);
+    vi.advanceTimersByTime(REPORT_SETTLE_MS);
+    expect(view(4).pos.x).toBe(xs[0]);
+  });
+
   it("ignores a task that ended for someone not on this floor", () => {
     stage.sync([emp(1)], none, T0);
     expect(() => stage.taskEnded(99, "done")).not.toThrow();
@@ -240,6 +259,36 @@ describe("Stage (the director)", () => {
       expect(Math.abs(a.pos.x - b.pos.x)).toBe(60);
       vi.advanceTimersByTime(2000);
       expect([view(1).bubble, view(2).bubble].some((x) => x !== undefined)).toBe(true);
+    });
+
+    it("stops the partner too when one leaves the company", () => {
+      resting();
+      stage.maybeChat(T0);
+      stage.sync([emp(2)], none, T0);
+      for (let t = 0; t < 60; t++) {
+        vi.advanceTimersByTime(200);
+        expect(view(2).bubble).toBeUndefined();
+      }
+    });
+
+    it("stops a chat where they stand when motion is reduced", () => {
+      resting();
+      stage.maybeChat(T0);
+      vi.advanceTimersByTime(300); // on the way to each other
+      stage.setReduced(true);
+      const at = [view(1).pos, view(2).pos];
+      expect(view(1)).toMatchObject({ walking: false, dur: 0 });
+      vi.advanceTimersByTime(30_000);
+      expect([view(1).pos, view(2).pos]).toEqual(at);
+      expect([view(1).bubble, view(2).bubble]).toEqual([undefined, undefined]);
+    });
+
+    it("finishes a walk at once when motion is reduced (no gliding)", () => {
+      stage.sync([emp(1, "working", 0)], none, T0);
+      vi.advanceTimersByTime(FIRST_FRAME_MS + 500); // walking in from the door
+      expect(view(1).walking).toBe(true);
+      stage.setReduced(true);
+      expect(view(1)).toMatchObject({ walking: false, dur: 0, pos: SEAT(0), pose: "typing" });
     });
 
     it("stops the partner too when one is called to work", () => {

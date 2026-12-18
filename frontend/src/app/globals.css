@@ -101,3 +101,10 @@ body {
 @keyframes drawer { from { transform: translateX(24px); opacity: 0; } }
 .fade-in { animation: fade 0.18s ease-out; }
 @keyframes fade { from { opacity: 0; } }
+
+/* "연출 줄이기" (🎬, or the OS setting): no looping or popping animation on the floor */
+.less-motion *,
+.less-motion *::before,
+.less-motion *::after {
+  animation: none !important;
+}

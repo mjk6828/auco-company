@@ -58,6 +58,8 @@ type Actor = ActorView & {
   bubbleTimer?: ReturnType<typeof setTimeout>;
   dropTimer?: ReturnType<typeof setTimeout>;
   sceneTimer?: ReturnType<typeof setTimeout>;
+  /** report box place while reporting (0–2), so people line up instead of standing on each other */
+  slot?: number;
   /** the walk under way: from where, since when (Date.now), for how long */
   walk?: { from: Point; at: number; ms: number };
   standing: Standing;
@@ -209,10 +211,12 @@ export class Stage {
     a.sceneTimer = setTimeout(() => {
       if (a.leaving || this.actors.get(id) !== a) return;
       // with less motion nobody walks to the box: the ✅ shows where they are
-      const reporting = [...this.actors.values()].filter((o) => o.script?.kind === "report").length;
-      const scene = reportScene(outcome, this.reduced || a.standing.status === "working", reporting);
+      // the first free place at the box (all taken: the first one)
+      const taken = new Set([...this.actors.values()].filter((o) => o !== a && o.script?.kind === "report").map((o) => o.slot));
+      const slot = [0, 1, 2].find((n) => !taken.has(n)) ?? 0;
+      const scene = reportScene(outcome, this.reduced || a.standing.status === "working", slot);
       if ("desk" in scene) this.say(a, scene.desk, 3000);
-      else this.play(a, scene.script);
+      else if (this.play(a, scene.script)) a.slot = slot;
       this.changed();
     }, REPORT_SETTLE_MS);
   }
@@ -288,6 +292,8 @@ export class Stage {
           a.leaving = false;
           a.key = "";
           a.script = undefined;
+          clearTimeout(a.bubbleTimer);
+          a.bubble = undefined; // not still saying goodbye
           this.play(a, baseScript(a.standing, this.rng));
           return;
         }
@@ -348,7 +354,25 @@ export class Stage {
     if (on === this.reduced) return;
     this.reduced = on;
     if (on) {
-      for (const a of this.actors.values()) if (a.script?.kind === "chat") this.play(a, baseScript(a.standing, this.rng), true);
+      for (const a of this.actors.values()) {
+        if (a.script?.kind === "chat") {
+          // stop talking, stay where they are (resting people stand still with less motion)
+          clearTimeout(a.timer);
+          if (a.walking) a.pos = this.here(a);
+          a.walking = false;
+          a.dur = 0;
+          a.walk = undefined;
+          a.script = undefined;
+        } else if (a.walking) {
+          // finish the walk at once: no gliding across the floor
+          clearTimeout(a.timer);
+          a.walking = false;
+          a.dur = 0;
+          a.walk = undefined;
+          a.step++;
+          this.run(a);
+        }
+      }
     } else {
       for (const a of this.actors.values())
         if (!a.script && !a.leaving && a.started) this.play(a, baseScript(a.standing, this.rng));
