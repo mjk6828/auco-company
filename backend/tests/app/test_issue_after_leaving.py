@@ -135,3 +135,51 @@ def test_a_meeting_that_never_opened_fails_even_with_the_lead_here(tmp_path: Pat
     asyncio.run(advance.after_leaving(1))
     assert issues.get(i.id).status is IssueStatus.FAILED  # type: ignore[union-attr]
     assert queue.submitted == []
+
+
+def test_an_issue_closed_while_another_is_announced_gets_no_new_work(tmp_path: Path):
+    from app.work.domain.events import TaskChanged
+
+    issues, tasks, staff, queue, advance = setup(tmp_path, LEAD, TORI)
+    raw = {"summary": "", "tasks": [{"assignee_id": 2, "prompt": "토리 일"}]}
+    made = []
+    for title in ("B", "A"):  # the board lists newest first: A is handled first, B after it
+        i = issues.add(Issue.post(1, title, "", Priority.NORMAL))
+        i.start_meeting(LEAD.id, 1)
+        i.planned(Plan.parse(raw, {2}))
+        i.approve_plan()
+        issues.save(i)
+        made.append(i)
+    b, _ = made
+
+    async def close_b(ev: TaskChanged) -> None:  # the owner presses 닫기 on B while A's new task is announced
+        current = issues.get(b.id)  # type: ignore[arg-type]
+        if current is not None and current.status is IssueStatus.IN_PROGRESS:
+            current.close()
+            issues.save(current)
+
+    advance.bus.subscribe(TaskChanged, close_b)
+    asyncio.run(advance.after_leaving(1))
+    assert {t.prompt for t in tasks.list_by_issue(b.id)} == set()  # type: ignore[arg-type]
+    assert issues.get(b.id).status is IssueStatus.CLOSED  # type: ignore[union-attr]
+
+
+def test_queued_issue_work_of_someone_leaving_is_cancelled_and_the_plan_goes_on(tmp_path: Path):
+    from app.work.application.use_cases import ClearEmployeeWork
+    from app.work.infrastructure.approvals import SqlApprovalRepository
+
+    issues, tasks, staff, queue, advance = setup(tmp_path, LEAD, TORI)
+    i = issues.add(Issue.post(1, "이슈", "", Priority.NORMAL))
+    i.start_meeting(LEAD.id, 1)
+    i.planned(Plan.parse({"summary": "", "tasks": [{"assignee_id": 2, "prompt": "토리 일"}]}, {2}))
+    i.approve_plan()
+    issues.save(i)
+    waiting = tasks.add(Task.assign(1, TORI.id, "토리 일", TaskKind.ISSUE, issue_id=i.id, issue_step=i.plan_step(0)))
+    tasks.add(Task.assign(1, TORI.id, "개인 업무", TaskKind.ORDER))
+    del staff.people[TORI.id]
+    asyncio.run(ClearEmployeeWork(tasks, queue, SqlApprovalRepository(advance.issues.db))(TORI.id))  # type: ignore[arg-type, attr-defined]
+    asyncio.run(advance.after_leaving(1))
+    kept = tasks.get(waiting.id)  # type: ignore[arg-type]
+    assert kept is not None and kept.status.value == "cancelled"  # the issue's record stays
+    assert [t.prompt for t in tasks.list_by_employee(TORI.id, 10)] == ["토리 일"]  # their own work is gone
+    assert issues.get(i.id).status is IssueStatus.REPORTING  # type: ignore[union-attr]

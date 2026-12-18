@@ -26,6 +26,12 @@ class TaskKind(str, Enum):
     REPORT = "report"  # the lead puts the plan's results together (normal work, with tools)
 
     @property
+    def keeps_session(self) -> bool:
+        """Runs in (and updates) the employee's work session. Talk and the report don't: what they read is other
+        agents' output, which must not stay in anyone's working context."""
+        return self not in (TaskKind.MEETING_OPEN, TaskKind.MEETING_OPINION, TaskKind.MEETING_CLOSE, TaskKind.REPORT)
+
+    @property
     def is_talk(self) -> bool:
         """A meeting turn: talking only, no tools, no session kept."""
         return self in (TaskKind.MEETING_OPEN, TaskKind.MEETING_OPINION, TaskKind.MEETING_CLOSE)

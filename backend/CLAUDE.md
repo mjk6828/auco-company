@@ -73,6 +73,8 @@ migrations/                    Alembic env.py와 versions/000N_*.py
   - 승인: `bypassPermissions`가 아니면 업무마다 일회용 토큰(`RunTokens`)을 발급해 `--mcp-config <0600 임시 파일> --permission-prompt-tool mcp__<실행마다 무작위 서버 이름>__approve`를 붙이고, 실행이 끝나면 파일을 지우고 토큰을 폐기한다. 토큰은 argv·로그에 넣지 않는다. `MCP_TOOL_TIMEOUT`은 우리 만료보다 길게. "항상 허용" 규칙은 `--allowedTools`로 넘긴다.
   - 회의 차례(`TaskKind.is_talk`: `meeting_open`·`meeting_opinion`·`meeting_close`)는 `--tools "" --strict-mcp-config --no-session-persistence --setting-sources ""`로 말만 하게 돌린다(설정 파일의 hooks도 안 돎). 직원의 업무 세션을 잇지도 바꾸지도 않고, 승인 토큰·항상 허용도 넘기지 않는다. 팀장 차례는 `--json-schema`로 구조화 답을 받는다(결과의 `structured_output`을 JSON 글로 넘김, `StructuredOutput` 도구 호출은 일지에 안 남김).
   - 한 에이전트의 출력(회의록·업무 결과)을 다른 에이전트의 프롬프트에 넣는 곳은 `work/domain/meeting_brief.py`뿐이다. `block()`으로 자르고 제어·서식 문자를 지우고 `<`·`>`를 모두 바꾼 데이터 블록으로만 넣는다.
+  - 팀장 보고(`report`)는 업무 세션을 잇지도 남기지도 않고 `Bash`·`Edit`·`Write`·`NotebookEdit`를 막는다(`TaskKind.keeps_session`, `REPORT_DENIED`).
+  - 직원이 나가도 이슈 업무 기록은 남는다(대기 중이던 것은 취소). 이슈 업무는 사무실을 닫을 때 지운다.
   - 이슈 단계는 DB 쓰기를 모두 마친 뒤에 알림을 보낸다(`_Changes`를 모아 `_announce`). 사이에 await를 넣지 않는다.
   - `/mcp`(`work/interface/mcp.py`)는 유효한 실행 토큰이 없으면 401. 승인을 묻는 업무는 토큰으로만 정하고 에이전트가 보낸 값으로 정하지 않는다. 도구는 `structured_output=False`(claude가 structuredContent를 거부). MCP 세션 매니저는 앱 lifespan 안에서 돈다.
   - 부모가 Claude Code 안에서 떠 있을 때를 대비해 `CLAUDECODE` 등 env를 지운다(`work/infrastructure/claude_cli.py`의 `_STRIP_ENV`).

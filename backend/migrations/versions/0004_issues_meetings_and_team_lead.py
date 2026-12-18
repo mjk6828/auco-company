@@ -75,6 +75,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Downgrade schema."""
     # issue work (meeting turns, plan tasks, reports) has kinds 0003 can't read: it goes with the issues
+    op.execute("DELETE FROM approval WHERE task_id IN (SELECT id FROM task WHERE issue_id IS NOT NULL)")
     op.execute("DELETE FROM taskevent WHERE task_id IN (SELECT id FROM task WHERE issue_id IS NOT NULL)")
     op.execute("DELETE FROM task WHERE issue_id IS NOT NULL")
     with op.batch_alter_table('employee', schema=None) as batch_op:

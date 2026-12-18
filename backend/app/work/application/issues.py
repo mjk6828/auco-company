@@ -236,13 +236,15 @@ CANCEL_TRIES = 30
 
 
 class ClearOfficeIssues:
-    """The office closed: its board goes with it (the employees' tasks are cleared through staff)."""
+    """The office closed (nobody was working): its board and the issue work go with it (the employees' own tasks
+    are cleared through staff)."""
 
-    def __init__(self, issues: IssueRepository) -> None:
-        self.issues = issues
+    def __init__(self, issues: IssueRepository, tasks: TaskRepository) -> None:
+        self.issues, self.tasks = issues, tasks
 
     def __call__(self, office_id: int) -> None:
         self.issues.delete_by_office(office_id)
+        self.tasks.delete_issue_work(office_id)
 
 
 # ---------- the meeting ----------
@@ -479,14 +481,32 @@ class AdvanceIssue(_Meeting):
         )
 
     async def after_leaving(self, office_id: int) -> None:
-        """Someone in this office left. A turn or task of theirs that was waiting in the queue was deleted with
-        no event (a working employee can't leave, so this is only the short gap between two of their tasks):
-        an issue that has nothing waiting or running any more goes on without them (empty seat, skipped item),
-        or fails if it was waiting for the lead."""
-        for issue in self.issues.list_by_office(office_id):
-            if not issue.is_active or any(t.is_active for t in self.tasks.list_by_issue(issue.id)):  # type: ignore[arg-type]
-                continue
-            await self._announce(self._go_on(issue))
+        """Someone in this office left: their issue turns and tasks that were waiting were cancelled with no
+        event (a working employee can't leave, so nothing of theirs was running). An issue with nothing waiting
+        or running any more goes on without them: an empty seat, a failed plan item, or it fails if it was the
+        lead's turn."""
+        for issue_id in [i.id for i in self.issues.list_by_office(office_id)]:
+            issue = self.issues.get(issue_id)  # type: ignore[arg-type]  # fresh: the last announce awaited
+            if issue is not None and self._stuck(issue):
+                await self._announce(self._go_on(issue))
+
+    def after_restart(self) -> list[Task]:
+        """At startup, after RecoverWork failed what was running (no browser yet: nothing to announce). A plan
+        goes on (the cut-off task counts as failed); a meeting or a report that lost its turn fails.
+        Returns the tasks to put in the queues."""
+        started: list[Task] = []
+        for status in (IssueStatus.MEETING, IssueStatus.IN_PROGRESS, IssueStatus.REPORTING):
+            for issue in self.issues.list_by_status(status):
+                if not self._stuck(issue):
+                    continue
+                if status is IssueStatus.IN_PROGRESS:
+                    started += self._continue_plan(issue).tasks
+                else:
+                    self._fail_now(issue, STALLED)
+        return started
+
+    def _stuck(self, issue: Issue) -> bool:
+        return issue.is_active and not any(t.is_active for t in self.tasks.list_by_issue(issue.id))  # type: ignore[arg-type]
 
     def _go_on(self, issue: Issue) -> _Changes:
         if issue.status is IssueStatus.IN_PROGRESS:
@@ -502,24 +522,6 @@ class AdvanceIssue(_Meeting):
 
 
 STALLED = "진행하던 차례가 사라져 멈췄어요(서버 재시작이나 직원 퇴사). 다시 회의해 주세요."
-
-
-class FindStalledIssues:
-    """After a restart: an issue the team was working on whose turn or task was running is marked failed (the
-    run was cut off; the owner holds the meeting again)."""
-
-    def __init__(self, issues: IssueRepository, tasks: TaskRepository) -> None:
-        self.issues, self.tasks = issues, tasks
-
-    def __call__(self) -> list[Issue]:
-        found = []
-        for status in (IssueStatus.MEETING, IssueStatus.IN_PROGRESS, IssueStatus.REPORTING):
-            for issue in self.issues.list_by_status(status):
-                if not any(t.is_active for t in self.tasks.list_by_issue(issue.id)):  # type: ignore[arg-type]
-                    issue.fail(STALLED)
-                    if self.issues.save(issue, expect=status):
-                        found.append(issue)
-        return found
 
 
 # ---------- the plan and the end ----------

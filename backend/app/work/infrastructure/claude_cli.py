@@ -146,6 +146,10 @@ class ClaudeCliRunner:
             # a meeting turn: no built-in tools, none of the user's MCP servers, nothing kept, and no settings
             # files (their hooks would run shell commands; login is not a setting and still works)
             args += ["--tools", "", "--strict-mcp-config", "--no-session-persistence", "--setting-sources", ""]
+        if not request.talk_only and not request.persist_session:
+            args += ["--no-session-persistence"]
+        if request.disallowed_tools and not request.talk_only:
+            args += ["--disallowedTools", *request.disallowed_tools]
         if request.json_schema:
             args += ["--json-schema", request.json_schema]
         env = {k: v for k, v in os.environ.items() if k not in _STRIP_ENV}

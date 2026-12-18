@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-from sqlmodel import Field, SQLModel, col, delete, select
+from sqlmodel import Field, Session, SQLModel, col, delete, select
 
 from ...shared.domain import utcnow
 from ...shared.infrastructure.db import Database
@@ -141,9 +141,19 @@ class SqlTaskRepository:
             return _entry(row)
 
     def delete_by_employee(self, employee_id: int) -> None:
+        """Their own work goes; issue work stays (the issue's record of who did what)."""
         with self.db.session() as s:
-            ids = list(s.exec(select(TaskRow.id).where(TaskRow.employee_id == employee_id)).all())
-            if ids:
-                s.exec(delete(TaskEventRow).where(col(TaskEventRow.task_id).in_(ids)))  # type: ignore[call-overload]
-                s.exec(delete(TaskRow).where(col(TaskRow.id).in_(ids)))  # type: ignore[call-overload]
-            s.commit()
+            q = select(TaskRow.id).where(TaskRow.employee_id == employee_id, col(TaskRow.issue_id).is_(None))
+            self._delete(s, list(s.exec(q).all()))
+
+    def delete_issue_work(self, office_id: int) -> None:
+        with self.db.session() as s:
+            q = select(TaskRow.id).where(TaskRow.office_id == office_id, col(TaskRow.issue_id).is_not(None))
+            self._delete(s, list(s.exec(q).all()))
+
+    @staticmethod
+    def _delete(s: Session, ids: list[Optional[int]]) -> None:
+        if ids:
+            s.exec(delete(TaskEventRow).where(col(TaskEventRow.task_id).in_(ids)))  # type: ignore[call-overload]
+            s.exec(delete(TaskRow).where(col(TaskRow.id).in_(ids)))  # type: ignore[call-overload]
+        s.commit()

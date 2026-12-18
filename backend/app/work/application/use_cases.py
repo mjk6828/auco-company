@@ -201,6 +201,9 @@ class CancelTask:
         await self.bus.publish(TaskChanged(task=task))
 
 
+REPORT_DENIED = ("Bash", "Edit", "Write", "NotebookEdit")  # the lead's report: read, don't touch
+
+
 class RunTask:
     """Takes one queued task through the agent, from start to finish. Called by the queue worker."""
 
@@ -248,7 +251,7 @@ class RunTask:
             return await self._fail(task, "claude CLI가 설치되어 있지 않아요.")
 
         # a meeting turn never continues (or touches) the employee's work session
-        resume = None if fresh or task.kind.is_talk else member.session_id
+        resume = member.session_id if task.kind.keeps_session and not fresh else None
         outcome, last_text = await self._attempt(task, member, place, resume)
         if outcome.end is AgentEnd.RESUME_FAILED:
             await self._log(task, LogKind.SYSTEM, "이전 대화를 이어갈 수 없어 새 세션으로 시작해요.")
@@ -268,7 +271,7 @@ class RunTask:
             await self._log(task, out.kind, out.summary)
 
         async def on_session(session_id: str) -> None:
-            if not task.kind.is_talk:
+            if task.kind.keeps_session:
                 await self.bus.publish(AgentSessionSeen(employee_id=member.id, session_id=session_id))
 
         if task.kind.is_talk:
@@ -320,11 +323,14 @@ class RunTask:
                 resume_session=resume,
                 allowed_tools=member.allowed_tools,
                 approval_token=token,
+                # the report reads other agents' results: it may look at the folder, never change it
+                disallowed_tools=REPORT_DENIED if task.kind is TaskKind.REPORT else (),
+                persist_session=task.kind.keeps_session,
             )
         return await self.runner.run(request, on_output, on_session)
 
     async def _conclude(self, task: Task, outcome: AgentOutcome, last_text: str) -> None:
-        if outcome.session_id and not task.kind.is_talk:
+        if outcome.session_id and task.kind.keeps_session:
             await self.bus.publish(AgentSessionSeen(employee_id=task.employee_id, session_id=outcome.session_id))
 
         if outcome.end is AgentEnd.CANCELLED:
@@ -420,6 +426,11 @@ class ClearEmployeeWork:
 
     async def __call__(self, employee_id: int) -> None:
         self.queue.forget(employee_id)
+        # issue work stays with the issue; what was still waiting can't run any more (their queue is gone)
+        for t in self.repo.list_active(employee_id):
+            if t.issue_id is not None:
+                t.cancel()
+                self.repo.save(t)
         self.repo.delete_by_employee(employee_id)
         self.approvals.delete_by_employee(employee_id)
 

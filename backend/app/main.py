@@ -115,13 +115,12 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
     edit_issue = issue_cases.EditIssue(issue_repo, bus)
     list_issues, get_issue = issue_cases.ListIssues(issue_repo), issue_cases.GetIssue(issue_repo, task_repo, members)
     close_issue = issue_cases.CloseIssue(issue_repo, task_repo, cancel, bus)
-    clear_office_issues = issue_cases.ClearOfficeIssues(issue_repo)
+    clear_office_issues = issue_cases.ClearOfficeIssues(issue_repo, task_repo)
     meeting_deps = (issue_repo, task_repo, members, queue, bus)
     start_issue, rethink_issue = issue_cases.StartIssue(*meeting_deps), issue_cases.RethinkIssue(*meeting_deps)
     advance_issue = issue_cases.AdvanceIssue(*meeting_deps)
     revise_plan, approve_plan = issue_cases.RevisePlan(*meeting_deps), issue_cases.ApprovePlan(*meeting_deps)
     finish_issue = issue_cases.FinishIssue(issue_repo, bus)
-    find_stalled_issues = issue_cases.FindStalledIssues(issue_repo, task_repo)
     recover_work = work.RecoverWork(task_repo, queue, approval_repo)
     clear_employee_work = work.ClearEmployeeWork(task_repo, queue, approval_repo)
 
@@ -162,7 +161,8 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
         try:
             upgrade_db(db.engine)
             recover_work()  # before the staff reset, so recovery does not flag anyone as failed
-            find_stalled_issues()  # after recovery: a turn that was running is gone now
+            for t in advance_issue.after_restart():  # after recovery: a turn or task that was running is gone now
+                queue.submit(t.employee_id, t.id)  # type: ignore[arg-type]
             reset_staff()
             async with mcp_server.session_manager.run():
                 yield
