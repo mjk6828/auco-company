@@ -49,9 +49,16 @@ class WorkplaceDirectory(Protocol):
 
 
 @dataclass(frozen=True)
+class SkillFileCopy:
+    path: str  # relative path inside the skill folder
+    data: bytes
+    executable: bool
+
+
+@dataclass(frozen=True)
 class SkillMount:
     slug: str  # claude knows it as auco-skills:<slug>
-    folder: str  # the reviewed, read-only files
+    files: tuple[SkillFileCopy, ...]  # the reviewed bytes, written into a fresh folder for each run
 
 
 @dataclass(frozen=True)

@@ -501,9 +501,16 @@ class UsableSkills:
 
 
 @dataclass(frozen=True)
+class MountFile:
+    path: str  # relative, checked when the skill came in
+    data: bytes
+    executable: bool
+
+
+@dataclass(frozen=True)
 class Mount:
     slug: str
-    folder: str
+    files: list[MountFile]  # exactly the bytes that matched the reviewed hash (read once: no swap after the check)
 
 
 @dataclass(frozen=True)
@@ -513,7 +520,10 @@ class PreparedSkills:
 
 
 class PrepareSkills:
-    """The reviewed files of an employee's skills, right before a run. Anything changed on disk is left out."""
+    """The reviewed files of an employee's skills, right before a run. Anything changed on disk is left out.
+
+    The bytes are read and hashed in one pass and handed over as they are, so what claude gets is what matched.
+    """
 
     def __init__(self, repo: SkillRepository, store: SkillStore) -> None:
         self.repo, self.store = repo, store
@@ -527,10 +537,10 @@ class PrepareSkills:
                 continue  # removed: the employee is being detached from it
             if not skill.usable:
                 notes.append(f"💤 꺼 둔 스킬은 빼고 일해요: {skill.slug}")
-            elif not self.store.verify(sid, skill.content_hash):
+            elif (files := self.store.load(sid, skill.content_hash)) is None:
                 notes.append(f"⚠️ 보관함의 스킬 파일이 바뀌어 빼고 일해요: {skill.slug}")
             else:
-                mounts.append(Mount(skill.slug, self.store.folder(sid, skill.content_hash)))
+                mounts.append(Mount(skill.slug, [MountFile(f.path, f.data, f.executable) for f in files]))
         return PreparedSkills(mounts, notes)
 
 

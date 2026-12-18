@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ...skill.application.use_cases import PrepareSkills
-from ..domain.ports import SkillKit, SkillMount
+from ..domain.ports import SkillFileCopy, SkillKit, SkillMount
 
 
 class SkillShelfAdapter:
@@ -12,4 +12,8 @@ class SkillShelfAdapter:
 
     def prepare(self, skill_ids: tuple[int, ...]) -> SkillKit:
         ready = self.prepare_skills(list(skill_ids))
-        return SkillKit(tuple(SkillMount(m.slug, m.folder) for m in ready.mounts), tuple(ready.notes))
+        mounts = tuple(
+            SkillMount(m.slug, tuple(SkillFileCopy(f.path, f.data, f.executable) for f in m.files))
+            for m in ready.mounts
+        )
+        return SkillKit(mounts, tuple(ready.notes))

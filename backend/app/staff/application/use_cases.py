@@ -266,10 +266,13 @@ class DetachSkill:
         self.repo, self.bus = repo, bus
 
     async def __call__(self, skill_id: int) -> None:
-        for emp in self.repo.list_all():
+        changed = []
+        for emp in self.repo.list_all():  # no await until every row is written: nothing read here goes stale
             if emp.detach_skill(skill_id):
                 self.repo.save(emp)
-                await self.bus.publish(EmployeeChanged(employee=emp))
+                changed.append(emp)
+        for emp in changed:
+            await self.bus.publish(EmployeeChanged(employee=emp))
 
 
 class DismissOfficeStaff:

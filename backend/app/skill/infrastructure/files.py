@@ -9,6 +9,7 @@ import shutil
 import stat
 from collections.abc import Collection
 from pathlib import Path
+from typing import Optional
 
 from ...shared.domain import Invalid, NotFound
 from ..domain.bundle import MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, Bundle, BundleFile, bundle_hash
@@ -125,17 +126,21 @@ class FileSkillStore:
             raise NotFound("스킬 파일을 찾을 수 없어요.")
         return full.read_bytes()
 
-    def verify(self, skill_id: int, content_hash: str) -> bool:
-        """True if the files on disk are still exactly what was reviewed."""
+    def load(self, skill_id: int, content_hash: str) -> Optional[list[BundleFile]]:
+        """The files read once (no links followed) and hashed: what is returned is exactly what was checked."""
         folder = self._dir(skill_id, content_hash)
         try:
-            files = [
-                BundleFile(f.path, (folder / f.path).read_bytes(), f.executable)
-                for f in self.files(skill_id, content_hash)
-            ]
+            files = []
+            for f in self.files(skill_id, content_hash):
+                data, executable = _read_regular(folder / f.path)
+                files.append(BundleFile(f.path, data, executable))
         except (OSError, NotFound, Invalid):
-            return False
-        return bundle_hash(files) == content_hash
+            return None
+        return files if bundle_hash(files) == content_hash else None
+
+    def verify(self, skill_id: int, content_hash: str) -> bool:
+        """True if the files on disk are still exactly what was reviewed."""
+        return self.load(skill_id, content_hash) is not None
 
     def file_hashes(self, skill_id: int, content_hash: str) -> dict[str, str]:
         folder = self._dir(skill_id, content_hash)
@@ -146,9 +151,6 @@ class FileSkillStore:
 
     def remove_version(self, skill_id: int, content_hash: str) -> None:
         self._rmtree(self._dir(skill_id, content_hash))
-
-    def folder(self, skill_id: int, content_hash: str) -> str:
-        return str(self._dir(skill_id, content_hash).resolve())
 
     def remove(self, skill_id: int) -> None:
         self._rmtree(self.root / str(int(skill_id)))

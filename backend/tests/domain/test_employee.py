@@ -179,3 +179,28 @@ def test_lead_flag():
     assert e.is_lead
     e.step_down()
     assert not e.is_lead
+
+
+def test_detach_writes_every_row_before_announcing():
+    import asyncio
+
+    from app.staff.application.use_cases import DetachSkill
+
+    a, b = hire(), hire()
+    a.id, b.id = 1, 2
+    a.skills, b.skills = [7], [7, 8]
+    order: list[str] = []
+
+    class Repo:
+        def list_all(self):  # type: ignore[no-untyped-def]
+            return [a, b]
+
+        def save(self, e):  # type: ignore[no-untyped-def]
+            order.append(f"save{e.id}")
+
+    class Bus:
+        async def publish(self, ev):  # type: ignore[no-untyped-def]
+            order.append(f"pub{ev.employee.id}")
+
+    asyncio.run(DetachSkill(Repo(), Bus())(7))  # type: ignore[arg-type]
+    assert order == ["save1", "save2", "pub1", "pub2"] and a.skills == [] and b.skills == [8]

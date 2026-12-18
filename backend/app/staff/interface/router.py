@@ -4,7 +4,7 @@ from dataclasses import asdict
 from typing import Any, Optional
 
 from fastapi import APIRouter
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..application.use_cases import (
     AppointLead,
@@ -28,7 +28,7 @@ class EmployeeIn(BaseModel):
     hair_style: int = 0
     shirt: str = "#7CC6FE"
     routine: str = ""
-    skills: list[int] = []
+    skills: list[int] = Field(default=[], max_length=50)
 
 
 class LeadIn(BaseModel):
@@ -48,7 +48,7 @@ class EmployeePatch(BaseModel):
     desk: Optional[int] = None
     routine: Optional[str] = None
     allowed_tools: Optional[list[str]] = None  # replace the "항상 허용" list (the UI only removes from it)
-    skills: Optional[list[int]] = None  # replace the attached 🧰 skills
+    skills: Optional[list[int]] = Field(default=None, max_length=50)  # replace the attached 🧰 skills
 
 
 def build_router(

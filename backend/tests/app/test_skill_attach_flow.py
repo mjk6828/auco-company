@@ -48,7 +48,7 @@ def test_a_run_gets_the_reviewed_skills(api, runner, tmp_path: Path):
     api.wait_status(e["id"], t["id"], "done")
     req = runner.requests[-1]
     assert [m.slug for m in req.skills] == ["prd", "story"]
-    assert all(Path(m.folder, "SKILL.md").is_file() for m in req.skills)
+    assert all(any(f.path == "SKILL.md" and b'name: "' in f.data for f in m.files) for m in req.skills)
     assert "Your skills: auco-skills:prd, auco-skills:story." in req.system_prompt
 
 
@@ -84,3 +84,27 @@ def test_no_skills_no_prompt_line(api, runner):
     t = api.order(e["id"])
     api.wait_status(e["id"], t["id"], "done")
     assert runner.requests[-1].skills == () and "Your skills" not in runner.requests[-1].system_prompt
+
+
+def test_a_link_in_the_store_leaves_the_skill_out(api, runner, tmp_path: Path, data_dir: Path):
+    ids = _library(api, tmp_path, "prd")
+    o = api.office()
+    e = api.hire(o["id"], skills=[ids["prd"]])
+    h = api.call("GET", f"/api/skills/{ids['prd']}")["skill"]["content_hash"]
+    f = data_dir / "skills" / str(ids["prd"]) / h[:12] / "SKILL.md"
+    real = tmp_path / "same.md"
+    real.write_bytes(f.read_bytes())  # identical bytes, but behind a link: claude would follow it later
+    os.chmod(f.parent, 0o700)
+    f.unlink()
+    f.symlink_to(real)
+    t = api.order(e["id"])
+    api.wait_status(e["id"], t["id"], "done")
+    assert runner.requests[-1].skills == ()
+    assert "⚠️ 보관함의 스킬 파일이 바뀌어 빼고 일해요: prd" in api.logs(t["id"])
+
+
+def test_skill_lists_are_capped(api):
+    o = api.office()
+    api.call(
+        "POST", f"/api/offices/{o['id']}/employees", 422, json={"name": "x", "role": "QA", "skills": list(range(51))}
+    )

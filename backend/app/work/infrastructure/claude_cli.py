@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import os
+import re
 import secrets
 import shutil
 import tempfile
@@ -15,6 +17,8 @@ from typing import Any, Optional
 from ..domain.briefing import SKILL_PLUGIN
 from ..domain.ports import AgentEnd, AgentInfo, AgentOutcome, AgentOutput, AgentRequest, SkillMount
 from ..domain.task import LogKind
+
+log = logging.getLogger(__name__)
 
 # Set when the backend itself runs inside Claude Code; passing them on would make the child think it is nested.
 _STRIP_ENV = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT")
@@ -90,30 +94,48 @@ def missing_skills(init: dict[str, Any], mounts: tuple[SkillMount, ...]) -> list
     """Slugs we gave that the CLI's init message does not list (only when it lists skills at all)."""
     listed = init.get("skills")
     if not isinstance(listed, list):
+        if mounts:  # the CLI changed its init message: the check is off, say so in the server log
+            log.warning("claude init lists no skills; cannot confirm the auco-skills plugin loaded")
         return []
     names = {s for s in listed if isinstance(s, str)}
     return [m.slug for m in mounts if f"{SKILL_PLUGIN}:{m.slug}" not in names]
 
 
-def build_skill_plugin(mounts: tuple[SkillMount, ...]) -> str:
-    """A private plugin folder for one run holding only our reviewed skill folders (copied, never linked).
+_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 
-    Nothing else goes in: a plugin's hooks, MCP servers or commands would run when loaded (spike 2026-12-19).
+
+def fill_skill_plugin(root: str, mounts: tuple[SkillMount, ...]) -> None:
+    """Write a private plugin into the empty folder `root`: plugin.json and skills/<slug>/ with our reviewed bytes.
+
+    Only regular files and folders we create ourselves (no links, no modes copied from anywhere). Nothing else
+    goes in: a plugin's hooks, MCP servers or commands would run when loaded (spike 2026-12-19).
     """
-    root = tempfile.mkdtemp(prefix="auco-skills-")  # 0700
-    try:
-        meta = os.path.join(root, ".claude-plugin")
-        os.mkdir(meta)
-        with open(os.path.join(meta, "plugin.json"), "w") as f:
-            json.dump({"name": SKILL_PLUGIN, "version": "1", "description": "auco-company 스킬 보관함"}, f)
-        skills_dir = os.path.join(root, "skills")
-        os.mkdir(skills_dir)
-        for m in mounts:
-            shutil.copytree(m.folder, os.path.join(skills_dir, m.slug), symlinks=True)
-    except BaseException:
-        shutil.rmtree(root, ignore_errors=True)
-        raise
-    return root
+    meta = os.path.join(root, ".claude-plugin")
+    os.mkdir(meta, 0o700)
+    _write(os.path.join(meta, "plugin.json"), json.dumps({"name": SKILL_PLUGIN, "version": "1"}).encode(), False)
+    skills_dir = os.path.join(root, "skills")
+    os.mkdir(skills_dir, 0o700)
+    for m in mounts:
+        if not _SLUG.match(m.slug):
+            raise ValueError(f"bad skill slug: {m.slug!r}")
+        base = os.path.join(skills_dir, m.slug)
+        os.mkdir(base, 0o700)
+        for f in m.files:
+            parts = f.path.split("/")
+            if f.path.startswith("/") or "\\" in f.path or any(p in ("", ".", "..") for p in parts):
+                raise ValueError(f"bad skill file path: {f.path!r}")
+            folder = base
+            for p in parts[:-1]:
+                folder = os.path.join(folder, p)
+                if not os.path.isdir(folder):
+                    os.mkdir(folder, 0o700)
+            _write(os.path.join(folder, parts[-1]), f.data, f.executable)
+
+
+def _write(path: str, data: bytes, executable: bool) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o500 if executable else 0o400)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
 
 
 def approval_server_name() -> str:
@@ -204,8 +226,17 @@ class ClaudeCliRunner:
             args += ["--allowedTools", *request.allowed_tools]
         plugin_dir: Optional[str] = None
         try:
-            if request.skills:
-                plugin_dir = await asyncio.to_thread(build_skill_plugin, request.skills)
+            if request.skills and not request.talk_only:  # a meeting turn only talks
+                plugin_dir = tempfile.mkdtemp(prefix="auco-skills-")  # 0700; known before any await, so always removed
+                build = asyncio.ensure_future(asyncio.to_thread(fill_skill_plugin, plugin_dir, request.skills))
+                try:
+                    await asyncio.shield(build)  # a cancel waits for the writing thread, then cleans up
+                except asyncio.CancelledError:
+                    await asyncio.wait([build])
+                    raise
+                except (OSError, ValueError) as e:
+                    log.warning("could not prepare skills: %s", e)
+                    return AgentOutcome(AgentEnd.CRASHED, error="스킬을 준비하지 못했어요. 임시 폴더를 확인해 주세요.")
                 args += ["--plugin-dir", plugin_dir]
             return await self._spawn_and_read(args, env, request, on_output, on_session)
         finally:

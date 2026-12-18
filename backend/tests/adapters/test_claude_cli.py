@@ -351,27 +351,21 @@ def test_config_file_is_deleted_when_the_run_is_cancelled(fake_bin, tmp_path, mo
 # ---------- 🧰 skills ----------
 
 
-def _skill_folder(tmp_path: Path, slug: str) -> str:
-    d = tmp_path / "library" / slug
-    d.mkdir(parents=True)
-    (d / "SKILL.md").write_text(f'---\nname: "{slug}"\ndescription: "d"\n---\nbody\n')
-    (d / "SKILL.md").chmod(0o444)  # the library copies are read-only
-    return str(d)
+def _mount(slug: str, extra: tuple = ()):  # type: ignore[no-untyped-def]
+    from app.work.domain.ports import SkillFileCopy, SkillMount
+
+    md = SkillFileCopy("SKILL.md", f'---\nname: "{slug}"\ndescription: "d"\n---\nbody\n'.encode(), False)
+    return SkillMount(slug, (md, *extra))
 
 
 def test_skills_go_in_as_one_private_plugin_that_is_removed_after(
     fake_bin: str, tmp_path: Path, record: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    from app.work.domain.ports import SkillMount
-
     monkeypatch.setenv("FAKE_CLAUDE_SCENARIO", "use_skill")
     monkeypatch.setenv("FAKE_CLAUDE_SKILL", "prd")
     req = dataclasses.replace(
         request(tmp_path),
-        skills=(
-            SkillMount("prd", _skill_folder(tmp_path, "prd")),
-            SkillMount("story", _skill_folder(tmp_path, "story")),
-        ),
+        skills=(_mount("prd"), _mount("story")),
     )
     outcome, outputs, _ = run(ClaudeCliRunner(fake_bin), req)
     assert outcome.end is AgentEnd.DONE
@@ -390,10 +384,8 @@ def test_skills_go_in_as_one_private_plugin_that_is_removed_after(
 def test_a_skill_the_cli_did_not_load_is_reported(
     fake_bin: str, tmp_path: Path, record: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    from app.work.domain.ports import SkillMount
-
     monkeypatch.setenv("FAKE_CLAUDE_DROP_SKILL", "story")
-    req = dataclasses.replace(request(tmp_path), skills=(SkillMount("story", _skill_folder(tmp_path, "story")),))
+    req = dataclasses.replace(request(tmp_path), skills=(_mount("story"),))
     _, outputs, _ = run(ClaudeCliRunner(fake_bin), req)
     assert any(o.kind is LogKind.SYSTEM and o.summary == "⚠️ 스킬을 불러오지 못했어요: story" for o in outputs)
 
@@ -440,3 +432,89 @@ def test_a_structured_answer_that_is_not_an_object_is_not_used(fake_bin, tmp_pat
     scenario(monkeypatch, "structured_list")
     outcome, _, _ = run(ClaudeCliRunner(fake_bin), dataclasses.replace(request(tmp_path), talk_only=True))
     assert outcome.result == "그냥 글"
+
+
+# ---------- review 3: the plugin is written from reviewed bytes only ----------
+
+
+def test_plugin_files_are_written_fresh_read_only_and_nested(fake_bin: str, tmp_path: Path, record: Path):
+    import stat as st_
+
+    from app.work.domain.ports import SkillFileCopy
+    from app.work.infrastructure.claude_cli import fill_skill_plugin
+
+    root = tmp_path / "plugin"
+    root.mkdir()
+    fill_skill_plugin(
+        str(root),
+        (_mount("prd", (SkillFileCopy("scripts/go.sh", b"#!/bin/sh", True), SkillFileCopy("a/b/c.md", b"c", False))),),
+    )
+    go = root / "skills/prd/scripts/go.sh"
+    assert go.read_bytes() == b"#!/bin/sh" and st_.S_IMODE(go.stat().st_mode) == 0o500
+    assert st_.S_IMODE((root / "skills/prd/a/b/c.md").stat().st_mode) == 0o400
+    assert not any(p.is_symlink() for p in root.rglob("*"))
+
+
+@pytest.mark.parametrize("bad", ["../x.md", "/abs.md", "a/../../x", "a\\b.md", "a//b.md"])
+def test_a_bad_skill_path_fails_the_run_in_korean_and_leaves_nothing(
+    fake_bin: str, tmp_path: Path, record: Path, monkeypatch: pytest.MonkeyPatch, bad: str
+):
+    import tempfile
+
+    from app.work.domain.ports import SkillFileCopy
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+    (tmp_path / "tmp").mkdir()
+    req = dataclasses.replace(request(tmp_path), skills=(_mount("prd", (SkillFileCopy(bad, b"x", False),)),))
+    outcome, _, _ = run(ClaudeCliRunner(fake_bin), req)
+    assert outcome.end is AgentEnd.CRASHED and "스킬을 준비하지 못했어요" in (outcome.error or "")
+    assert not record.exists()  # claude never started
+    assert list((tmp_path / "tmp").iterdir()) == []
+
+
+def test_a_bad_slug_is_refused(fake_bin: str, tmp_path: Path, record: Path):
+    req = dataclasses.replace(request(tmp_path), skills=(_mount("../evil"),))
+    outcome, _, _ = run(ClaudeCliRunner(fake_bin), req)
+    assert outcome.end is AgentEnd.CRASHED
+
+
+def test_talk_only_runs_never_get_skills(fake_bin: str, tmp_path: Path, record: Path):
+    req = dataclasses.replace(request(tmp_path), talk_only=True, skills=(_mount("prd"),))
+    run(ClaudeCliRunner(fake_bin), req)
+    assert "--plugin-dir" not in json.loads(record.read_text())["argv"]
+
+
+def test_cancel_while_writing_the_plugin_leaves_no_folder(
+    fake_bin: str, tmp_path: Path, record: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import tempfile
+    import threading
+    import time
+
+    from app.work.infrastructure import claude_cli
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+    (tmp_path / "tmp").mkdir()
+    started = threading.Event()
+    real = claude_cli.fill_skill_plugin
+
+    def slow(root, mounts):  # type: ignore[no-untyped-def]
+        started.set()
+        time.sleep(0.3)
+        real(root, mounts)
+
+    monkeypatch.setattr(claude_cli, "fill_skill_plugin", slow)
+    req = dataclasses.replace(request(tmp_path), skills=(_mount("prd"),))
+
+    async def go() -> None:
+        async def nothing(_):  # type: ignore[no-untyped-def]
+            return None
+
+        t = asyncio.ensure_future(ClaudeCliRunner(fake_bin).run(req, nothing, nothing))
+        await asyncio.to_thread(started.wait, 5)
+        t.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await t
+
+    asyncio.run(go())
+    assert list((tmp_path / "tmp").iterdir()) == []
