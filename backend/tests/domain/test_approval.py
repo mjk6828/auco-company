@@ -173,3 +173,15 @@ def test_only_harmless_tools_can_be_always_allowed_as_a_whole():
     assert describe("WebSearch", {"query": "x"}).rule == "WebSearch"
     for tool in ("Read", "NotebookEdit", "Task", "mcp__figma__use_figma"):
         assert describe(tool, {"a": 1}).rule is None
+
+
+def test_seconds_left_reads_stored_times_as_utc_and_stops_at_zero():
+    from dataclasses import replace
+    from datetime import UTC, datetime
+
+    a = ask()  # waits ten minutes (see ask above)
+    now = a.created_at
+    assert a.seconds_left(now) == pytest.approx(a.expires_at.timestamp() - now.timestamp())
+    stored = replace(a, expires_at=a.expires_at.replace(tzinfo=None))  # how SQLite gives it back
+    assert stored.seconds_left(now) == a.seconds_left(now)
+    assert a.seconds_left(datetime(2999, 1, 1, tzinfo=UTC)) == 0.0

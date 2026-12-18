@@ -126,11 +126,16 @@ class SqlApprovalRepository:
 
 
 class AsyncioApprovalWaiter:
+    """One event per request, shared by everyone waiting on it (the agent may ask again while its first call is
+    still waiting), and forgotten when the last of them leaves."""
+
     def __init__(self) -> None:
         self._events: dict[int, asyncio.Event] = {}
+        self._waiting: dict[int, int] = {}
 
     def open(self, approval_id: int) -> None:
         self._events.setdefault(approval_id, asyncio.Event())
+        self._waiting[approval_id] = self._waiting.get(approval_id, 0) + 1
 
     async def wait(self, approval_id: int, timeout_s: float) -> bool:
         event = self._events.setdefault(approval_id, asyncio.Event())
@@ -141,6 +146,11 @@ class AsyncioApprovalWaiter:
             return False
 
     def discard(self, approval_id: int) -> None:
+        left = self._waiting.get(approval_id, 1) - 1
+        if left > 0:
+            self._waiting[approval_id] = left
+            return
+        self._waiting.pop(approval_id, None)
         self._events.pop(approval_id, None)
 
     def wake(self, approval_id: int) -> None:

@@ -70,7 +70,7 @@ migrations/                    Alembic env.py와 versions/000N_*.py
 
 - claude 호출: `claude -p --output-format stream-json --verbose --model --permission-mode --append-system-prompt [--resume]`
   - 프롬프트는 stdin으로 넘기고, `cwd`는 사무실 폴더다.
-  - 승인: `bypassPermissions`가 아니면 업무마다 일회용 토큰(`RunTokens`)을 발급해 `--mcp-config <0600 임시 파일> --permission-prompt-tool mcp__<실행마다 무작위 서버 이름>__approve`를 붙이고, 실행이 끝나면 파일을 지우고 토큰을 폐기한다. 토큰은 argv·로그에 넣지 않는다. `MCP_TOOL_TIMEOUT`은 우리 만료보다 길게. "항상 허용" 규칙은 `--allowedTools`로 넘긴다.
+  - 승인: `bypassPermissions`가 아니면 업무마다 일회용 토큰(`RunTokens`)을 발급해 `--mcp-config <0600 임시 파일> --permission-prompt-tool mcp__<실행마다 무작위 서버 이름>__approve`를 붙이고, 실행이 끝나면 파일을 지우고 토큰을 폐기한다. 토큰은 argv·로그에 넣지 않는다. `MCP_TOOL_TIMEOUT`과 MCP 설정의 서버별 `"timeout"`은 우리 만료보다 길게(서버별 값이 없으면 claude가 말 없는 호출을 약 5분 만에 끊는다). 아직 대기 중인 요청과 같은 것이 다시 오면 새로 만들지 않고 그 요청을 함께 기다린다. "항상 허용" 규칙은 `--allowedTools`로 넘긴다.
   - 회의 차례(`TaskKind.is_talk`: `meeting_open`·`meeting_opinion`·`meeting_close`)는 `--tools "" --strict-mcp-config --no-session-persistence --setting-sources ""`로 말만 하게 돌린다(설정 파일의 hooks도 안 돎). 직원의 업무 세션을 잇지도 바꾸지도 않고, 승인 토큰·항상 허용도 넘기지 않는다. 팀장 차례는 `--json-schema`로 구조화 답을 받는다(결과의 `structured_output`을 JSON 글로 넘김, `StructuredOutput` 도구 호출은 일지에 안 남김).
   - 한 에이전트의 출력(회의록·업무 결과)을 다른 에이전트의 프롬프트에 넣는 곳은 `work/domain/meeting_brief.py`뿐이다. `block()`으로 자르고 제어·서식 문자를 지우고 `<`·`>`를 모두 바꾼 데이터 블록으로만 넣는다.
   - 팀장 보고(`report`)는 업무 세션을 잇지도 남기지도 않고 `Bash`·`Edit`·`Write`·`NotebookEdit`를 막는다(`TaskKind.keeps_session`, `REPORT_DENIED`).

@@ -289,3 +289,36 @@ def test_remember_failing_after_the_decision_still_answers_the_agent(api: Api, m
     assert answer.result(timeout=5).allow  # not left hanging until the expiry
     assert "✅ 허용됨 (항상 허용은 저장하지 못했어요)" in api.logs(task["id"])
     assert pending(api, office["id"]) == []
+
+
+def test_asking_again_while_still_waiting_joins_the_same_request(api: Api):
+    """claude drops an unanswered call and asks again: the owner still sees one request, and one answer reaches both."""
+    office, _, task = running(api)
+    dropped = ask(api, task["id"], "npm test")
+    [a] = wait_pending(api, office["id"])
+    again = ask(api, task["id"], "npm test")
+    other = ask(api, task["id"], "npm run build")  # a different question is still its own request
+    wait_pending(api, office["id"], 2)
+    assert sum(p["id"] == a["id"] for p in pending(api, office["id"])) == 1
+    assert sum("🙋 승인 요청: Bash: npm test" in s for s in api.logs(task["id"])) == 1
+
+    api.call("POST", f"/api/approvals/{a['id']}/decision", json={"allow": True})
+    assert again.result(timeout=5).allow and dropped.result(timeout=5).allow
+    assert not other.done()
+
+
+def test_a_joined_request_still_expires_on_its_first_deadline(tmp_path: Path, workdir: Path):
+    runner = FakeRunner(hold=True)
+    app = __import__("app.main", fromlist=["create_app"]).create_app(
+        Settings(data_dir=tmp_path / "d", claude_bin=NO_CLAUDE, approval_wait_s=1.0), runner=runner
+    )
+    with TestClient(app) as client:
+        api = Api(client, runner, workdir)
+        office, _, task = running(api)
+        first = ask(api, task["id"])
+        wait_pending(api, office["id"])
+        again = ask(api, task["id"])
+        verdict = again.result(timeout=5)
+        assert not verdict.allow and "응답하지 않아" in verdict.message
+        assert not first.result(timeout=5).allow
+        assert sum("⏰ 응답이 없어 거절됐어요" in s for s in api.logs(task["id"])) == 1

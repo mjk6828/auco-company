@@ -523,19 +523,25 @@ class RequestApproval:
             tool_input=tool_input,
             wait=self.wait,
         )
-        if self.approvals.count_for_task(task_id) >= MAX_PER_TASK:
-            note = f"🚫 승인 요청이 너무 많아 이 업무의 요청은 바로 거절해요: {ask.summary}"
-            return await self._refuse(ask, "too-many", note, TOO_MANY_MESSAGE)
-        if self.approvals.refused_since(task_id, ask.fingerprint, utcnow() - RETRY_WINDOW):
-            note = f"🚫 방금 거절된 요청이라 바로 거절했어요: {ask.summary}"
-            return await self._refuse(ask, ask.fingerprint, note, REPEAT_MESSAGE)
+        # The same question still waiting: claude dropped its earlier call (or retried it), so this one waits on the
+        # request the owner already sees instead of adding a copy of it.
+        waiting = self.approvals.list_pending_for_task(task_id)
+        same = next((p for p in waiting if p.fingerprint == ask.fingerprint), None)
+        if same is None:
+            if self.approvals.count_for_task(task_id) >= MAX_PER_TASK:
+                note = f"🚫 승인 요청이 너무 많아 이 업무의 요청은 바로 거절해요: {ask.summary}"
+                return await self._refuse(ask, "too-many", note, TOO_MANY_MESSAGE)
+            if self.approvals.refused_since(task_id, ask.fingerprint, utcnow() - RETRY_WINDOW):
+                note = f"🚫 방금 거절된 요청이라 바로 거절했어요: {ask.summary}"
+                return await self._refuse(ask, ask.fingerprint, note, REPEAT_MESSAGE)
 
-        a = self.approvals.add(ask)
+        a = same or self.approvals.add(ask)
         self.waiter.open(a.id)  # type: ignore[arg-type]
         try:
-            await _diary(self.tasks, self.bus, a, f"🙋 승인 요청: {a.summary}")
-            await self.bus.publish(ApprovalChanged(approval=a))
-            await self.waiter.wait(a.id, self.wait.total_seconds())  # type: ignore[arg-type]
+            if same is None:
+                await _diary(self.tasks, self.bus, a, f"🙋 승인 요청: {a.summary}")
+                await self.bus.publish(ApprovalChanged(approval=a))
+            await self.waiter.wait(a.id, a.seconds_left(utcnow()))  # type: ignore[arg-type]
         except BaseException:  # the CLI went away while asking (killed, cancelled), or announcing it failed
             await self._end(a.id, "cancel", "🙅 승인 요청이 닫혔어요")  # type: ignore[arg-type]
             raise

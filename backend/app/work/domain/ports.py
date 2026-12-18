@@ -111,14 +111,17 @@ class ApprovalRepository(Protocol):
 class ApprovalWaiter(Protocol):
     """Lets the caller asking for approval sleep until the owner decides (in memory, one process)."""
 
-    def open(self, approval_id: int) -> None: ...
+    def open(self, approval_id: int) -> None:
+        """Start waiting on a request. Several callers may wait on the same one: each opens and discards once."""
+        ...
+
     async def wait(self, approval_id: int, timeout_s: float) -> bool:
         """True when woken by a decision, False on timeout."""
         ...
 
     def wake(self, approval_id: int) -> None: ...
     def discard(self, approval_id: int) -> None:
-        """Forget the wait (the caller stopped waiting): nothing stays behind per request."""
+        """This caller stopped waiting; once the last one has, nothing stays behind for the request."""
         ...
 
 
