@@ -112,6 +112,7 @@ function Walker({
         <div
           className="ask-mark absolute bottom-full left-1/2 mb-0.5 flex h-6 w-6 items-center justify-center rounded-full bg-[#ffb020] font-display text-sm text-white shadow-[0_2px_0_#d88a00]"
           style={{ transform: "translateX(-50%)" }}
+          role="img"
           aria-label={`${emp.name} 승인 대기`}
         >
           !

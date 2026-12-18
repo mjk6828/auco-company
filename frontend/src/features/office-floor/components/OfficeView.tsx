@@ -52,12 +52,16 @@ export function OfficeView({ officeId }: { officeId: number }) {
             <button
               type="button"
               className="rounded-full border-2 border-[#ffd36e] bg-[#fffaf0] px-3 py-0.5 font-display shadow-sm hover:-translate-y-0.5"
-              onClick={() => setSelected(asking.keys().next().value ?? null)}
+              onClick={() => setSelected(approvals.find((a) => asking.has(a.employee_id))?.employee_id ?? null)}
               title="손 든 직원에게 가서 확인해 주세요"
             >
               🙋 승인 대기 {approvals.filter((a) => asking.has(a.employee_id)).length}
             </button>
           )}
+          {/* announce new questions to screen readers */}
+          <span className="sr-only" aria-live="polite">
+            {asking.size > 0 ? `승인 대기 ${asking.size}명` : ""}
+          </span>
           <span className="flex items-center gap-1 rounded-full bg-white px-3 py-1 shadow-sm">
             <span className={`h-2 w-2 rounded-full ${online ? "bg-[#3faf7e]" : "bg-[#d9534f]"}`} />
             {online ? "실시간" : "연결 끊김"}
@@ -98,7 +102,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
                     <span className="text-ink-soft">{roleEmoji(e.role)}</span>
                   </span>
                   {asking.has(e.id) ? (
-                    <span className="rounded-full bg-[#ffb020] px-1.5 text-[10px] font-bold text-white" aria-label="승인 대기">!</span>
+                    <span className="rounded-full bg-[#ffb020] px-1.5 text-[10px] font-bold text-white" role="img" aria-label="승인 대기">!</span>
                   ) : (
                     <span
                       className={`h-2 w-2 rounded-full ${e.status === "working" ? "animate-pulse bg-[#3d8fd6]" : e.status === "error" ? "bg-[#d9534f]" : "bg-[#b9e4c9]"}`}
@@ -114,6 +118,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
             <EmployeePanel
               key={current.id}
               employee={current}
+              workdir={office.workdir}
               approvals={approvals.filter((a) => a.employee_id === current.id)}
               onDecided={resolved}
               onClose={() => setSelected(null)}

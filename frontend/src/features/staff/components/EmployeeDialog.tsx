@@ -53,9 +53,10 @@ export function EmployeeDialog({
   );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // "항상 허용" rules: the owner can only take them away here (they are added by approving with 📌)
-  const [allowed, setAllowed] = useState<string[]>(() => employee?.allowed_tools ?? []);
-  const allowedChanged = !!employee && allowed.length !== employee.allowed_tools.length;
+  // "항상 허용" rules: the owner can only take them away here (they are added by approving with 📌).
+  // Remember what was removed, not the whole list: a rule added meanwhile (📌 in another tab) must survive a save.
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set());
+  const allowed = (employee?.allowed_tools ?? []).filter((r) => !removed.has(r));
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
 
   // Switching role swaps in that role's texts, but never overwrites (or refills) text the user edited themselves.
@@ -89,7 +90,7 @@ export function EmployeeDialog({
       hair: form.hair,
       hair_style: form.hair_style,
       shirt: form.shirt,
-      ...(allowedChanged ? { allowed_tools: allowed } : {}),
+      ...(employee && removed.size > 0 ? { allowed_tools: employee.allowed_tools.filter((r) => !removed.has(r)) } : {}),
     };
     try {
       onSaved(employee ? await staffApi.update(employee.id, body) : await staffApi.hire(officeId, body));
@@ -209,7 +210,7 @@ export function EmployeeDialog({
                       <button
                         type="button"
                         className="text-ink-soft hover:text-ink"
-                        onClick={() => setAllowed((list) => list.filter((r) => r !== rule))}
+                        onClick={() => setRemoved((set) => new Set(set).add(rule))}
                         aria-label={`${rule} 항상 허용 지우기`}
                       >
                         ×

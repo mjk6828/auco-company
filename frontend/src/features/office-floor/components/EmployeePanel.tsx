@@ -7,12 +7,15 @@ import { type Approval, ApprovalCard, TaskCard, activeRoutine, useEmployeeTasks,
 /** Side drawer for one employee: open questions first, then profile, work order form, work log. Keyed by employee id. */
 export function EmployeePanel({
   employee,
+  workdir,
   approvals,
   onDecided,
   onClose,
   onEdit,
 }: {
   employee: Employee;
+  /** The office folder (for "outside the folder" hints on approval requests). */
+  workdir: string;
   /** This employee's open approval requests (usually at most one). */
   approvals: Approval[];
   onDecided: (approvalId: number) => void;
@@ -100,7 +103,7 @@ export function EmployeePanel({
       {approvals.length > 0 && (
         <div className="space-y-2 border-t-2 border-line px-4 pt-3">
           {approvals.map((a) => (
-            <ApprovalCard key={a.id} approval={a} name={employee.name} onDecided={onDecided} />
+            <ApprovalCard key={a.id} approval={a} name={employee.name} workdir={workdir} onDecided={onDecided} />
           ))}
         </div>
       )}

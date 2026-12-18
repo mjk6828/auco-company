@@ -25,9 +25,12 @@ export function bubbleFromEvent(ev: TaskEvent): Bubble {
   return { text: `${EVENT_ICON[ev.kind]} ${ev.summary}`, tone };
 }
 
-/** Server timestamps are UTC, sometimes without a zone suffix. Milliseconds since the epoch. */
+/** Server timestamps are UTC, sometimes without a zone suffix. Milliseconds since the epoch, NaN if unreadable. */
 export function parseServerTime(iso: string): number {
-  return Date.parse(/(Z|[+-]\d\d:\d\d)$/.test(iso) ? iso : iso + "Z");
+  const zoned = /([zZ]|[+-]\d\d(:?\d\d)?)$/.test(iso);
+  // "+0000" / "+09" → "+00:00" / "+09:00" (what Date.parse understands)
+  const normal = iso.replace(/([+-]\d\d)(\d\d)?$/, (_, h: string, m?: string) => `${h}:${m ?? "00"}`);
+  return Date.parse(zoned ? normal : iso + "Z");
 }
 
 export function clockTime(iso: string) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Approval } from "../types";
-import { applyApproval, formatLeft, riskHints, secondsLeft, toolLabel } from "./approval";
+import { applyApproval, formatLeft, isClipped, mergeSnapshot, revealHidden, riskHints, secondsLeft, toolLabel } from "./approval";
 
 function approval(over: Partial<Approval> = {}): Approval {
   return {
@@ -28,12 +28,27 @@ describe("applyApproval", () => {
     expect(applyApproval(list, approval({ id: 2, summary: "바뀜" }))[0].summary).toBe("바뀜");
   });
 
+  it("ignores a closing update for a request it never had", () => {
+    expect(applyApproval([approval({ id: 1 })], approval({ id: 9, status: "expired" })).map((a) => a.id)).toEqual([1]);
+  });
+
   it("drops requests that are no longer pending", () => {
     const list = [approval({ id: 1 }), approval({ id: 2 })];
     for (const status of ["approved", "denied", "expired", "cancelled"] as const) {
       expect(applyApproval(list, approval({ id: 1, status })).map((a) => a.id)).toEqual([2]);
     }
     expect(applyApproval([], approval({ status: "approved" }))).toEqual([]);
+  });
+});
+
+describe("mergeSnapshot", () => {
+  it("applies live updates that arrived while the snapshot was loading", () => {
+    const snapshot = [approval({ id: 1 }), approval({ id: 2 })]; // read before 1 was decided and 3 was asked
+    const live = [approval({ id: 1, status: "approved" }), approval({ id: 3 })];
+    expect(mergeSnapshot(snapshot, live).map((a) => a.id)).toEqual([2, 3]);
+  });
+  it("is the snapshot when nothing happened meanwhile", () => {
+    expect(mergeSnapshot([approval({ id: 2 }), approval({ id: 1 })], []).map((a) => a.id)).toEqual([1, 2]);
   });
 });
 
@@ -46,6 +61,13 @@ describe("secondsLeft / formatLeft", () => {
   });
   it("reads server times without a zone as UTC", () => {
     expect(secondsLeft(approval({ expires_at: "2026-12-19T03:10:00" }), Date.parse("2026-12-19T03:09:00Z"))).toBe(60);
+  });
+  it("understands other zone spellings and gives up on garbage", () => {
+    const at = (expires_at: string) => secondsLeft(approval({ expires_at }), Date.parse("2026-12-19T03:09:00Z"));
+    expect(at("2026-12-19T12:10:00+09:00")).toBe(60);
+    expect(at("2026-12-19T03:10:00+0000")).toBe(60);
+    expect(at("2026-12-19T03:10:00.123456")).toBe(60);
+    expect(at("not a time")).toBeNull();
   });
   it("formats minutes and seconds", () => {
     expect(formatLeft(600)).toBe("10:00");
@@ -66,6 +88,17 @@ describe("riskHints", () => {
     expect(hints("npm install left-pad")).toContain("📦 패키지를 설치하거나 지워요");
     expect(hints("cat ~/.ssh/id_rsa")).toContain("📂 작업 폴더 밖의 경로가 보여요");
     expect(hints("cat ../secret")).toContain("📂 작업 폴더 밖의 경로가 보여요");
+    expect(hints("cd ~ && ls")).toContain("📂 작업 폴더 밖의 경로가 보여요");
+    expect(hints("su root")).toContain("🛡️ 관리자 권한으로 실행해요");
+  });
+  it("knows which absolute paths are inside the office folder", () => {
+    const work = "/Users/me/proj";
+    const outside = "📂 작업 폴더 밖의 경로가 보여요";
+    expect(riskHints({ tool: "Bash", detail: "cat /Users/me/proj/README.md" }, work)).toEqual([]);
+    expect(riskHints({ tool: "Bash", detail: "ls /Users/me/proj" }, work + "/")).toEqual([]);
+    expect(riskHints({ tool: "Bash", detail: "cat /Users/me/project2/x" }, work)).toContain(outside);
+    expect(riskHints({ tool: "Bash", detail: "cat /etc/hosts" }, work)).toContain(outside);
+    expect(riskHints({ tool: "Bash", detail: "git log --format=su" }, work)).toEqual([]);
   });
   it("stays quiet for ordinary commands and other tools", () => {
     expect(hints("npm test")).toEqual([]);
@@ -78,4 +111,20 @@ describe("riskHints", () => {
 it("toolLabel names known tools in Korean and keeps unknown ones", () => {
   expect(toolLabel("Bash")).toBe("명령 실행");
   expect(toolLabel("mcp__x__y")).toBe("mcp__x__y");
+});
+
+describe("revealHidden", () => {
+  it("shows characters that would otherwise be invisible", () => {
+    expect(revealHidden("ls \u202Etxt.exe")).toEqual({ text: "ls ⟨U+202E⟩txt.exe", hidden: true });
+    expect(revealHidden("a\u200Bb\u0000c").text).toBe("a⟨U+200B⟩b⟨U+0000⟩c");
+  });
+  it("leaves ordinary text, tabs and newlines alone", () => {
+    expect(revealHidden("npm test\n\techo 안녕 🙂")).toEqual({ text: "npm test\n\techo 안녕 🙂", hidden: false });
+  });
+});
+
+it("isClipped spots input the server cut short", () => {
+  expect(isClipped("a".repeat(3999) + "…")).toBe(true);
+  expect(isClipped("short…")).toBe(false);
+  expect(isClipped("a".repeat(4000))).toBe(false);
 });
