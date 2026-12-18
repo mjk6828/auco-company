@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { SkillPicker } from "@/features/skill";
 import { Modal } from "@/shared/ui";
 import { staffApi } from "../api";
 import { HAIR_STYLES, HAIRS, MODELS, PERMISSIONS, ROLE_PRESETS, SHIRTS, SKINS, randomLook } from "../model/presets";
@@ -48,6 +49,7 @@ export function EmployeeDialog({
           routine: ROLE_PRESETS[0].routine,
           model: "sonnet",
           permission_mode: "acceptEdits" as PermissionMode,
+          skills: [] as number[],
           ...randomLook(),
         },
   );
@@ -90,6 +92,7 @@ export function EmployeeDialog({
       hair: form.hair,
       hair_style: form.hair_style,
       shirt: form.shirt,
+      skills: form.skills,
       ...(employee && removed.size > 0 ? { allowed_tools: employee.allowed_tools.filter((r) => !removed.has(r)) } : {}),
     };
     try {
@@ -197,6 +200,10 @@ export function EmployeeDialog({
             </div>
           </div>
           {perm && <p className="-mt-2 text-xs text-ink-soft">{perm.hint}</p>}
+          <div>
+            <span className="label">🧰 스킬</span>
+            <SkillPicker value={form.skills} onChange={(ids) => set("skills", ids)} role={form.role} />
+          </div>
           {employee && employee.allowed_tools.length > 0 && (
             <div>
               <span className="label">📌 묻지 않고 바로 하는 것 (항상 허용)</span>

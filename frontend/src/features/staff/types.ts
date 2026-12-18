@@ -18,6 +18,8 @@ export interface Employee extends AvatarLook {
   routine: string;
   /** "항상 허용" rules saved from approvals, e.g. "Bash(npm test)". Passed to claude as --allowedTools. */
   allowed_tools: string[];
+  /** 🧰 skill library ids (reviewed ones only; given to claude as the auco-skills plugin) */
+  skills: number[];
   model: string;
   permission_mode: PermissionMode;
   desk: number;

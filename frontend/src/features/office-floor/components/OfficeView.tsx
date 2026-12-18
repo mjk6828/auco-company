@@ -5,6 +5,7 @@ import { useState } from "react";
 import { theme } from "@/features/office";
 import { Avatar, EmployeeDialog, roleEmoji } from "@/features/staff";
 import { IssueBoard, needsOwner, useIssues } from "@/features/issues";
+import { SkillLibrary } from "@/features/skill";
 import { useApprovals } from "@/features/work";
 import { useBubbles } from "../hooks/useBubbles";
 import { useLessMotion } from "../hooks/useLessMotion";
@@ -27,6 +28,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
   const [lessMotion, toggleMotion] = useLessMotion();
   const { issues, error: issuesError, changed: issueChanged } = useIssues(officeId);
   const [board, setBoard] = useState(false);
+  const [library, setLibrary] = useState(false);
   // one side panel at a time: picking an employee closes the board and the other way round
   const pick = (id: number | null) => {
     setSelected(id);
@@ -94,6 +96,9 @@ export function OfficeView({ officeId }: { officeId: number }) {
             🎬 연출 줄이기
           </button>
         </div>
+        <button className="btn btn-ghost" onClick={() => setLibrary(true)} title="직원에게 붙일 스킬을 들여오고 검토해요">
+          🧰 스킬
+        </button>
         <button className="btn btn-ghost" onClick={openBoard} title="이슈 등록하고 팀에 맡기기">
           📌 이슈{waitingIssues > 0 && <span className="ml-1 rounded-full bg-[#ff7a59] px-1.5 text-xs text-white">확인 {waitingIssues}</span>}
         </button>
@@ -174,6 +179,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
         )}
       </div>
 
+      {library && <SkillLibrary onClose={() => setLibrary(false)} />}
       {dialog === "hire" && (
         <EmployeeDialog
           officeId={officeId}
