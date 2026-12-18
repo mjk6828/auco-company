@@ -22,7 +22,8 @@ from ..domain.ports import (
     Workplace,
     WorkplaceDirectory,
 )
-from ..domain.task import LogEntry, LogKind, Task, TaskStatus
+from ..domain.routine import ensure_routine_can_start, why_not_join_morning
+from ..domain.task import LogEntry, LogKind, Task, TaskKind, TaskStatus
 
 log = logging.getLogger(__name__)
 
@@ -82,18 +83,81 @@ def log_view(e: LogEntry) -> LogView:
 # ---------- commands ----------
 
 
+async def _enqueue(
+    repo: TaskRepository, queue: TaskQueue, bus: EventBus, member: Member, prompt: str, kind: TaskKind, fresh: bool
+) -> TaskView:
+    task = repo.add(Task.assign(member.office_id, member.id, prompt, kind))
+    await bus.publish(TaskChanged(task=task))
+    queue.submit(member.id, task.id, fresh)  # type: ignore[arg-type]
+    return task_view(task)
+
+
+def _find_member(members: MemberDirectory, employee_id: int) -> Member:
+    member = members.find(employee_id)
+    if member is None:
+        raise NotFound("직원을 찾을 수 없어요.")
+    return member
+
+
 class AssignTask:
     def __init__(self, repo: TaskRepository, members: MemberDirectory, queue: TaskQueue, bus: EventBus) -> None:
         self.repo, self.members, self.queue, self.bus = repo, members, queue, bus
 
     async def __call__(self, employee_id: int, prompt: str, fresh_session: bool = False) -> TaskView:
-        member = self.members.find(employee_id)
-        if member is None:
-            raise NotFound("직원을 찾을 수 없어요.")
-        task = self.repo.add(Task.assign(member.office_id, member.id, prompt))
-        await self.bus.publish(TaskChanged(task=task))
-        self.queue.submit(member.id, task.id, fresh_session)  # type: ignore[arg-type]
-        return task_view(task)
+        member = _find_member(self.members, employee_id)
+        return await _enqueue(self.repo, self.queue, self.bus, member, prompt, TaskKind.ORDER, fresh_session)
+
+
+class AssignRoutine:
+    """"▶ 기본 업무": the employee does their default work. Queues behind other orders like any task."""
+
+    def __init__(self, repo: TaskRepository, members: MemberDirectory, queue: TaskQueue, bus: EventBus) -> None:
+        self.repo, self.members, self.queue, self.bus = repo, members, queue, bus
+
+    async def __call__(self, employee_id: int, fresh_session: bool = False) -> TaskView:
+        member = _find_member(self.members, employee_id)
+        ensure_routine_can_start(member, self.repo.list_active(member.id))
+        return await _enqueue(self.repo, self.queue, self.bus, member, member.routine, TaskKind.ROUTINE, fresh_session)
+
+
+@dataclass(frozen=True)
+class Skipped:
+    employee_id: int
+    name: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class MorningResult:
+    started: list[TaskView]
+    skipped: list[Skipped]
+
+
+class StartOfficeRoutines:
+    """"☀️ 모두 출근": every free employee with a routine starts it; the rest are listed with a reason."""
+
+    def __init__(
+        self,
+        repo: TaskRepository,
+        members: MemberDirectory,
+        workplaces: WorkplaceDirectory,
+        queue: TaskQueue,
+        bus: EventBus,
+    ) -> None:
+        self.repo, self.members, self.workplaces, self.queue, self.bus = repo, members, workplaces, queue, bus
+
+    async def __call__(self, office_id: int) -> MorningResult:
+        if self.workplaces.find(office_id) is None:
+            raise NotFound("사무실을 찾을 수 없어요.")
+        started: list[TaskView] = []
+        skipped: list[Skipped] = []
+        for member in self.members.members_of(office_id):
+            reason = why_not_join_morning(member, self.repo.list_active(member.id))
+            if reason:
+                skipped.append(Skipped(member.id, member.name, reason))
+                continue
+            started.append(await _enqueue(self.repo, self.queue, self.bus, member, member.routine, TaskKind.ROUTINE, False))
+        return MorningResult(started, skipped)
 
 
 class CancelTask:

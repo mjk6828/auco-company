@@ -97,6 +97,12 @@ class SqlTaskRepository:
             q = select(TaskRow).where(TaskRow.employee_id == employee_id).order_by(col(TaskRow.id).desc()).limit(limit)
             return [_task(r) for r in s.exec(q).all()]
 
+    def list_active(self, employee_id: int) -> list[Task]:
+        active = (TaskStatus.QUEUED.value, TaskStatus.RUNNING.value)
+        with session() as s:
+            q = select(TaskRow).where(TaskRow.employee_id == employee_id, col(TaskRow.status).in_(active)).order_by(col(TaskRow.id))
+            return [_task(r) for r in s.exec(q).all()]
+
     def list_by_status(self, status: TaskStatus) -> list[Task]:
         with session() as s:
             return [_task(r) for r in s.exec(select(TaskRow).where(TaskRow.status == status.value)).all()]
