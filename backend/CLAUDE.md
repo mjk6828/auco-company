@@ -17,7 +17,7 @@
   - `tests/adapters/`: 인프라 어댑터를 실제로 돌린다. `ClaudeCliRunner`는 `tests/fake_claude.py`(가짜 `claude` 실행 파일, `FAKE_CLAUDE_SCENARIO`로 성공·오류 결과·비정상 종료·세션 없음·느린 작업 선택, `FAKE_CLAUDE_RECORD`로 받은 argv·stdin·cwd·env 기록)를 subprocess로 실행한다. 마이그레이션(새 DB, 기존 행 기본값, 중간 실패 시 전체 되돌리기, Alembic 전 DB 스탬프, downgrade·upgrade, check), 폴더 탐색도 여기서 시험한다.
   - stream-json 해석(`claude_cli.py`)을 바꾸면 `fake_claude.py`에 그 모양의 메시지를 더하고 테스트를 같이 고친다. 마이그레이션을 더하면 `test_migrations.py`의 head 리비전과 기본값 테스트를 갱신한다.
   - `tests/fakes.py`의 `FakeRunner`가 claude를 대신한다(`hold=True`로 붙잡아 취소·대기열 시험, `lost_sessions`, `outcome`으로 결과 지정). 붙잡은 실행을 풀 때는 `api.release()`(앱의 이벤트 루프에서 실행)를 쓴다.
-  - `tests/conftest.py`는 import 전에 `AUTOCO_DATA_DIR`를 임시 폴더로, `AUTOCO_CLAUDE_BIN`을 없는 경로로 바꾼다. 테스트가 실제 `data/`나 실제 claude에 닿지 않게 하기 위해서다.
+  - `tests/conftest.py`는 import 전에 `AUTOCO_DATA_DIR`를 임시 폴더로, `AUTOCO_CLAUDE_BIN`을 없는 경로로, `AUTOCO_CLAUDE_HOME`을 없는 폴더로 바꾼다. 테스트가 실제 `data/`, 실제 claude, 실제 `~/.claude`에 닿지 않게 하기 위해서다. `make_app`은 스킬을 가져올 `~/.claude` 대신 `tmp_path/"claude-home"`을 쓴다.
   - 새 기능은 도메인 규칙은 `tests/domain/`, 흐름은 `tests/app/`에 테스트를 같이 넣는다. 기다릴 때는 `api.wait(...)`/`wait_until(...)`을 쓰고 고정 `sleep`을 쓰지 않는다.
 
 ## 바운디드 컨텍스트
@@ -27,13 +27,14 @@
 | `office` | `Office` | 작업 폴더는 존재하는 절대 경로. 일하는 직원이 있으면 닫을 수 없음 |
 | `staff` | `Employee` | 책상은 사무실당 최대 8개(`MAX_DESKS`). 일하는 중에는 내보낼 수 없음. "항상 허용" 규칙(`allowed_tools`)은 최대 50개 |
 | `work` | `Task` (자식 엔티티 `TaskEvent`) | 상태 전이 `queued→running→done/failed/cancelled`. 한 직원은 한 번에 한 업무 |
+| `skill` | `Skill` | 앱 전용 스킬 보관함. 들여오면 `pending`(검토 대기)이고 `approve` 전에는 쓸 수 없음. 파일은 `<data>/skills/<id>/<해시>/`의 읽기 전용 복사본. SKILL.md 머리말은 `name`·`description`만 남김. 이 컴퓨터에서 가져올 때는 `~/.claude/skills`와 `installed_plugins.json`의 `installPath`(plugins 폴더 안)만 보고, 화면은 키로만 고름 |
 | `work` | `ApprovalRequest` | `pending→approved/denied/expired/cancelled`, 결정은 한 번(저장소 `close()`가 조건부 UPDATE). 업무가 끝나면 cancelled, 재시작하면 expired, 앱 종료 시 기다리던 요청을 모두 닫음. 위험한 명령은 "항상 허용" 불가(`is_risky`) |
 
 ## 폴더 구조
 
 ```
 app/
-├─ <context>/                  office | staff | work
+├─ <context>/                  office | staff | work | skill
 │  ├─ domain/                  엔티티, 값 객체, 도메인 서비스, 도메인 이벤트, 저장소·포트 인터페이스(Protocol)
 │  ├─ application/             유스케이스(HireEmployee, AssignTask, CancelTask …), 커맨드/결과 DTO
 │  ├─ infrastructure/          SQLModel 테이블과 저장소 구현, claude CLI 어댑터, WebSocket 발행

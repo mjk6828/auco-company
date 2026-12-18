@@ -74,4 +74,5 @@ claude -p --output-format stream-json --verbose \
 | `AUTOCO_CLAUDE_BIN` | `claude` | claude CLI 경로 |
 | `AUTOCO_DATA_DIR` | `backend/data` | SQLite 저장 위치 (스키마는 서버 시작 시 Alembic이 최신으로 맞춤) |
 | `AUTOCO_CORS_REGEX` | localhost 전체 포트 | 허용할 프론트 origin |
+| `AUTOCO_CLAUDE_HOME` | `~/.claude` | 🧰 스킬 보관함이 "이 컴퓨터의 스킬"을 찾는 곳(읽기만 함) |
 | `AUTOCO_MCP_URL` | `http://127.0.0.1:8000/mcp` | 직원 claude가 승인을 물으러 오는 이 백엔드의 주소. `make dev`는 `BACKEND_PORT`에 맞춰 자동으로 넣는다. uvicorn을 직접 띄우면 포트에 맞게 바꾼다 |

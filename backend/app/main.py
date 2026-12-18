@@ -25,6 +25,12 @@ from .shared.infrastructure.db import Database
 from .shared.infrastructure.live import Hub
 from .shared.interface.http import register_error_handlers
 from .shared.interface.live import build_router as live_router
+from .skill.application import use_cases as skill
+from .skill.infrastructure.files import FileSkillStore
+from .skill.infrastructure.live import publish_skills_to_live
+from .skill.infrastructure.local_catalog import ClaudeHomeSkillCatalog
+from .skill.infrastructure.repository import SqlSkillRepository
+from .skill.interface.router import build_router as skill_router
 from .staff.application import use_cases as staff
 from .staff.domain.events import EmployeeRemoved
 from .staff.infrastructure.live import publish_staff_to_live
@@ -62,6 +68,21 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
         runner
         if runner is not None
         else ClaudeCliRunner(settings.claude_bin, settings.mcp_url, settings.approval_wait_s)
+    )
+
+    # ---------- skill ----------
+    skill_repo, skill_store = SqlSkillRepository(db), FileSkillStore(settings.data_dir / "skills")
+    local_skills = ClaudeHomeSkillCatalog(settings.claude_home)
+    add_bundle = skill.AddBundle(skill_repo, skill_store, bus)
+    skill_uses = (
+        skill.ListSkills(skill_repo),
+        skill.GetSkill(skill_repo, skill_store),
+        skill.ListLocalSkills(skill_repo, local_skills),
+        skill.ImportLocalSkills(skill_repo, local_skills, add_bundle),
+        skill.ApproveSkill(skill_repo, bus),
+        skill.DisableSkill(skill_repo, bus),
+        skill.EnableSkill(skill_repo, bus),
+        skill.RemoveSkill(skill_repo, skill_store, bus),
     )
 
     # ---------- staff ----------
@@ -133,6 +154,7 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
     bus.subscribe(AgentSessionSeen, _session_seen)
     publish_staff_to_live(bus, hub)
     publish_work_to_live(bus, hub)
+    publish_skills_to_live(bus, hub)
 
     # ---------- app ----------
     @asynccontextmanager
@@ -176,6 +198,7 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
             decide_approval,
         )
     )
+    app.include_router(skill_router(*skill_uses))
     app.include_router(live_router(hub))
     app.router.add_route(MCP_PATH, mcp_app, methods=["GET", "POST", "DELETE"], include_in_schema=False)
     app.state.request_approval = request_approval  # tests ask approvals directly through this

@@ -13,8 +13,8 @@ from sqlalchemy.exc import OperationalError
 from app.migrate import _config, upgrade_db
 from app.shared.infrastructure.db import Database
 
-TABLES = {"office", "employee", "task", "taskevent", "approval", "alembic_version"}
-HEAD = "0003"
+TABLES = {"office", "employee", "task", "taskevent", "approval", "skill", "alembic_version"}
+HEAD = "0005"
 
 
 def head(db: Database) -> str:
