@@ -4,8 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { WorkLiveMessage } from "@/features/work";
 import { useLive, useLiveStatus } from "@/shared/live";
 import { issuesApi } from "../api";
-import { applyNote } from "../model/board";
-import type { IssueDetail, IssueLiveMessage } from "../types";
+import { applyNote, withHeard } from "../model/board";
+import type { IssueDetail, IssueLiveMessage, MeetingNote } from "../types";
 
 const ISSUE_KINDS = new Set(["meeting_open", "meeting_opinion", "meeting_close", "issue", "report"]);
 
@@ -18,13 +18,16 @@ export function useIssueDetail(issueId: number, officeId: number) {
   const [error, setError] = useState<string | null>(null);
   const online = useLiveStatus();
   const seq = useRef(0); // only the latest fetch may set the state
+  // notes heard live since the latest fetch started: its answer may predate them (or there was no detail yet)
+  const heard = useRef<MeetingNote[]>([]);
 
   const load = useCallback(() => {
     const mine = ++seq.current;
+    heard.current = []; // anything heard before now is already saved, so this fetch will have it
     issuesApi.detail(issueId).then(
       (d) => {
         if (mine !== seq.current) return;
-        setDetail(d);
+        setDetail({ ...d, minutes: withHeard(d.minutes, heard.current) });
         setError(null);
       },
       (err: Error) => {
@@ -47,6 +50,7 @@ export function useIssueDetail(issueId: number, officeId: number) {
 
   useLive<IssueLiveMessage | WorkLiveMessage>((m) => {
     if (m.type === "meeting_note" && m.note.issue_id === issueId) {
+      heard.current = [...heard.current, m.note];
       setDetail((d) => (d ? { ...d, minutes: applyNote(d.minutes, m.note) } : d));
     } else if (m.type === "issue" && m.issue.id === issueId) {
       setDetail((d) => (d ? { ...d, issue: m.issue } : d));

@@ -64,6 +64,11 @@ export function applyNote(minutes: MeetingNote[], note: MeetingNote): MeetingNot
   return [...minutes, note].sort((a, b) => a.id - b.id);
 }
 
+/** Fetched minutes plus the notes heard live while that fetch was on its way (it may not have them yet). */
+export function withHeard(minutes: MeetingNote[], heard: MeetingNote[]): MeetingNote[] {
+  return heard.reduce(applyNote, minutes);
+}
+
 /** The minutes grouped by meeting, newest meeting first. */
 export function meetingsOf(minutes: MeetingNote[]): { meeting: number; notes: MeetingNote[] }[] {
   const by = new Map<number, MeetingNote[]>();
