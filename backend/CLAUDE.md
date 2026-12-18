@@ -79,7 +79,7 @@ migrations/                    Alembic env.py와 versions/000N_*.py
   - 직원이 나가도 이슈 업무 기록은 남는다(대기 중이던 것은 취소). 이슈 업무는 사무실을 닫을 때 지운다.
   - 이슈 단계는 DB 쓰기를 모두 마친 뒤에 알림을 보낸다(`_Changes`를 모아 `_announce`). 사이에 await를 넣지 않는다.
   - `/mcp`(`work/interface/mcp.py`)는 유효한 실행 토큰이 없으면 401. 승인을 묻는 업무는 토큰으로만 정하고 에이전트가 보낸 값으로 정하지 않는다. 도구는 `structured_output=False`(claude가 structuredContent를 거부). MCP 세션 매니저는 앱 lifespan 안에서 돈다.
-  - 🧰 스킬: 직원에게 붙은 스킬은 실행마다 0700 임시 폴더에 `auco-skills` 플러그인(`.claude-plugin/plugin.json` + `skills/<slug>/` 복사본)을 만들어 `--plugin-dir`로 주고 `finally`에서 지운다. 그 폴더에 hooks·MCP·commands를 넣지 않는다(플러그인 폴더의 hooks는 실제로 돈다). 실행 직전 `PrepareSkills`로 해시를 다시 보고 바뀐 것은 뺀다. 회의 차례에는 붙이지 않는다. 일지의 `Skill` 호출은 준 slug만 이름으로 남긴다.
+  - 🧰 스킬: 실행 직전 `PrepareSkills`가 보관함 파일을 **한 번 읽어 해시하고, 맞으면 그 바이트를 그대로** 넘긴다(`SkillStore.load` → `SkillMount.files`). 바뀐 것·꺼 둔 것은 빼고 일지에 남긴다. 확인한 뒤 디스크에서 다시 복사하지 않는다(그 사이 바꿔치기·링크 틈). 러너는 실행마다 await 전에 0700 임시 폴더를 만들고 `fill_skill_plugin`으로 `.claude-plugin/plugin.json`과 `skills/<slug>/`를 직접 만든 폴더·읽기 전용 파일(0400, 실행 파일 0500)로만 써서 `--plugin-dir`로 주고, `finally`에서 지운다(취소되면 쓰는 스레드를 기다린 뒤). 그 폴더에 hooks·MCP·commands를 넣지 않는다(플러그인 폴더의 hooks는 실제로 돈다). 회의 차례(`talk_only`)에는 붙이지 않는다. 일지의 `Skill` 호출은 준 slug만 이름으로 남긴다.
   - 부모가 Claude Code 안에서 떠 있을 때를 대비해 `CLAUDECODE` 등 env를 지운다(`work/infrastructure/claude_cli.py`의 `_STRIP_ENV`).
   - stream-json 원문 해석은 이 파일 안에서만 한다. 밖으로는 `AgentOutput`/`AgentOutcome`만 나간다.
   - 에이전트 출력은 모양을 믿지 않는다. 예상과 다른 메시지·블록은 건너뛴다(`_blocks`). 읽다가 오류가 나거나 취소되면 `finally`에서 claude 프로세스를 반드시 끝낸다(고아 프로세스 금지).
