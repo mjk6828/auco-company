@@ -25,7 +25,7 @@ import {
   walkMs,
 } from "../model/choreography";
 import { DOOR, inLounge } from "../model/layout";
-import { handoffOrder, meetingSeats, speechBubble } from "../model/meeting";
+import { handoffOrder, meetingSeats, noteSnapshot, speechBubble, startsHandoff } from "../model/meeting";
 
 /** What the map draws for one character. */
 export type ActorView = {
@@ -455,7 +455,7 @@ export function useDirector(
   // the last status seen per issue: a plan starting (planned → in_progress) sends the lead round the desks
   const seen = useRef(new Map<number, Issue["status"]>());
   useEffect(() => {
-    for (const i of issues) if (!seen.current.has(i.id)) seen.current.set(i.id, i.status);
+    noteSnapshot(seen.current, issues);
   }, [issues]);
 
   useLayoutEffect(() => {
@@ -485,10 +485,7 @@ export function useDirector(
       stage.taskEnded(m.task.employee_id, m.task.status);
     else if (m.type === "meeting_note") stage.spoke(m.note.speaker_id, m.note.text);
     else if (m.type === "issue") {
-      const before = seen.current.get(m.issue.id);
-      seen.current.set(m.issue.id, m.issue.status);
-      if (before === "planned" && m.issue.status === "in_progress" && m.issue.lead_id !== null)
-        stage.handoff(m.issue.lead_id, handoffOrder(m.issue));
+      if (startsHandoff(seen.current, m.issue)) stage.handoff(m.issue.lead_id!, handoffOrder(m.issue));
     }
   });
 

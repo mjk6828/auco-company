@@ -259,6 +259,7 @@ def readable(kind: TaskKind, result: str) -> str:
     if kind is TaskKind.MEETING_OPEN and isinstance(value.get("speech"), str):
         return value["speech"]
     if kind is TaskKind.MEETING_CLOSE and isinstance(value.get("summary"), str):
-        n = len(value.get("tasks") or [])
+        tasks = value.get("tasks")
+        n = len(tasks) if isinstance(tasks, list) else 0
         return f"{value['summary']} (업무 {n}개)".strip()
     return result

@@ -70,4 +70,7 @@ def test_the_diary_shows_words_not_json():
     assert readable(TaskKind.MEETING_OPEN, '{"speech": "열게요", "attendees": [2]}') == "열게요"
     assert readable(TaskKind.MEETING_CLOSE, '{"summary": "정리", "tasks": [{}, {}]}') == "정리 (업무 2개)"
     assert readable(TaskKind.MEETING_OPEN, "[1]") == "[1]"
+    for odd in ("3", "true", "null", '"x"', "{}"):  # untrusted shapes never break the task's ending
+        assert readable(TaskKind.MEETING_CLOSE, f'{{"summary": "정리", "tasks": {odd}}}') == "정리 (업무 0개)"
+    assert readable(TaskKind.MEETING_OPEN, '{"speech": 3}') == '{"speech": 3}'
     assert readable(TaskKind.MEETING_OPINION, '{"speech": "x"}') == '{"speech": "x"}'

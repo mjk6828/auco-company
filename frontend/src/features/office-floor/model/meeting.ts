@@ -28,6 +28,22 @@ export function handoffOrder(issue: Issue): number[] {
   return out;
 }
 
+/**
+ * Whether an issue message starts the lead's handoff walk: only the planned → in_progress step as seen live.
+ * `seen` is the last status per issue and is updated here; snapshots update it too (`noteSnapshot`), so a
+ * change missed while offline never fires later on some unrelated update.
+ */
+export function startsHandoff(seen: Map<number, Issue["status"]>, issue: Issue): boolean {
+  const before = seen.get(issue.id);
+  seen.set(issue.id, issue.status);
+  return before === "planned" && issue.status === "in_progress" && issue.lead_id !== null;
+}
+
+/** Take the statuses of a fresh snapshot as seen (no walks for what happened while we were not watching). */
+export function noteSnapshot(seen: Map<number, Issue["status"]>, issues: Issue[]) {
+  for (const i of issues) seen.set(i.id, i.status);
+}
+
 /** What a speaker's bubble shows of what they said in the meeting (agent text: the map draws it as text). */
 export function speechBubble(text: string): string {
   const line = text.replace(/\s+/g, " ").trim();
