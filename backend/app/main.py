@@ -111,7 +111,8 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
     close_task_approvals = work.CloseTaskApprovals(approval_repo, waiter, bus)
     mcp_server, mcp_app = build_mcp(request_approval, tokens)
     issue_repo = SqlIssueRepository(db)
-    post_issue, edit_issue = issue_cases.PostIssue(issue_repo, bus), issue_cases.EditIssue(issue_repo, bus)
+    post_issue = issue_cases.PostIssue(issue_repo, workplaces, bus)
+    edit_issue = issue_cases.EditIssue(issue_repo, bus)
     list_issues, get_issue = issue_cases.ListIssues(issue_repo), issue_cases.GetIssue(issue_repo, task_repo)
     close_issue = issue_cases.CloseIssue(issue_repo, task_repo, cancel, bus)
     clear_office_issues = issue_cases.ClearOfficeIssues(issue_repo)
@@ -124,8 +125,8 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
 
     # ---------- cross-context reactions ----------
     async def _office_closed(ev: OfficeClosed) -> None:
+        clear_office_issues(ev.office_id)  # first: cancellations while the staff leaves must not move issues on
         await dismiss_office_staff(ev.office_id)
-        clear_office_issues(ev.office_id)
 
     async def _employee_removed(ev: EmployeeRemoved) -> None:
         await clear_employee_work(ev.employee_id)
@@ -202,7 +203,6 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
     app.include_router(live_router(hub))
     app.router.add_route(MCP_PATH, mcp_app, methods=["GET", "POST", "DELETE"], include_in_schema=False)
     app.state.request_approval = request_approval  # tests ask approvals directly through this
-    app.state.task_repo, app.state.queue = task_repo, queue  # tests: tasks only later steps make
     return app
 
 

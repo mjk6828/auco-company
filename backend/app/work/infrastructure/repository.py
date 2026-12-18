@@ -22,6 +22,7 @@ class TaskRow(SQLModel, table=True):
     result: Optional[str] = None
     cost_usd: Optional[float] = None
     issue_id: Optional[int] = Field(default=None, index=True)
+    issue_step: Optional[int] = None
     created_at: datetime = Field(default_factory=utcnow)
     started_at: Optional[datetime] = None
     finished_at: Optional[datetime] = None
@@ -48,6 +49,7 @@ def _task(r: TaskRow) -> Task:
         result=r.result,
         cost_usd=r.cost_usd,
         issue_id=r.issue_id,
+        issue_step=r.issue_step,
         created_at=r.created_at,
         started_at=r.started_at,
         finished_at=r.finished_at,
@@ -75,6 +77,7 @@ class SqlTaskRepository:
                 prompt=task.prompt,
                 kind=task.kind.value,
                 issue_id=task.issue_id,
+                issue_step=task.issue_step,
                 created_at=task.created_at,
             )
             s.add(r)

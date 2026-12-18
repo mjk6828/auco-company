@@ -3,6 +3,7 @@ the plan, the team works, the lead reports, the owner reviews. See docs/specs/20
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -59,6 +60,14 @@ def _text(value: str, what: str, limit: int, required: bool = True) -> str:
     return value
 
 
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\u2028\u2029\u202a-\u202e\u2066-\u2069]")
+
+
+def plain(text: str) -> str:
+    """Agent text that will be shown and handed to another agent: no control or bidi characters (keeps \n, \t)."""
+    return _CONTROL.sub(" ", text)
+
+
 def clip(text: str, n: int) -> str:
     return text if len(text) <= n else text[: n - 1] + "…"
 
@@ -87,6 +96,8 @@ class Plan:
         if not isinstance(tasks, list) or not 1 <= len(tasks) <= MAX_PLAN_ITEMS:
             raise Invalid(f"업무 계획에는 업무가 1~{MAX_PLAN_ITEMS}개 있어야 해요.")
         summary = raw.get("summary", "")
+        if not isinstance(summary, str):
+            raise Invalid("업무 계획 요약이 글이 아니에요.")
         items: list[PlanItem] = []
         for i, t in enumerate(tasks):
             if not isinstance(t, dict):
@@ -96,13 +107,15 @@ class Plan:
                 raise Invalid(f"{i + 1}번 업무의 담당자가 이 사무실 직원이 아니에요.")
             if not isinstance(prompt, str):
                 raise Invalid(f"{i + 1}번 업무 내용이 없어요.")
-            prompt = _text(prompt, f"{i + 1}번 업무 내용", MAX_PLAN_PROMPT)
-            if not isinstance(after, list) or any(
-                not isinstance(a, int) or isinstance(a, bool) or not 0 <= a < i for a in after
+            prompt = _text(plain(prompt), f"{i + 1}번 업무 내용", MAX_PLAN_PROMPT)
+            if (
+                not isinstance(after, list)
+                or len(after) > MAX_PLAN_ITEMS
+                or any(not isinstance(a, int) or isinstance(a, bool) or not 0 <= a < i for a in after)
             ):
                 raise Invalid(f"{i + 1}번 업무의 순서(after)는 앞선 업무 번호만 가리킬 수 있어요.")
             items.append(PlanItem(assignee, prompt, tuple(sorted(set(after)))))
-        return cls(clip(str(summary).strip(), MAX_SUMMARY), tuple(items))
+        return cls(clip(plain(summary).strip(), MAX_SUMMARY), tuple(items))
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -202,7 +215,8 @@ class Issue:
 
     def approve_plan(self) -> Plan:
         self._require(IssueStatus.PLANNED)
-        assert self.plan is not None
+        if self.plan is None:
+            raise Conflict("업무 계획을 읽을 수 없어요. 다시 회의해 주세요.")
         self.status = IssueStatus.IN_PROGRESS
         self._touch()
         return self.plan

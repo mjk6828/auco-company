@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from typing import Optional
@@ -11,7 +12,7 @@ from ...shared.events import EventBus
 from ..domain import meeting_brief as brief
 from ..domain.events import IssueChanged, MeetingNoted, TaskChanged
 from ..domain.issue import Issue, IssueStatus, MeetingNote, NoteKind, Priority
-from ..domain.ports import IssueRepository, Member, MemberDirectory, TaskQueue, TaskRepository
+from ..domain.ports import IssueRepository, Member, MemberDirectory, TaskQueue, TaskRepository, WorkplaceDirectory
 from ..domain.task import Task, TaskKind, TaskStatus
 from .use_cases import CancelTask, TaskView, task_view
 
@@ -125,10 +126,12 @@ def _load(issues: IssueRepository, issue_id: int) -> Issue:
 class PostIssue:
     """📌 이슈 등록."""
 
-    def __init__(self, issues: IssueRepository, bus: EventBus) -> None:
-        self.issues, self.bus = issues, bus
+    def __init__(self, issues: IssueRepository, workplaces: WorkplaceDirectory, bus: EventBus) -> None:
+        self.issues, self.workplaces, self.bus = issues, workplaces, bus
 
     async def __call__(self, office_id: int, title: str, body: str = "", priority: str = "normal") -> IssueView:
+        if self.workplaces.find(office_id) is None:
+            raise NotFound("사무실을 찾을 수 없어요.")
         issue = self.issues.add(Issue.post(office_id, title, body, Priority.parse(priority)))
         await self.bus.publish(IssueChanged(issue=issue))
         return issue_view(issue)
@@ -152,8 +155,15 @@ class ListIssues:
     def __init__(self, issues: IssueRepository) -> None:
         self.issues = issues
 
-    def __call__(self, office_id: int) -> list[IssueView]:
-        return [issue_view(i) for i in self.issues.list_by_office(office_id)]
+    def __call__(self, office_id: int, status: Optional[str] = None) -> list[IssueView]:
+        if status is not None:
+            try:
+                wanted: Optional[IssueStatus] = IssueStatus(status)
+            except ValueError:
+                raise Invalid("알 수 없는 이슈 상태예요.") from None
+        else:
+            wanted = None
+        return [issue_view(i) for i in self.issues.list_by_office(office_id, wanted)]
 
 
 class GetIssue:
@@ -184,11 +194,20 @@ class CloseIssue:
         await self.bus.publish(IssueChanged(issue=issue))
         for task in self.tasks.list_by_issue(issue_id):
             if task.is_active:
-                try:
-                    await self.cancel(task.id)  # type: ignore[arg-type]
-                except Conflict:  # just spawning: it runs, but its result no longer moves the issue
-                    log.info("issue %s closed while task %s was starting", issue_id, task.id)
+                await self._stop(task.id)  # type: ignore[arg-type]
         return issue_view(issue)
+
+    async def _stop(self, task_id: int) -> None:
+        # a task whose claude is just spawning can't be stopped for a moment: try again briefly
+        for _ in range(CANCEL_TRIES):
+            try:
+                return await self.cancel(task_id)
+            except Conflict:
+                await asyncio.sleep(0.1)
+        log.warning("task %s kept running after its issue was closed", task_id)
+
+
+CANCEL_TRIES = 30
 
 
 class ClearOfficeIssues:
@@ -221,12 +240,22 @@ class _Meeting:
     ) -> None:
         self.issues, self.tasks, self.members, self.queue, self.bus = issues, tasks, members, queue, bus
 
-    async def _save(self, issue: Issue) -> None:
-        self.issues.save(issue)
+    async def _save(self, issue: Issue, expect: Optional[IssueStatus] = None) -> bool:
+        """False: the issue moved on meanwhile (closed by the owner): stop here, change nothing more."""
+        if not self.issues.save(issue, expect):
+            return False
         await self.bus.publish(IssueChanged(issue=issue))
+        return True
+
+    def _ensure_idle(self, issue: Issue) -> None:
+        if any(t.is_active for t in self.tasks.list_by_issue(issue.id)):  # type: ignore[arg-type]
+            raise Conflict("이 이슈의 이전 업무가 아직 끝나지 않았어요. 끝난 뒤 다시 시도해 주세요.")
 
     async def _turn(self, issue: Issue, kind: TaskKind, member: Member, prompt: str) -> None:
-        task = self.tasks.add(Task.assign(issue.office_id, member.id, prompt, kind, issue_id=issue.id))
+        # a meeting turn remembers which meeting it belongs to: a late answer from an earlier one is ignored
+        task = self.tasks.add(
+            Task.assign(issue.office_id, member.id, prompt, kind, issue_id=issue.id, issue_step=issue.meetings)
+        )
         await self.bus.publish(TaskChanged(task=task))
         self.queue.submit(member.id, task.id)  # type: ignore[arg-type]
 
@@ -239,8 +268,9 @@ class _Meeting:
         await self.bus.publish(MeetingNoted(office_id=issue.office_id, note=note))
 
     async def _fail(self, issue: Issue, reason: str) -> None:
+        before = issue.status
         issue.fail(reason)
-        await self._save(issue)
+        await self._save(issue, expect=before)
 
 
 class StartIssue(_Meeting):
@@ -249,6 +279,7 @@ class StartIssue(_Meeting):
     async def __call__(self, issue_id: int, rounds: int = 1) -> IssueView:
         issue = _load(self.issues, issue_id)
         lead = _lead_of(self.members, issue.office_id)
+        self._ensure_idle(issue)
         issue.start_meeting(lead.id, rounds)
         await self._save(issue)
         await self._open(issue, lead)
@@ -261,6 +292,7 @@ class RethinkIssue(_Meeting):
     async def __call__(self, issue_id: int, note: str = "") -> IssueView:
         issue = _load(self.issues, issue_id)
         lead = _lead_of(self.members, issue.office_id)
+        self._ensure_idle(issue)
         issue.rethink(lead.id, note)
         await self._save(issue)
         await self._open(issue, lead)
@@ -276,7 +308,7 @@ class AdvanceIssue(_Meeting):
         issue = self.issues.get(task.issue_id)
         if issue is None or not issue.is_active:
             return  # closed (its tasks were cancelled) or already failed
-        if task.kind.is_talk and issue.status is IssueStatus.MEETING:
+        if task.kind.is_talk and issue.status is IssueStatus.MEETING and task.issue_step == issue.meetings:
             await self._meeting_turn_ended(issue, task)
 
     async def _meeting_turn_ended(self, issue: Issue, task: Task) -> None:
@@ -296,9 +328,10 @@ class AdvanceIssue(_Meeting):
                 opening = brief.read_opening(task.result, others)
             except Invalid as exc:
                 return await self._fail(issue, str(exc))
-            await self._note(issue, lead.id, NoteKind.OPEN, 0, opening.speech)
             issue.invite(list(opening.attendees))
-            await self._save(issue)
+            if not await self._save(issue, expect=IssueStatus.MEETING):
+                return
+            await self._note(issue, lead.id, NoteKind.OPEN, 0, opening.speech)
         elif task.kind is TaskKind.MEETING_OPINION:
             done = self._opinions(issue)
             await self._note(
@@ -313,9 +346,13 @@ class AdvanceIssue(_Meeting):
                 plan = brief.read_plan(task.result, team)
             except Invalid as exc:
                 return await self._fail(issue, f"팀장이 낸 업무 계획을 쓸 수 없어요: {exc}")
-            await self._note(issue, lead.id, NoteKind.CLOSE, 0, plan.summary or "업무 계획을 정리했어요.")
             issue.planned(plan)
-            return await self._save(issue)
+            if await self._save(issue, expect=IssueStatus.MEETING):
+                await self._note(issue, lead.id, NoteKind.CLOSE, 0, plan.summary or "업무 계획을 정리했어요.")
+            return
+        current = self.issues.get(issue.id)  # type: ignore[arg-type]
+        if current is None or current.status is not IssueStatus.MEETING:
+            return  # closed while the minutes were being written
         await self._next_turn(issue, lead, team)
 
     def _opinions(self, issue: Issue) -> int:
@@ -357,8 +394,8 @@ class FindStalledIssues:
             for issue in self.issues.list_by_status(status):
                 if not any(t.is_active for t in self.tasks.list_by_issue(issue.id)):  # type: ignore[arg-type]
                     issue.fail(STALLED)
-                    self.issues.save(issue)
-                    found.append(issue)
+                    if self.issues.save(issue, expect=status):
+                        found.append(issue)
         return found
 
     async def __call__(self) -> None:

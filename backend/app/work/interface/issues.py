@@ -51,8 +51,8 @@ def build_router(
     r = APIRouter(prefix="/api", tags=["issues"])
 
     @r.get("/offices/{office_id}/issues")
-    def list_(office_id: int) -> list[dict[str, Any]]:
-        return [asdict(i) for i in list_issues(office_id)]
+    def list_(office_id: int, status: Optional[str] = None) -> list[dict[str, Any]]:
+        return [asdict(i) for i in list_issues(office_id, status)]
 
     @r.post("/offices/{office_id}/issues", status_code=201)
     async def create(office_id: int, body: IssueIn) -> dict[str, Any]:

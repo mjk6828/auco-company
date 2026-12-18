@@ -150,6 +150,10 @@ def test_plan_parse_keeps_order_rules():
         {"tasks": [{"assignee_id": 2, "prompt": "a", "after": [-1]}]},
         {"tasks": [{"assignee_id": 2, "prompt": "a", "after": "0"}]},
         {"tasks": ["a"]},
+        {"tasks": [{"assignee_id": 2, "prompt": "a"}, {"assignee_id": 3, "prompt": "b", "after": [True]}]},
+        {"tasks": [{"assignee_id": 2, "prompt": "a"}, {"assignee_id": 3, "prompt": "b", "after": [0] * 9}]},
+        {"summary": None, "tasks": [{"assignee_id": 2, "prompt": "a"}]},
+        {"summary": {"x": 1}, "tasks": [{"assignee_id": 2, "prompt": "a"}]},
     ],
 )
 def test_plan_parse_refuses_bad_plans(raw):
@@ -160,3 +164,40 @@ def test_plan_parse_refuses_bad_plans(raw):
 def test_meeting_note_is_clipped():
     n = MeetingNote.said(1, 2, NoteKind.OPINION, 1, "  " + "가" * 5000, meeting=1)
     assert len(n.text) == MAX_SPEECH and n.text.startswith("가")
+
+
+def test_plan_text_loses_control_characters():
+    p = plan(summary="요약\x1b[31m", tasks=[{"assignee_id": 2, "prompt": "a\x00b\u202ec\n다음 줄", "after": []}])
+    assert p.summary == "요약 [31m" and p.items[0].prompt == "a b c\n다음 줄"
+
+
+def test_rethink_only_from_a_plan_a_report_or_a_failure():
+    i = issue()
+    i.start_meeting(1, 1)
+    i.planned(plan())
+    i.approve_plan()  # in progress
+    with pytest.raises(Conflict):
+        i.rethink(1, "중간에")
+
+
+def test_memos_are_limited():
+    from app.work.domain.issue import MAX_NOTES
+
+    i = issue()
+    i.start_meeting(1, 1)
+    for n in range(MAX_NOTES):
+        i.planned(plan())
+        i.rethink(1, f"메모 {n}")
+    i.planned(plan())
+    with pytest.raises(Conflict):
+        i.rethink(1, "하나 더")
+    assert len(i.notes) == MAX_NOTES
+
+
+def test_a_plan_that_could_not_be_read_is_not_approved():
+    i = issue()
+    i.start_meeting(1, 1)
+    i.planned(plan())
+    i.plan = None  # what a corrupt stored plan reads back as
+    with pytest.raises(Conflict):
+        i.approve_plan()

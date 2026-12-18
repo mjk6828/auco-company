@@ -89,7 +89,7 @@ CLAUDE.md 공통 규칙 고칠 문구(구현 PR에서 반영):
 ### staff
 
 - `Employee.is_lead: bool`. 사무실당 한 명이며, 유스케이스 `AppointLead(employee_id)`가 기존 팀장을 해제한다(한 트랜잭션에서 직원 둘을 바꾸는 예외. 같은 사무실 안의 표시 하나를 옮기는 일이라 허용).
-- 팀장을 내보내면 그 사무실은 팀장 없음. 진행 중인 이슈는 "팀장이 없어요"로 멈추고, 새 팀장을 정하면 이어간다.
+- 팀장을 내보내면 그 사무실은 팀장 없음. 진행 중인 이슈는 팀장 차례에서 "팀장이 자리에 없어" 실패로 멈추고(따로 멈춤 상태를 두지 않음), 새 팀장을 정한 뒤 "다시 회의"로 이어간다. 회의 참석자가 나가면 그 자리는 "(자리에 없어요)"로 넘어간다.
 
 ### work
 
@@ -115,17 +115,19 @@ open → meeting → planned → in_progress → reporting → review → done
 
 **회의록**은 `MeetingNote`(issue_id, speaker_id, round, kind=`open`·`opinion`·`close`, text)로 저장한다. 이슈의 자식 엔티티다. 회의 업무가 끝날 때(`TaskFinished`) 결과 글이 회의록이 된다.
 
-`Task`에 `issue_id`(없으면 일반 업무)를 추가하고, `kind`에 `meeting`·`report`를 추가한다.
+`Task`에 `issue_id`(없으면 일반 업무)와 `issue_step`(회의 차례는 몇 번째 회의인지, 계획 업무는 계획 번호)을 추가하고, `kind`에 `meeting_open`·`meeting_opinion`·`meeting_close`·`issue`·`report`를 추가한다. 이전 회의의 늦은 답은 `issue_step`이 달라 무시한다. 이전 업무가 아직 돌고 있으면 "이슈 처리"·"다시 회의"를 409로 막는다.
+
+이슈 저장은 바뀌기 전 상태를 확인하고 쓴다(`save(issue, expect=status)`). 차례 결과를 쓰는 사이 사용자가 닫았으면 아무것도 바꾸지 않는다.
 
 **오케스트레이터 `AdvanceIssue`**: 이벤트(`TaskFinished`, 사용자 결정)를 받아 다음 단계를 정한다. 단계별로 하는 일은 이렇다.
 - 개회가 끝나면 참석자 의견 차례를 순서대로 하나씩 넣는다. 발언은 앞 발언을 읽어야 하므로 동시에 하지 않는다.
-- 마지막 의견이 끝나면 정리 차례를 넣는다.
+- 마지막 의견이 끝나면 정리 차례를 넣는다. 정리에서 낸 계획이 검증을 못 통과하면 다시 묻지 않고 이슈를 실패로 둔다(사용자가 "다시 회의").
 - 계획 업무가 끝날 때마다 `after`가 풀린 업무를 넣는다.
 - 모든 업무가 끝나면 취합 차례를 넣는다.
 
-재시작 시 `RecoverWork`가 회의 중이던 업무를 실패로 바꾼다. 이슈는 `failed`로 두고 "다시 회의"로 이어간다(회의를 중간부터 이어 붙이지 않음).
+재시작 시 `RecoverWork`가 회의 중이던 업무를 실패로 바꾼다. 이슈는 `failed`로 두고 "다시 회의"로 이어간다(회의를 중간부터 이어 붙이지 않음). 직원이 나가면 그 대기열이 이벤트 없이 지워지므로, 재시작과 퇴사 때 `FindStalledIssues`가 진행 중인데 대기·실행 중인 업무가 하나도 없는 이슈를 실패로 바꾼다.
 
-마이그레이션 `0004`: `employee.is_lead`(기본 false), `issue`, `meeting_note`, `task.issue_id`(nullable).
+마이그레이션 `0004`: `employee.is_lead`(기본 false), `issue`(참석자 `attendees` 포함), `meeting_note`, `task.issue_id`·`task.issue_step`(nullable).
 
 ## API · 실시간
 

@@ -63,6 +63,7 @@ class Task:
     result: Optional[str] = None
     cost_usd: Optional[float] = None
     issue_id: Optional[int] = None  # part of an issue (a meeting turn, a planned task or the lead's report)
+    issue_step: Optional[int] = None  # meeting turn: which meeting of the issue; planned task: its plan index
     id: Optional[int] = None
     created_at: datetime = field(default_factory=utcnow)
     started_at: Optional[datetime] = None
@@ -77,10 +78,18 @@ class Task:
         prompt: str,
         kind: TaskKind = TaskKind.ORDER,
         issue_id: Optional[int] = None,
+        issue_step: Optional[int] = None,
     ) -> Task:
         if not prompt.strip():
             raise Invalid("업무 내용을 입력해 주세요.")
-        return cls(office_id=office_id, employee_id=employee_id, prompt=prompt.strip(), kind=kind, issue_id=issue_id)
+        return cls(
+            office_id=office_id,
+            employee_id=employee_id,
+            prompt=prompt.strip(),
+            kind=kind,
+            issue_id=issue_id,
+            issue_step=issue_step,
+        )
 
     @property
     def is_active(self) -> bool:

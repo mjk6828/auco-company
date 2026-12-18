@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import logging
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Optional
 
@@ -11,6 +13,8 @@ from sqlmodel import Field, SQLModel, col, delete, select
 from ...shared.domain import utcnow
 from ...shared.infrastructure.db import Database
 from ..domain.issue import Issue, IssueStatus, MeetingNote, NoteKind, Plan, PlanItem, Priority
+
+log = logging.getLogger(__name__)
 
 
 class IssueRow(SQLModel, table=True):
@@ -99,6 +103,17 @@ def _issue(r: IssueRow) -> Issue:
     )
 
 
+def _readable(rows: Sequence[IssueRow]) -> list[Issue]:
+    """A row we can't read (hand-edited, from a newer version) is skipped, not a 500 for the whole board."""
+    out = []
+    for r in rows:
+        try:
+            out.append(_issue(r))
+        except ValueError:
+            log.warning("issue %s has an unreadable row: skipped", r.id)
+    return out
+
+
 def _write(r: IssueRow, i: Issue) -> None:
     r.office_id, r.title, r.body, r.priority, r.status = i.office_id, i.title, i.body, i.priority.value, i.status.value
     r.lead_id, r.rounds, r.meetings, r.report, r.failure = i.lead_id, i.rounds, i.meetings, i.report, i.failure
@@ -139,23 +154,26 @@ class SqlIssueRepository:
             row = s.get(IssueRow, issue_id)
             return _issue(row) if row else None
 
-    def save(self, issue: Issue) -> None:
+    def save(self, issue: Issue, expect: Optional[IssueStatus] = None) -> bool:
         with self.db.session() as s:
             row = s.get(IssueRow, issue.id)
-            if row is None:
-                return
+            if row is None or (expect is not None and row.status != expect.value):
+                return False
             _write(row, issue)
             s.add(row)
-            s.commit()
+            s.commit()  # one process, one event loop, no await in here: the check and the write can't interleave
+            return True
 
-    def list_by_office(self, office_id: int) -> list[Issue]:
+    def list_by_office(self, office_id: int, status: Optional[IssueStatus] = None) -> list[Issue]:
         with self.db.session() as s:
-            q = select(IssueRow).where(IssueRow.office_id == office_id).order_by(col(IssueRow.id).desc())
-            return [_issue(r) for r in s.exec(q).all()]
+            q = select(IssueRow).where(IssueRow.office_id == office_id)
+            if status is not None:
+                q = q.where(IssueRow.status == status.value)
+            return _readable(s.exec(q.order_by(col(IssueRow.id).desc())).all())
 
     def list_by_status(self, status: IssueStatus) -> list[Issue]:
         with self.db.session() as s:
-            return [_issue(r) for r in s.exec(select(IssueRow).where(IssueRow.status == status.value)).all()]
+            return _readable(s.exec(select(IssueRow).where(IssueRow.status == status.value)).all())
 
     def add_note(self, note: MeetingNote) -> MeetingNote:
         with self.db.session() as s:

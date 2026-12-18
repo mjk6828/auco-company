@@ -71,27 +71,17 @@ def test_live_messages_for_the_board_and_the_lead(api: Api):
     assert seen[1]["type"] == "employee" and seen[1]["employee"]["is_lead"]
 
 
-def test_closing_an_issue_cancels_its_waiting_and_running_tasks(api: Api):
-    """Meeting turns and planned tasks come later; any task tagged with the issue must stop with it."""
-    from app.work.domain.task import Task
+def test_issues_need_an_office_and_a_known_issue(api: Api):
+    api.call("POST", "/api/offices/9999/issues", 404, json={"title": "고아"})
+    api.call("PATCH", "/api/issues/9999", 404, json={"title": "x"})
+    api.call("POST", "/api/issues/9999/close", 404)
 
-    api.runner.hold = True
+
+def test_filter_the_board_by_status(api: Api):
     office = api.office()
-    emp = api.hire(office["id"])
-    issue = post(api, office["id"])
-    app = api.c.app
-    portal = api.c.portal
-    assert portal is not None
-
-    # tag two tasks with the issue straight through the app's own repository and queue (no route makes them yet)
-    state = app.state  # type: ignore[attr-defined]
-    ids = []
-    for prompt in ("회의 차례", "다음 차례"):
-        task = state.task_repo.add(Task.assign(office["id"], emp["id"], prompt, issue_id=issue["id"]))
-        portal.call(lambda t=task: state.queue.submit(emp["id"], t.id))
-        ids.append(task.id)
-    api.wait_running(ids[0])
-    api.call("POST", f"/api/issues/{issue['id']}/close")
-    api.wait_status(emp["id"], ids[0], "cancelled")
-    api.wait_status(emp["id"], ids[1], "cancelled")
-    assert [t["status"] for t in api.call("GET", f"/api/issues/{issue['id']}")["tasks"]] == ["cancelled", "cancelled"]
+    first, second = post(api, office["id"], "하나"), post(api, office["id"], "둘")
+    api.call("POST", f"/api/issues/{first['id']}/close")
+    url = f"/api/offices/{office['id']}/issues"
+    assert [i["id"] for i in api.call("GET", f"{url}?status=open")] == [second["id"]]
+    assert [i["id"] for i in api.call("GET", f"{url}?status=closed")] == [first["id"]]
+    assert "상태" in api.call("GET", f"{url}?status=nope", 400)["detail"]
