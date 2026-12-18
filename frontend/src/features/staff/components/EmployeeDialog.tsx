@@ -45,6 +45,7 @@ export function EmployeeDialog({
           name: NAMES[Math.floor(Math.random() * NAMES.length)],
           role: ROLE_PRESETS[0].role,
           persona: ROLE_PRESETS[0].persona,
+          routine: ROLE_PRESETS[0].routine,
           model: "sonnet",
           permission_mode: "acceptEdits" as PermissionMode,
           ...randomLook(),
@@ -54,10 +55,17 @@ export function EmployeeDialog({
   const [busy, setBusy] = useState(false);
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
 
+  // Switching role swaps in that role's texts, but never overwrites text the user wrote themselves.
   function pickRole(role: string) {
     const preset = ROLE_PRESETS.find((r) => r.role === role);
-    const wasPreset = ROLE_PRESETS.some((r) => r.persona === form.persona) || !form.persona;
-    setForm((f) => ({ ...f, role, persona: preset && wasPreset ? preset.persona : f.persona }));
+    const personaUntouched = !form.persona || ROLE_PRESETS.some((r) => r.persona === form.persona);
+    const routineUntouched = !form.routine || ROLE_PRESETS.some((r) => r.routine === form.routine);
+    setForm((f) => ({
+      ...f,
+      role,
+      persona: preset && personaUntouched ? preset.persona : f.persona,
+      routine: preset && routineUntouched ? preset.routine : f.routine,
+    }));
   }
 
   async function submit(e: React.FormEvent) {
@@ -68,6 +76,7 @@ export function EmployeeDialog({
       name: form.name,
       role: form.role,
       persona: form.persona,
+      routine: form.routine,
       model: form.model,
       permission_mode: form.permission_mode,
       skin: form.skin,
@@ -149,6 +158,18 @@ export function EmployeeDialog({
           <div>
             <label className="label" htmlFor="emp-persona">업무 스타일 (시스템 프롬프트에 추가돼요)</label>
             <textarea id="emp-persona" className="input min-h-24 text-sm" value={form.persona} onChange={(e) => set("persona", e.target.value)} />
+          </div>
+          <div>
+            <label className="label" htmlFor="emp-routine">🔁 기본 업무 (직원 패널의 ▶ 버튼으로 바로 시킬 수 있어요)</label>
+            <textarea
+              id="emp-routine"
+              className="input min-h-20 text-sm"
+              maxLength={4000}
+              value={form.routine}
+              placeholder="비워 두면 기본 업무 없이 지시만 받아요."
+              onChange={(e) => set("routine", e.target.value)}
+            />
+            <p className="mt-1 text-xs text-ink-soft">여러 번 시켜도 의미 있는 일(점검 → 정리 → 보고)이 좋아요.</p>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>

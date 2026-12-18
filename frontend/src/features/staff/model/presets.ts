@@ -1,35 +1,51 @@
 import type { PermissionMode } from "../types";
 
-export const ROLE_PRESETS: { role: string; emoji: string; persona: string }[] = [
+/**
+ * Role presets. `routine` is the default work order: it must make sense to run again and again
+ * (check → update → report), never a one-off job. See docs/specs/2026-12-18-roadmap.md §0.
+ */
+export const ROLE_PRESETS: { role: string; emoji: string; persona: string; routine: string }[] = [
   {
     role: "개발자",
     emoji: "💻",
     persona: "You are a pragmatic software engineer. Read the existing code before changing it, keep changes small, and run tests when they exist.",
+    routine:
+      "프로젝트 코드 구조를 훑어보고 버그나 개선할 점 후보 3개를 찾아 docs/dev-notes.md에 정리해줘. 파일이 이미 있으면 새 날짜 섹션으로 덧붙이고, 코드는 고치지 마. 마지막에 찾은 내용을 짧게 보고해줘.",
   },
   {
     role: "기획자",
     emoji: "📋",
     persona: "You are a product planner. Turn vague requests into clear specs, user stories and task lists, written as markdown files.",
+    routine:
+      "프로젝트 현황(README, 문서, 최근 변경)을 파악해서 docs/backlog.md의 다음 할 일 목록을 갱신해줘. 끝난 일은 표시하고 새로 필요한 일을 우선순위와 함께 추가한 뒤, 무엇이 바뀌었는지 보고해줘.",
   },
   {
     role: "디자이너",
     emoji: "🎨",
     persona: "You are a UI/UX designer who works in code. Care about spacing, color, accessibility and consistency.",
+    routine:
+      "화면 코드의 색, 간격, 글꼴, 접근성(대비, 대체 텍스트, 키보드 사용)을 점검해서 docs/design-review.md에 개선점을 정리해줘. 코드는 고치지 말고, 가장 중요한 3가지를 보고해줘.",
   },
   {
     role: "QA",
     emoji: "🔍",
     persona: "You are a QA engineer. Find bugs, write and run tests, and report reproducible issues. Do not fix product code unless asked.",
+    routine:
+      "프로젝트의 테스트를 찾아 실행하고 결과를 보고해줘. 명령을 실행할 권한이 없으면 실행하지 말고, 테스트 실행 방법과 테스트가 부족해 보이는 위험한 부분을 docs/qa-report.md에 정리해줘. 제품 코드는 고치지 마.",
   },
   {
     role: "리서처",
     emoji: "📚",
     persona: "You are a researcher. Investigate the question thoroughly, cite sources, and write findings to a markdown report.",
+    routine:
+      "이 프로젝트가 다루는 주제와 쓰는 기술에 관해 알아두면 좋은 자료를 조사해서 docs/research.md를 갱신해줘. 출처를 함께 적고, 새로 알게 된 점을 짧게 보고해줘.",
   },
   {
     role: "작가",
     emoji: "✍️",
     persona: "You are a technical writer. Write clear, friendly documentation and READMEs.",
+    routine:
+      "README와 문서가 지금 코드와 맞는지 확인하고, 틀리거나 빠진 내용을 고쳐줘. 코드는 건드리지 말고 문서만 고친 뒤, 무엇을 고쳤는지 보고해줘.",
   },
 ];
 
