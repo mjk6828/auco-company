@@ -1,0 +1,177 @@
+"use client";
+
+import { useState } from "react";
+import { Modal } from "@/shared/ui";
+import { staffApi } from "../api";
+import { HAIR_STYLES, HAIRS, MODELS, PERMISSIONS, ROLE_PRESETS, SHIRTS, SKINS, randomLook } from "../model/presets";
+import type { Employee, PermissionMode } from "../types";
+import { Avatar } from "./Avatar";
+
+const NAMES = ["토토", "모찌", "콩이", "보리", "두부", "라떼", "쿠키", "호두", "마루", "구름"];
+
+function Swatches({ colors, value, onChange }: { colors: string[]; value: string; onChange: (c: string) => void }) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {colors.map((c) => (
+        <button
+          type="button"
+          key={c}
+          onClick={() => onChange(c)}
+          className={`h-7 w-7 rounded-full border-2 transition ${value === c ? "scale-110 border-ink" : "border-white shadow"}`}
+          style={{ background: c }}
+          aria-label={c}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** Hire a new employee (no `employee`) or edit an existing one. */
+export function EmployeeDialog({
+  officeId,
+  employee,
+  onClose,
+  onSaved,
+}: {
+  officeId: number;
+  employee?: Employee;
+  onClose: () => void;
+  onSaved: (e: Employee) => void;
+}) {
+  const [form, setForm] = useState(() =>
+    employee
+      ? { ...employee }
+      : {
+          name: NAMES[Math.floor(Math.random() * NAMES.length)],
+          role: ROLE_PRESETS[0].role,
+          persona: ROLE_PRESETS[0].persona,
+          model: "sonnet",
+          permission_mode: "acceptEdits" as PermissionMode,
+          ...randomLook(),
+        },
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
+
+  function pickRole(role: string) {
+    const preset = ROLE_PRESETS.find((r) => r.role === role);
+    const wasPreset = ROLE_PRESETS.some((r) => r.persona === form.persona) || !form.persona;
+    setForm((f) => ({ ...f, role, persona: preset && wasPreset ? preset.persona : f.persona }));
+  }
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    const body = {
+      name: form.name,
+      role: form.role,
+      persona: form.persona,
+      model: form.model,
+      permission_mode: form.permission_mode,
+      skin: form.skin,
+      hair: form.hair,
+      hair_style: form.hair_style,
+      shirt: form.shirt,
+    };
+    try {
+      onSaved(employee ? await staffApi.update(employee.id, body) : await staffApi.hire(officeId, body));
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  }
+
+  const perm = PERMISSIONS.find((p) => p.value === form.permission_mode);
+
+  return (
+    <Modal title={employee ? `✏️ ${employee.name} 정보 수정` : "🙋 새 직원 채용하기"} onClose={onClose} width={680}>
+      <form onSubmit={submit} className="grid gap-6 md:grid-cols-[200px_1fr]">
+        {/* look */}
+        <div className="space-y-3">
+          <div className="flex h-44 items-end justify-center rounded-2xl bg-gradient-to-b from-[#fff4e4] to-[#ffe6cc] pb-3">
+            <Avatar {...form} size={96} />
+          </div>
+          <div>
+            <span className="label">피부</span>
+            <Swatches colors={SKINS} value={form.skin} onChange={(c) => set("skin", c)} />
+          </div>
+          <div>
+            <span className="label">머리색</span>
+            <Swatches colors={HAIRS} value={form.hair} onChange={(c) => set("hair", c)} />
+          </div>
+          <div>
+            <span className="label">머리 모양</span>
+            <div className="flex gap-1.5">
+              {HAIR_STYLES.map((s) => (
+                <button
+                  type="button"
+                  key={s}
+                  onClick={() => set("hair_style", s)}
+                  className={`rounded-xl border-2 bg-white p-0.5 ${form.hair_style === s ? "border-brand" : "border-line"}`}
+                >
+                  <Avatar {...form} hair_style={s} size={30} />
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <span className="label">옷 색</span>
+            <Swatches colors={SHIRTS} value={form.shirt} onChange={(c) => set("shirt", c)} />
+          </div>
+          <button type="button" className="btn btn-ghost w-full text-sm" onClick={() => setForm((f) => ({ ...f, ...randomLook() }))}>
+            🎲 랜덤 꾸미기
+          </button>
+        </div>
+
+        {/* job */}
+        <div className="space-y-4">
+          <div>
+            <label className="label" htmlFor="emp-name">이름</label>
+            <input id="emp-name" className="input" value={form.name} onChange={(e) => set("name", e.target.value)} required />
+          </div>
+          <div>
+            <span className="label">직무</span>
+            <div className="flex flex-wrap gap-1.5">
+              {ROLE_PRESETS.map((r) => (
+                <button
+                  type="button"
+                  key={r.role}
+                  onClick={() => pickRole(r.role)}
+                  className={`rounded-full border-2 px-3 py-1 text-sm ${form.role === r.role ? "border-brand bg-[#fff1ec]" : "border-line bg-white"}`}
+                >
+                  {r.emoji} {r.role}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <label className="label" htmlFor="emp-persona">업무 스타일 (시스템 프롬프트에 추가돼요)</label>
+            <textarea id="emp-persona" className="input min-h-24 text-sm" value={form.persona} onChange={(e) => set("persona", e.target.value)} />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="label" htmlFor="emp-model">두뇌 (모델)</label>
+              <select id="emp-model" className="input" value={form.model} onChange={(e) => set("model", e.target.value)}>
+                {MODELS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="label" htmlFor="emp-perm">권한</label>
+              <select id="emp-perm" className="input" value={form.permission_mode} onChange={(e) => set("permission_mode", e.target.value as PermissionMode)}>
+                {PERMISSIONS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+              </select>
+            </div>
+          </div>
+          {perm && <p className="-mt-2 text-xs text-ink-soft">{perm.hint}</p>}
+          {error && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-600">{error}</p>}
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" className="btn btn-ghost" onClick={onClose}>취소</button>
+            <button className="btn btn-primary" disabled={busy}>{employee ? "저장" : "채용하기"}</button>
+          </div>
+        </div>
+      </form>
+    </Modal>
+  );
+}

@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import Enum
+from typing import Optional
+
+from ...shared.domain import Conflict, Invalid, utcnow
+
+
+class TaskStatus(str, Enum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class LogKind(str, Enum):
+    TEXT = "text"
+    TOOL = "tool"
+    TOOL_RESULT = "tool_result"
+    RESULT = "result"
+    ERROR = "error"
+    SYSTEM = "system"
+
+
+@dataclass
+class LogEntry:
+    """Child entity of Task: one short line of the work diary."""
+
+    kind: LogKind
+    summary: str
+    id: Optional[int] = None
+    task_id: Optional[int] = None
+    created_at: datetime = field(default_factory=utcnow)
+
+
+@dataclass
+class Task:
+    """Aggregate root: one work order given to one employee."""
+
+    office_id: int
+    employee_id: int
+    prompt: str
+    status: TaskStatus = TaskStatus.QUEUED
+    result: Optional[str] = None
+    cost_usd: Optional[float] = None
+    id: Optional[int] = None
+    created_at: datetime = field(default_factory=utcnow)
+    started_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
+    _new_logs: list[LogEntry] = field(default_factory=list, repr=False, compare=False)
+
+    @classmethod
+    def assign(cls, office_id: int, employee_id: int, prompt: str) -> Task:
+        if not prompt.strip():
+            raise Invalid("업무 내용을 입력해 주세요.")
+        return cls(office_id=office_id, employee_id=employee_id, prompt=prompt.strip())
+
+    @property
+    def is_active(self) -> bool:
+        return self.status in (TaskStatus.QUEUED, TaskStatus.RUNNING)
+
+    def start(self) -> None:
+        self._require(TaskStatus.QUEUED)
+        self.status, self.started_at = TaskStatus.RUNNING, utcnow()
+
+    def log(self, kind: LogKind, summary: str) -> LogEntry:
+        entry = LogEntry(kind=kind, summary=summary, task_id=self.id)
+        self._new_logs.append(entry)
+        return entry
+
+    def pull_new_logs(self) -> list[LogEntry]:
+        """For the repository: log entries not stored yet."""
+        logs, self._new_logs = self._new_logs, []
+        return logs
+
+    def complete(self, result: Optional[str], cost_usd: Optional[float]) -> None:
+        self._require(TaskStatus.RUNNING)
+        self._close(TaskStatus.DONE, result, cost_usd)
+
+    def fail(self, reason: Optional[str], cost_usd: Optional[float] = None) -> None:
+        self._require(TaskStatus.RUNNING)
+        self._close(TaskStatus.FAILED, reason, cost_usd)
+
+    def cancel(self) -> None:
+        if not self.is_active:
+            raise Conflict("취소할 수 있는 업무가 아니에요.")
+        self._close(TaskStatus.CANCELLED, None, None)
+
+    def _close(self, status: TaskStatus, result: Optional[str], cost: Optional[float]) -> None:
+        self.status, self.result, self.cost_usd, self.finished_at = status, result, cost, utcnow()
+
+    def _require(self, status: TaskStatus) -> None:
+        if self.status is not status:
+            raise Conflict(f"업무 상태가 '{self.status.value}'라서 할 수 없어요.")

@@ -1,0 +1,65 @@
+from __future__ import annotations
+
+from dataclasses import asdict
+from typing import Any, Optional
+
+from fastapi import APIRouter
+from pydantic import BaseModel
+
+from ..application.use_cases import (
+    FireEmployee,
+    HireEmployee,
+    ListEmployees,
+    Profile,
+    ProfilePatch,
+    UpdateEmployee,
+)
+
+
+class EmployeeIn(BaseModel):
+    name: str
+    role: str
+    persona: str = ""
+    model: str = "sonnet"
+    permission_mode: str = "acceptEdits"
+    skin: str = "#FFD9B8"
+    hair: str = "#5B3A29"
+    hair_style: int = 0
+    shirt: str = "#7CC6FE"
+
+
+class EmployeePatch(BaseModel):
+    name: Optional[str] = None
+    role: Optional[str] = None
+    persona: Optional[str] = None
+    model: Optional[str] = None
+    permission_mode: Optional[str] = None
+    skin: Optional[str] = None
+    hair: Optional[str] = None
+    hair_style: Optional[int] = None
+    shirt: Optional[str] = None
+    desk: Optional[int] = None
+
+
+def build_router(
+    hire: HireEmployee, update: UpdateEmployee, fire: FireEmployee, list_employees: ListEmployees
+) -> APIRouter:
+    r = APIRouter(prefix="/api", tags=["staff"])
+
+    @r.get("/offices/{office_id}/employees")
+    def list_(office_id: int) -> list[dict[str, Any]]:
+        return [asdict(v) for v in list_employees(office_id)]
+
+    @r.post("/offices/{office_id}/employees", status_code=201)
+    async def create(office_id: int, body: EmployeeIn) -> dict[str, Any]:
+        return asdict(await hire(office_id, Profile(**body.model_dump())))
+
+    @r.patch("/employees/{employee_id}")
+    async def patch(employee_id: int, body: EmployeePatch) -> dict[str, Any]:
+        return asdict(await update(employee_id, ProfilePatch(**body.model_dump(exclude_unset=True))))
+
+    @r.delete("/employees/{employee_id}", status_code=204)
+    async def delete(employee_id: int) -> None:
+        await fire(employee_id)
+
+    return r

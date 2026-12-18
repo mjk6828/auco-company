@@ -1,0 +1,65 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Optional
+
+from ...shared.domain import Conflict, Invalid, utcnow
+
+THEMES = ("mint", "peach", "lavender", "sky", "lemon")
+
+
+@dataclass(frozen=True)
+class WorkDir:
+    """The local folder a team works in."""
+
+    path: str
+
+    @staticmethod
+    def of(raw: str) -> WorkDir:
+        p = Path(raw.strip()).expanduser()
+        if not p.is_absolute():
+            raise Invalid("작업 폴더는 절대 경로로 입력해 주세요.")
+        if not p.is_dir():
+            raise Invalid(f"폴더가 존재하지 않아요: {p}")
+        return WorkDir(str(p.resolve()))
+
+    def exists(self) -> bool:
+        return Path(self.path).is_dir()
+
+
+def _theme(raw: str) -> str:
+    if raw not in THEMES:
+        raise Invalid(f"테마는 {', '.join(THEMES)} 중 하나여야 해요.")
+    return raw
+
+
+@dataclass
+class Office:
+    """Aggregate root: a team room bound to one local folder."""
+
+    name: str
+    workdir: WorkDir
+    theme: str = "mint"
+    id: Optional[int] = None
+    created_at: datetime = field(default_factory=utcnow)
+
+    @classmethod
+    def open(cls, name: str, workdir: WorkDir, theme: str = "mint") -> Office:
+        return cls(name=name.strip() or "새 팀", workdir=workdir, theme=_theme(theme))
+
+    def rename(self, name: str) -> None:
+        if not name.strip():
+            raise Invalid("팀 이름을 입력해 주세요.")
+        self.name = name.strip()
+
+    def move_to(self, workdir: WorkDir) -> None:
+        self.workdir = workdir
+
+    def repaint(self, theme: str) -> None:
+        self.theme = _theme(theme)
+
+    def ensure_closable(self, working_count: int) -> None:
+        if working_count > 0:
+            raise Conflict("일하고 있는 직원이 있어서 사무실을 닫을 수 없어요.")
