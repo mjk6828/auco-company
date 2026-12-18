@@ -19,6 +19,22 @@ class TaskStatus(str, Enum):
 class TaskKind(str, Enum):
     ORDER = "order"  # the owner wrote this order
     ROUTINE = "routine"  # the employee's default work ("▶ 기본 업무")
+    MEETING_OPEN = "meeting_open"  # the lead opens an issue's meeting (no tools, structured answer)
+    MEETING_OPINION = "meeting_opinion"  # an attendee speaks (no tools)
+    MEETING_CLOSE = "meeting_close"  # the lead writes the plan (no tools, structured answer)
+    ISSUE = "issue"  # one task of an approved plan (normal work, with tools)
+    REPORT = "report"  # the lead puts the plan's results together (normal work, with tools)
+
+    @property
+    def keeps_session(self) -> bool:
+        """Runs in (and updates) the employee's work session. Talk and the report don't: what they read is other
+        agents' output, which must not stay in anyone's working context."""
+        return self not in (TaskKind.MEETING_OPEN, TaskKind.MEETING_OPINION, TaskKind.MEETING_CLOSE, TaskKind.REPORT)
+
+    @property
+    def is_talk(self) -> bool:
+        """A meeting turn: talking only, no tools, no session kept."""
+        return self in (TaskKind.MEETING_OPEN, TaskKind.MEETING_OPINION, TaskKind.MEETING_CLOSE)
 
 
 class LogKind(str, Enum):
@@ -52,6 +68,8 @@ class Task:
     status: TaskStatus = TaskStatus.QUEUED
     result: Optional[str] = None
     cost_usd: Optional[float] = None
+    issue_id: Optional[int] = None  # part of an issue (a meeting turn, a planned task or the lead's report)
+    issue_step: Optional[int] = None  # meeting turn: which meeting of the issue; planned task: its plan index
     id: Optional[int] = None
     created_at: datetime = field(default_factory=utcnow)
     started_at: Optional[datetime] = None
@@ -59,10 +77,25 @@ class Task:
     _new_logs: list[LogEntry] = field(default_factory=list, repr=False, compare=False)
 
     @classmethod
-    def assign(cls, office_id: int, employee_id: int, prompt: str, kind: TaskKind = TaskKind.ORDER) -> Task:
+    def assign(
+        cls,
+        office_id: int,
+        employee_id: int,
+        prompt: str,
+        kind: TaskKind = TaskKind.ORDER,
+        issue_id: Optional[int] = None,
+        issue_step: Optional[int] = None,
+    ) -> Task:
         if not prompt.strip():
             raise Invalid("업무 내용을 입력해 주세요.")
-        return cls(office_id=office_id, employee_id=employee_id, prompt=prompt.strip(), kind=kind)
+        return cls(
+            office_id=office_id,
+            employee_id=employee_id,
+            prompt=prompt.strip(),
+            kind=kind,
+            issue_id=issue_id,
+            issue_step=issue_step,
+        )
 
     @property
     def is_active(self) -> bool:

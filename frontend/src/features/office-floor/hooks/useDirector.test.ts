@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Employee } from "@/features/staff";
 import type { Approval } from "@/features/work";
-import { DOOR, REPORT_SPOT, SEAT, inLounge } from "../model/layout";
+import { BOARD_SPOT, DOOR, MEETING_SEATS, REPORT_SPOT, SEAT, inLounge } from "../model/layout";
 import { walkMs } from "../model/choreography";
 import { FIRST_FRAME_MS, REPORT_SETTLE_MS, Stage } from "./useDirector";
 
 const emp = (id: number, status: Employee["status"] = "idle", desk = id): Employee => ({
   id, office_id: 1, name: `직원${id}`, role: "QA", persona: "", routine: "", allowed_tools: [], model: "haiku",
-  permission_mode: "acceptEdits", desk, status, session_id: null, created_at: "", skin: "#FFFFFF", hair: "#000000",
+  permission_mode: "acceptEdits", desk, is_lead: false, status, session_id: null, created_at: "", skin: "#FFFFFF", hair: "#000000",
   hair_style: 0, shirt: "#7CC6FE",
 });
 const T0 = Date.parse("2026-12-19T03:00:00Z");
@@ -345,4 +345,64 @@ describe("Stage (the director)", () => {
       expect(seen.has(`${spot.x},${spot.y}`) && seen.size === 1).toBe(false);
     });
   });
+
+  describe("meetings", () => {
+    const seats = (...pairs: [number, number][]) => new Map(pairs);
+
+    it("gathers the lead (via the board) and the invited in the meeting room, then lets them go", () => {
+      stage.sync([emp(1), emp(2), emp(3)], none, T0);
+      vi.advanceTimersByTime(60_000);
+      stage.sync([emp(1, "working"), emp(2), emp(3)], none, T0, seats([1, 0], [2, 1]));
+      vi.advanceTimersByTime(60_000);
+      expect(view(1).pos).toEqual(MEETING_SEATS[0]);
+      expect(view(2).pos).toEqual(MEETING_SEATS[1]);
+      expect(inLounge(view(3).pos)).toBe(true); // not invited
+      stage.sync([emp(1), emp(2), emp(3)], none, T0);
+      vi.advanceTimersByTime(60_000);
+      expect(inLounge(view(1).pos)).toBe(true);
+    });
+
+    it("the lead stops at the board on the way", () => {
+      stage.sync([emp(1)], none, T0);
+      vi.advanceTimersByTime(60_000);
+      stage.sync([emp(1, "working")], none, T0, seats([1, 0]));
+      let atBoard = false;
+      for (let t = 0; t < 30_000; t += 100) {
+        vi.advanceTimersByTime(100);
+        if (view(1).pos.x === BOARD_SPOT.x && view(1).pos.y === BOARD_SPOT.y) atBoard = true;
+      }
+      expect(atBoard).toBe(true);
+    });
+
+    it("shows a short speech bubble for someone on the floor and ignores strangers", () => {
+      stage.sync([emp(1)], none, T0);
+      stage.spoke(1, "아주 ".repeat(40));
+      expect(view(1).bubble?.text.startsWith("🗣️ ")).toBe(true);
+      expect(view(1).bubble!.text.length).toBeLessThanOrEqual("🗣️ ".length + 60);
+      expect(() => stage.spoke(99, "x")).not.toThrow();
+    });
+
+    it("hands work out desk by desk, skipping people who are gone; nothing if the lead is gone", () => {
+      stage.sync([emp(1, "idle", 0), emp(2, "idle", 3)], none, T0);
+      vi.advanceTimersByTime(60_000);
+      stage.handoff(1, [2, 7]);
+      let byDesk = false;
+      for (let t = 0; t < 30_000; t += 100) {
+        vi.advanceTimersByTime(100);
+        if (view(1).pos.x === SEAT(3).x + 44) byDesk = true;
+      }
+      expect(byDesk).toBe(true);
+      expect(() => stage.handoff(42, [2])).not.toThrow();
+    });
+
+    it("with less motion, jumps to the seat instead of walking", () => {
+      stage.sync([emp(1)], none, T0);
+      vi.advanceTimersByTime(60_000);
+      stage.setReduced(true);
+      stage.sync([emp(1, "working")], none, T0, seats([1, 0]));
+      vi.advanceTimersByTime(3_000);
+      expect(view(1)).toMatchObject({ pos: MEETING_SEATS[0], walking: false });
+    });
+  });
 });
+

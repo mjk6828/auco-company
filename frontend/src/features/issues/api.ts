@@ -1,0 +1,18 @@
+import { json, req } from "@/shared/api";
+import type { Issue, IssueDetail, Plan, Priority } from "./types";
+
+export const issuesApi = {
+  list: (officeId: number) => req<Issue[]>(`/api/offices/${officeId}/issues`),
+  post: (officeId: number, body: { title: string; body: string; priority: Priority }) =>
+    req<Issue>(`/api/offices/${officeId}/issues`, { method: "POST", body: json(body) }),
+  edit: (id: number, body: Partial<Pick<Issue, "title" | "body" | "priority">>) =>
+    req<Issue>(`/api/issues/${id}`, { method: "PATCH", body: json(body) }),
+  detail: (id: number) => req<IssueDetail>(`/api/issues/${id}`),
+  /** 📋 이슈 처리: the lead opens a meeting. */
+  start: (id: number, rounds: number) => req<Issue>(`/api/issues/${id}/start`, { method: "POST", body: json({ rounds }) }),
+  rethink: (id: number, note: string) => req<Issue>(`/api/issues/${id}/rethink`, { method: "POST", body: json({ note }) }),
+  revisePlan: (id: number, plan: Plan) => req<Issue>(`/api/issues/${id}/plan`, { method: "PUT", body: json(plan) }),
+  approve: (id: number) => req<Issue>(`/api/issues/${id}/plan/approve`, { method: "POST" }),
+  finish: (id: number) => req<Issue>(`/api/issues/${id}/done`, { method: "POST" }),
+  close: (id: number) => req<Issue>(`/api/issues/${id}/close`, { method: "POST" }),
+};

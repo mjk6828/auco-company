@@ -156,3 +156,12 @@ def test_allow_tool_accepts_rule_shapes_claude_knows(rule):
     e = hire()
     e.allow_tool(rule)
     assert e.allowed_tools == [rule]
+
+
+def test_lead_flag():
+    e = hire()
+    assert not e.is_lead
+    e.appoint_lead()
+    assert e.is_lead
+    e.step_down()
+    assert not e.is_lead

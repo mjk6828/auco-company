@@ -58,6 +58,8 @@ def _outputs(msg: dict[str, Any]) -> list[AgentOutput]:
         for block in _blocks(msg):
             if block.get("type") == "text" and str(block.get("text", "")).strip():
                 out.append(AgentOutput(LogKind.TEXT, _short(block["text"].strip(), 400)))
+            elif block.get("type") == "tool_use" and block.get("name") == "StructuredOutput":
+                continue  # the structured answer of a --json-schema run: read from the result, not the diary
             elif block.get("type") == "tool_use":
                 inp = block.get("input")
                 out.append(
@@ -140,16 +142,26 @@ class ClaudeCliRunner:
         ]  # fmt: skip
         if request.resume_session:
             args += ["--resume", request.resume_session]
+        if request.talk_only:
+            # a meeting turn: no built-in tools, none of the user's MCP servers, nothing kept, and no settings
+            # files (their hooks would run shell commands; login is not a setting and still works)
+            args += ["--tools", "", "--strict-mcp-config", "--no-session-persistence", "--setting-sources", ""]
+        if not request.talk_only and not request.persist_session:
+            args += ["--no-session-persistence"]
+        if request.disallowed_tools and not request.talk_only:
+            args += ["--disallowedTools", *request.disallowed_tools]
+        if request.json_schema:
+            args += ["--json-schema", request.json_schema]
         env = {k: v for k, v in os.environ.items() if k not in _STRIP_ENV}
         config_path: Optional[str] = None
-        if request.approval_token and self.mcp_url:
+        if request.approval_token and self.mcp_url and not request.talk_only:
             name = approval_server_name()
             fd, config_path = tempfile.mkstemp(prefix="auco-mcp-", suffix=".json")  # 0600, only this user
             with os.fdopen(fd, "w") as f:
                 f.write(mcp_config(name, self.mcp_url, request.approval_token))
             args += ["--mcp-config", config_path, "--permission-prompt-tool", f"mcp__{name}__approve"]
             env["MCP_TOOL_TIMEOUT"] = str(self.mcp_timeout_ms)
-        if request.allowed_tools:
+        if request.allowed_tools and not request.talk_only:
             args += ["--allowedTools", *request.allowed_tools]
         try:
             return await self._spawn_and_read(args, env, request, on_output, on_session)
@@ -227,9 +239,13 @@ class ClaudeCliRunner:
             )
 
         failed = bool(final.get("is_error")) or final.get("subtype", "success") != "success"
+        structured = final.get("structured_output")
+        # with --json-schema the answer is the structured object; hand it on as JSON text (read and checked by
+        # the work domain, never trusted)
+        result = json.dumps(structured, ensure_ascii=False) if isinstance(structured, dict) else final.get("result")
         return AgentOutcome(
             AgentEnd.FAILED if failed else AgentEnd.DONE,
-            result=final.get("result") or "",
+            result=result or "",
             cost_usd=final.get("total_cost_usd"),
             session_id=final.get("session_id"),
         )

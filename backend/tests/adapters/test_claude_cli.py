@@ -346,3 +346,41 @@ def test_config_file_is_deleted_when_the_run_is_cancelled(fake_bin, tmp_path, mo
 
     asyncio.run(asyncio.wait_for(go(), 10))
     assert not os.path.exists(json.loads(record.read_text())["mcp"]["path"])
+
+
+# ---------- meeting turns: talk only, structured answers ----------
+
+
+def test_talk_only_run_has_no_tools_no_mcp_no_session(fake_bin, tmp_path, monkeypatch, record):
+    scenario(monkeypatch, "success")
+    req = dataclasses.replace(
+        request(tmp_path),
+        talk_only=True,
+        json_schema='{"type":"object"}',
+        approval_token="t",  # noqa: S106 (fake token; ignored for talk turns)
+        allowed_tools=("Bash(ls)",),
+    )
+    run(ClaudeCliRunner(fake_bin, "http://127.0.0.1:8000/mcp"), req)
+    seen = json.loads(record.read_text())
+    argv = seen["argv"]
+    i = argv.index("--tools")
+    assert argv[i + 1] == ""  # no built-in tools
+    assert "--strict-mcp-config" in argv and "--no-session-persistence" in argv  # none of the user's MCP tools
+    assert argv[argv.index("--setting-sources") + 1] == ""  # no settings files: their hooks don't run
+    assert argv[argv.index("--json-schema") + 1] == '{"type":"object"}'
+    assert "--mcp-config" not in argv and "--permission-prompt-tool" not in argv and "--allowedTools" not in argv
+    assert seen["mcp"] is None
+
+
+def test_structured_answer_becomes_the_result_and_stays_out_of_the_diary(fake_bin, tmp_path, monkeypatch, record):
+    scenario(monkeypatch, "structured")
+    outcome, outputs, _ = run(ClaudeCliRunner(fake_bin), dataclasses.replace(request(tmp_path), talk_only=True))
+    assert outcome.end is AgentEnd.DONE
+    assert json.loads(outcome.result or "") == {"speech": "회의를 열게요", "attendees": [2, 3]}
+    assert not any("StructuredOutput" in o.summary for o in outputs)
+
+
+def test_a_structured_answer_that_is_not_an_object_is_not_used(fake_bin, tmp_path, monkeypatch, record):
+    scenario(monkeypatch, "structured_list")
+    outcome, _, _ = run(ClaudeCliRunner(fake_bin), dataclasses.replace(request(tmp_path), talk_only=True))
+    assert outcome.result == "그냥 글"
