@@ -86,6 +86,32 @@ def main():
         emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "시작할게요"}]}})
         print("session expired mid-run", file=sys.stderr)
         return 1
+    if scenario == "structured":  # a --json-schema run, as the real CLI streams it (spike 2)
+        answer = {"speech": "회의를 열게요", "attendees": [2, 3]}
+        emit(
+            {
+                "type": "assistant",
+                "message": {"content": [{"type": "tool_use", "name": "StructuredOutput", "input": answer}]},
+            }
+        )
+        emit(
+            {
+                "type": "user",
+                "message": {"content": [{"type": "tool_result", "content": "Structured output provided successfully"}]},
+            }
+        )
+        emit(
+            {
+                "type": "result",
+                "subtype": "success",
+                "is_error": False,
+                "result": json.dumps(answer),
+                "structured_output": answer,
+                "total_cost_usd": 0.001,
+                "session_id": sid,
+            }
+        )
+        return 0
     if scenario == "garbage":
         print("not json at all", flush=True)
         emit(["a", "list", "is", "not", "a", "message"])

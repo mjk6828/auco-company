@@ -127,6 +127,7 @@ class Issue:
     notes: list[str] = field(default_factory=list)  # the owner's memos for the next meeting
     failure: Optional[str] = None
     meetings: int = 0  # how many meetings were held (notes carry the meeting number)
+    attendees: list[int] = field(default_factory=list)  # chosen by the lead when the current meeting opened
     id: Optional[int] = None
     created_at: datetime = field(default_factory=utcnow)
     updated_at: datetime = field(default_factory=utcnow)
@@ -176,7 +177,14 @@ class Issue:
 
     def _enter_meeting(self) -> None:
         self.status, self.plan, self.report, self.failure = IssueStatus.MEETING, None, None, None
+        self.attendees = []
         self.meetings += 1
+        self._touch()
+
+    def invite(self, attendees: list[int]) -> None:
+        """The lead opened the meeting and picked who joins."""
+        self._require(IssueStatus.MEETING)
+        self.attendees = list(dict.fromkeys(attendees))
         self._touch()
 
     def planned(self, plan: Plan) -> None:

@@ -8,6 +8,7 @@ from typing import Optional
 
 from ...shared.domain import Conflict, DomainError, NotFound, iso, utcnow
 from ...shared.events import EventBus
+from ..domain import meeting_brief
 from ..domain.approval import (
     CANCELLED_MESSAGE,
     MAX_PER_TASK,
@@ -246,7 +247,8 @@ class RunTask:
             await self._log(task, LogKind.ERROR, "claude CLI를 찾을 수 없어요.")
             return await self._fail(task, "claude CLI가 설치되어 있지 않아요.")
 
-        resume = None if fresh else member.session_id
+        # a meeting turn never continues (or touches) the employee's work session
+        resume = None if fresh or task.kind.is_talk else member.session_id
         outcome, last_text = await self._attempt(task, member, place, resume)
         if outcome.end is AgentEnd.RESUME_FAILED:
             await self._log(task, LogKind.SYSTEM, "이전 대화를 이어갈 수 없어 새 세션으로 시작해요.")
@@ -266,13 +268,18 @@ class RunTask:
             await self._log(task, out.kind, out.summary)
 
         async def on_session(session_id: str) -> None:
-            await self.bus.publish(AgentSessionSeen(employee_id=member.id, session_id=session_id))
+            if not task.kind.is_talk:
+                await self.bus.publish(AgentSessionSeen(employee_id=member.id, session_id=session_id))
 
-        await self._log(
-            task, LogKind.SYSTEM, "이전 대화에 이어서 업무를 시작했어요." if resume else "업무를 시작했어요."
-        )
-        # bypassPermissions never asks; everything else asks the owner through /mcp with a one-time token
-        token = None if member.permission_mode == "bypassPermissions" else self.tokens.issue(task.id)  # type: ignore[arg-type]
+        if task.kind.is_talk:
+            started = "회의에서 말할 차례예요."
+        else:
+            started = "이전 대화에 이어서 업무를 시작했어요." if resume else "업무를 시작했어요."
+        await self._log(task, LogKind.SYSTEM, started)
+        # bypassPermissions never asks; a meeting turn has no tools to ask about; everything else asks the
+        # owner through /mcp with a one-time token
+        asks = not task.kind.is_talk and member.permission_mode != "bypassPermissions"
+        token = self.tokens.issue(task.id) if asks else None  # type: ignore[arg-type]
         try:
             return await self._run_agent(task, member, place, resume, token, on_output, on_session), last_text
         finally:
@@ -289,21 +296,35 @@ class RunTask:
         on_output: Callable[[AgentOutput], Awaitable[None]],
         on_session: Callable[[str], Awaitable[None]],
     ) -> AgentOutcome:
-        request = AgentRequest(
-            task_id=task.id,  # type: ignore[arg-type]
-            prompt=task.prompt,
-            workdir=place.workdir,
-            model=member.model,
-            permission_mode=member.permission_mode,
-            system_prompt=system_prompt(member, place),
-            resume_session=resume,
-            allowed_tools=member.allowed_tools,
-            approval_token=token,
-        )
+        if task.kind.is_talk:
+            model, schema = meeting_brief.turn_settings(task.kind, member)
+            request = AgentRequest(
+                task_id=task.id,  # type: ignore[arg-type]
+                prompt=task.prompt,
+                workdir=place.workdir,
+                model=model,
+                permission_mode=member.permission_mode,
+                system_prompt=meeting_brief.system_prompt(member, place.name),
+                resume_session=None,
+                talk_only=True,
+                json_schema=schema,
+            )
+        else:
+            request = AgentRequest(
+                task_id=task.id,  # type: ignore[arg-type]
+                prompt=task.prompt,
+                workdir=place.workdir,
+                model=member.model,
+                permission_mode=member.permission_mode,
+                system_prompt=system_prompt(member, place),
+                resume_session=resume,
+                allowed_tools=member.allowed_tools,
+                approval_token=token,
+            )
         return await self.runner.run(request, on_output, on_session)
 
     async def _conclude(self, task: Task, outcome: AgentOutcome, last_text: str) -> None:
-        if outcome.session_id:
+        if outcome.session_id and not task.kind.is_talk:
             await self.bus.publish(AgentSessionSeen(employee_id=task.employee_id, session_id=outcome.session_id))
 
         if outcome.end is AgentEnd.CANCELLED:

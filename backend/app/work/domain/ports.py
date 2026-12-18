@@ -153,6 +153,8 @@ class AgentRequest:
     resume_session: Optional[str]
     allowed_tools: tuple[str, ...] = ()  # "항상 허용" rules (--allowedTools)
     approval_token: Optional[str] = None  # set: unknown permissions are asked to the owner with this one-time token
+    talk_only: bool = False  # a meeting turn: no tools, no MCP servers, no session saved
+    json_schema: Optional[str] = None  # ask for a structured answer (the outcome's result is then that JSON)
 
 
 @dataclass(frozen=True)

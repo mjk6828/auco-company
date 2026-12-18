@@ -19,6 +19,16 @@ class TaskStatus(str, Enum):
 class TaskKind(str, Enum):
     ORDER = "order"  # the owner wrote this order
     ROUTINE = "routine"  # the employee's default work ("▶ 기본 업무")
+    MEETING_OPEN = "meeting_open"  # the lead opens an issue's meeting (no tools, structured answer)
+    MEETING_OPINION = "meeting_opinion"  # an attendee speaks (no tools)
+    MEETING_CLOSE = "meeting_close"  # the lead writes the plan (no tools, structured answer)
+    ISSUE = "issue"  # one task of an approved plan (normal work, with tools)
+    REPORT = "report"  # the lead puts the plan's results together (normal work, with tools)
+
+    @property
+    def is_talk(self) -> bool:
+        """A meeting turn: talking only, no tools, no session kept."""
+        return self in (TaskKind.MEETING_OPEN, TaskKind.MEETING_OPINION, TaskKind.MEETING_CLOSE)
 
 
 class LogKind(str, Enum):

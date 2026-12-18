@@ -8,13 +8,29 @@ from typing import Any, Optional
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-from ..application.issues import CloseIssue, EditIssue, GetIssue, ListIssues, PostIssue
+from ..application.issues import (
+    CloseIssue,
+    EditIssue,
+    GetIssue,
+    ListIssues,
+    PostIssue,
+    RethinkIssue,
+    StartIssue,
+)
 
 
 class IssueIn(BaseModel):
     title: str
     body: str = ""
     priority: str = "normal"
+
+
+class StartIn(BaseModel):
+    rounds: int = 1  # opinion rounds (1-2)
+
+
+class RethinkIn(BaseModel):
+    note: str = ""  # the owner's memo for the next meeting
 
 
 class IssuePatch(BaseModel):
@@ -24,7 +40,13 @@ class IssuePatch(BaseModel):
 
 
 def build_router(
-    post: PostIssue, edit: EditIssue, list_issues: ListIssues, get: GetIssue, close: CloseIssue
+    post: PostIssue,
+    edit: EditIssue,
+    list_issues: ListIssues,
+    get: GetIssue,
+    close: CloseIssue,
+    start: StartIssue,
+    rethink: RethinkIssue,
 ) -> APIRouter:
     r = APIRouter(prefix="/api", tags=["issues"])
 
@@ -43,6 +65,15 @@ def build_router(
     @r.patch("/issues/{issue_id}")
     async def patch(issue_id: int, body: IssuePatch) -> dict[str, Any]:
         return asdict(await edit(issue_id, body.title, body.body, body.priority))
+
+    @r.post("/issues/{issue_id}/start")
+    async def start_(issue_id: int, body: StartIn) -> dict[str, Any]:
+        """📋 이슈 처리: the lead takes it to the meeting room."""
+        return asdict(await start(issue_id, body.rounds))
+
+    @r.post("/issues/{issue_id}/rethink")
+    async def rethink_(issue_id: int, body: RethinkIn) -> dict[str, Any]:
+        return asdict(await rethink(issue_id, body.note))
 
     @r.post("/issues/{issue_id}/close")
     async def close_(issue_id: int) -> dict[str, Any]:

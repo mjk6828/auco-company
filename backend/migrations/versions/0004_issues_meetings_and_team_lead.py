@@ -32,6 +32,7 @@ def upgrade() -> None:
     sa.Column('lead_id', sa.Integer(), nullable=True),
     sa.Column('rounds', sa.Integer(), nullable=False),
     sa.Column('meetings', sa.Integer(), nullable=False),
+    sa.Column('attendees', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
     sa.Column('plan', sqlmodel.sql.sqltypes.AutoString(), nullable=True),
     sa.Column('report', sqlmodel.sql.sqltypes.AutoString(), nullable=True),
     sa.Column('notes', sqlmodel.sql.sqltypes.AutoString(), nullable=False),

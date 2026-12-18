@@ -6,11 +6,13 @@ import logging
 from dataclasses import dataclass
 from typing import Optional
 
-from ...shared.domain import Conflict, NotFound, iso
+from ...shared.domain import Conflict, Invalid, NotFound, iso
 from ...shared.events import EventBus
-from ..domain.events import IssueChanged
-from ..domain.issue import Issue, MeetingNote, Priority
-from ..domain.ports import IssueRepository, TaskRepository
+from ..domain import meeting_brief as brief
+from ..domain.events import IssueChanged, MeetingNoted, TaskChanged
+from ..domain.issue import Issue, IssueStatus, MeetingNote, NoteKind, Priority
+from ..domain.ports import IssueRepository, Member, MemberDirectory, TaskQueue, TaskRepository
+from ..domain.task import Task, TaskKind, TaskStatus
 from .use_cases import CancelTask, TaskView, task_view
 
 log = logging.getLogger(__name__)
@@ -43,6 +45,7 @@ class IssueView:
     lead_id: Optional[int]
     rounds: int
     meetings: int
+    attendees: list[int]
     plan: Optional[PlanView]
     report: Optional[str]
     notes: list[str]
@@ -86,6 +89,7 @@ def issue_view(i: Issue) -> IssueView:
         lead_id=i.lead_id,
         rounds=i.rounds,
         meetings=i.meetings,
+        attendees=list(i.attendees),
         plan=plan,
         report=i.report,
         notes=list(i.notes),
@@ -195,3 +199,168 @@ class ClearOfficeIssues:
 
     def __call__(self, office_id: int) -> None:
         self.issues.delete_by_office(office_id)
+
+
+# ---------- the meeting ----------
+
+NO_LEAD = "팀장이 없어요. 직원 정보에서 👑 팀장을 먼저 정해 주세요."
+
+
+def _lead_of(members: MemberDirectory, office_id: int) -> Member:
+    lead = next((m for m in members.members_of(office_id) if m.is_lead), None)
+    if lead is None:
+        raise Invalid(NO_LEAD)
+    return lead
+
+
+class _Meeting:
+    """Shared steps: put a turn in an employee's queue, write the minutes, stop the issue when it can't go on."""
+
+    def __init__(
+        self, issues: IssueRepository, tasks: TaskRepository, members: MemberDirectory, queue: TaskQueue, bus: EventBus
+    ) -> None:
+        self.issues, self.tasks, self.members, self.queue, self.bus = issues, tasks, members, queue, bus
+
+    async def _save(self, issue: Issue) -> None:
+        self.issues.save(issue)
+        await self.bus.publish(IssueChanged(issue=issue))
+
+    async def _turn(self, issue: Issue, kind: TaskKind, member: Member, prompt: str) -> None:
+        task = self.tasks.add(Task.assign(issue.office_id, member.id, prompt, kind, issue_id=issue.id))
+        await self.bus.publish(TaskChanged(task=task))
+        self.queue.submit(member.id, task.id)  # type: ignore[arg-type]
+
+    async def _open(self, issue: Issue, lead: Member) -> None:
+        others = [m for m in self.members.members_of(issue.office_id) if m.id != lead.id]
+        await self._turn(issue, TaskKind.MEETING_OPEN, lead, brief.open_prompt(issue, others))
+
+    async def _note(self, issue: Issue, speaker_id: int, kind: NoteKind, round_: int, text: str) -> None:
+        note = self.issues.add_note(MeetingNote.said(issue.id, speaker_id, kind, round_, text, issue.meetings))  # type: ignore[arg-type]
+        await self.bus.publish(MeetingNoted(office_id=issue.office_id, note=note))
+
+    async def _fail(self, issue: Issue, reason: str) -> None:
+        issue.fail(reason)
+        await self._save(issue)
+
+
+class StartIssue(_Meeting):
+    """📋 이슈 처리: the lead takes the issue and opens a meeting (also after a failure)."""
+
+    async def __call__(self, issue_id: int, rounds: int = 1) -> IssueView:
+        issue = _load(self.issues, issue_id)
+        lead = _lead_of(self.members, issue.office_id)
+        issue.start_meeting(lead.id, rounds)
+        await self._save(issue)
+        await self._open(issue, lead)
+        return issue_view(issue)
+
+
+class RethinkIssue(_Meeting):
+    """🔁 다시 회의: the owner sends the plan or the report back, with a memo for the team."""
+
+    async def __call__(self, issue_id: int, note: str = "") -> IssueView:
+        issue = _load(self.issues, issue_id)
+        lead = _lead_of(self.members, issue.office_id)
+        issue.rethink(lead.id, note)
+        await self._save(issue)
+        await self._open(issue, lead)
+        return issue_view(issue)
+
+
+class AdvanceIssue(_Meeting):
+    """Moves an issue on when one of its tasks ends (subscribed to TaskChanged by main.py)."""
+
+    async def __call__(self, task: Task) -> None:
+        if task.issue_id is None or task.is_active:
+            return
+        issue = self.issues.get(task.issue_id)
+        if issue is None or not issue.is_active:
+            return  # closed (its tasks were cancelled) or already failed
+        if task.kind.is_talk and issue.status is IssueStatus.MEETING:
+            await self._meeting_turn_ended(issue, task)
+
+    async def _meeting_turn_ended(self, issue: Issue, task: Task) -> None:
+        speaker = self.members.find(task.employee_id)
+        name = speaker.name if speaker else "직원"
+        if task.status is not TaskStatus.DONE:
+            word = "취소되어" if task.status is TaskStatus.CANCELLED else "실패해서"
+            return await self._fail(issue, f"{name}의 회의 차례가 {word} 회의를 멈췄어요.")
+        lead = self.members.find(issue.lead_id) if issue.lead_id else None
+        if lead is None:
+            return await self._fail(issue, "팀장이 자리에 없어 회의를 멈췄어요.")
+        team = self.members.members_of(issue.office_id)
+        others = [m for m in team if m.id != lead.id]
+
+        if task.kind is TaskKind.MEETING_OPEN:
+            try:
+                opening = brief.read_opening(task.result, others)
+            except Invalid as exc:
+                return await self._fail(issue, str(exc))
+            await self._note(issue, lead.id, NoteKind.OPEN, 0, opening.speech)
+            issue.invite(list(opening.attendees))
+            await self._save(issue)
+        elif task.kind is TaskKind.MEETING_OPINION:
+            done = self._opinions(issue)
+            await self._note(
+                issue,
+                task.employee_id,
+                NoteKind.OPINION,
+                done // max(len(issue.attendees), 1) + 1,
+                brief.note_for(NoteKind.OPINION, task.result),
+            )
+        else:  # MEETING_CLOSE
+            try:
+                plan = brief.read_plan(task.result, team)
+            except Invalid as exc:
+                return await self._fail(issue, f"팀장이 낸 업무 계획을 쓸 수 없어요: {exc}")
+            await self._note(issue, lead.id, NoteKind.CLOSE, 0, plan.summary or "업무 계획을 정리했어요.")
+            issue.planned(plan)
+            return await self._save(issue)
+        await self._next_turn(issue, lead, team)
+
+    def _opinions(self, issue: Issue) -> int:
+        notes = self.issues.notes(issue.id, issue.meetings)  # type: ignore[arg-type]
+        return sum(1 for n in notes if n.kind is NoteKind.OPINION)
+
+    async def _next_turn(self, issue: Issue, lead: Member, team: list[Member]) -> None:
+        present = {m.id: m for m in team}
+        order = [a for _ in range(issue.rounds) for a in issue.attendees]
+        done = self._opinions(issue)
+        while done < len(order):
+            speaker = present.get(order[done])
+            if speaker is not None:
+                notes = self.issues.notes(issue.id, issue.meetings)  # type: ignore[arg-type]
+                names = {m.id: m.name for m in team}
+                prompt = brief.opinion_prompt(issue, notes, names, speaker)
+                return await self._turn(issue, TaskKind.MEETING_OPINION, speaker, prompt)
+            # left the company mid-meeting: the seat stays empty, the meeting goes on
+            await self._note(issue, order[done], NoteKind.OPINION, done // len(issue.attendees) + 1, "(자리에 없어요)")
+            done += 1
+        notes = self.issues.notes(issue.id, issue.meetings)  # type: ignore[arg-type]
+        prompt = brief.close_prompt(issue, notes, {m.id: m.name for m in team}, team)
+        await self._turn(issue, TaskKind.MEETING_CLOSE, lead, prompt)
+
+
+STALLED = "진행하던 차례가 사라져 멈췄어요(서버 재시작이나 직원 퇴사). 다시 회의해 주세요."
+
+
+class FindStalledIssues:
+    """An issue the team is working on must always have a task waiting or running. After a restart or when an
+    employee leaves (their queue is deleted without events), the ones that lost it are marked failed."""
+
+    def __init__(self, issues: IssueRepository, tasks: TaskRepository, bus: EventBus) -> None:
+        self.issues, self.tasks, self.bus = issues, tasks, bus
+
+    def stalled(self) -> list[Issue]:
+        found = []
+        for status in (IssueStatus.MEETING, IssueStatus.IN_PROGRESS, IssueStatus.REPORTING):
+            for issue in self.issues.list_by_status(status):
+                if not any(t.is_active for t in self.tasks.list_by_issue(issue.id)):  # type: ignore[arg-type]
+                    issue.fail(STALLED)
+                    self.issues.save(issue)
+                    found.append(issue)
+        return found
+
+    async def __call__(self) -> None:
+        for issue in self.stalled():
+            await self.bus.publish(IssueChanged(issue=issue))

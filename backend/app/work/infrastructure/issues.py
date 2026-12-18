@@ -25,6 +25,7 @@ class IssueRow(SQLModel, table=True):
     lead_id: Optional[int] = None
     rounds: int = 1
     meetings: int = 0
+    attendees: str = "[]"  # JSON list of employee ids
     plan: Optional[str] = None  # JSON of Plan.to_dict()
     report: Optional[str] = None
     notes: str = "[]"  # JSON list of the owner's memos
@@ -69,6 +70,14 @@ def _list(raw: str) -> list[str]:
     return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
 
 
+def _ids(raw: str) -> list[int]:
+    try:
+        value = json.loads(raw or "[]")
+    except json.JSONDecodeError:
+        return []
+    return [v for v in value if isinstance(v, int)] if isinstance(value, list) else []
+
+
 def _issue(r: IssueRow) -> Issue:
     return Issue(
         id=r.id,
@@ -80,6 +89,7 @@ def _issue(r: IssueRow) -> Issue:
         lead_id=r.lead_id,
         rounds=r.rounds,
         meetings=r.meetings,
+        attendees=_ids(r.attendees),
         plan=_plan(r.plan),
         report=r.report,
         notes=_list(r.notes),
@@ -94,6 +104,7 @@ def _write(r: IssueRow, i: Issue) -> None:
     r.lead_id, r.rounds, r.meetings, r.report, r.failure = i.lead_id, i.rounds, i.meetings, i.report, i.failure
     r.plan = json.dumps(i.plan.to_dict(), ensure_ascii=False) if i.plan else None
     r.notes = json.dumps(i.notes, ensure_ascii=False)
+    r.attendees = json.dumps(i.attendees)
     r.created_at, r.updated_at = i.created_at, i.updated_at
 
 
