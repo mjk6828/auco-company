@@ -5,28 +5,34 @@ from __future__ import annotations
 from typing import Optional
 
 from ...office.application.use_cases import GetOffice
-from ...staff.application.use_cases import GetEmployee
+from ...staff.application.use_cases import EmployeeView, GetEmployee, ListEmployees
 from ..domain.ports import Member, Workplace
 
 
+def _member(e: EmployeeView) -> Member:
+    return Member(
+        id=e.id,
+        office_id=e.office_id,
+        name=e.name,
+        role=e.role,
+        persona=e.persona,
+        model=e.model,
+        permission_mode=e.permission_mode,
+        session_id=e.session_id,
+        routine=e.routine,
+    )
+
+
 class MemberDirectoryAdapter:
-    def __init__(self, get_employee: GetEmployee) -> None:
-        self.get_employee = get_employee
+    def __init__(self, get_employee: GetEmployee, list_employees: ListEmployees) -> None:
+        self.get_employee, self.list_employees = get_employee, list_employees
 
     def find(self, employee_id: int) -> Optional[Member]:
         e = self.get_employee.find(employee_id)
-        if e is None:
-            return None
-        return Member(
-            id=e.id,
-            office_id=e.office_id,
-            name=e.name,
-            role=e.role,
-            persona=e.persona,
-            model=e.model,
-            permission_mode=e.permission_mode,
-            session_id=e.session_id,
-        )
+        return _member(e) if e else None
+
+    def members_of(self, office_id: int) -> list[Member]:
+        return [_member(e) for e in self.list_employees(office_id)]
 
 
 class WorkplaceDirectoryAdapter:

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Avatar, MODELS, PERMISSIONS, roleEmoji, staffApi, type Employee } from "@/features/staff";
-import { TaskCard, useEmployeeTasks, workApi } from "@/features/work";
+import { TaskCard, activeRoutine, useEmployeeTasks, workApi } from "@/features/work";
 
 /** Side drawer for one employee: profile, work order form, work log. Mount keyed by employee id. */
 export function EmployeePanel({ employee, onClose, onEdit }: { employee: Employee; onClose: () => void; onEdit: () => void }) {
@@ -12,6 +12,7 @@ export function EmployeePanel({ employee, onClose, onEdit }: { employee: Employe
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmFire, setConfirmFire] = useState(false);
+  const [routineError, setRoutineError] = useState<string | null>(null);
 
   async function submit(e?: React.FormEvent) {
     e?.preventDefault();
@@ -30,6 +31,19 @@ export function EmployeePanel({ employee, onClose, onEdit }: { employee: Employe
     }
   }
 
+  async function runRoutine() {
+    setBusy(true);
+    setRoutineError(null);
+    try {
+      const t = await workApi.runRoutine(employee.id);
+      setOpenId(t.id);
+    } catch (err) {
+      setRoutineError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function fire() {
     try {
       await staffApi.fire(employee.id);
@@ -43,6 +57,13 @@ export function EmployeePanel({ employee, onClose, onEdit }: { employee: Employe
   const statusText = { idle: "🌿 쉬는 중", working: "⌨️ 일하는 중", error: "😵 문제가 생겼어요" }[employee.status];
   const model = MODELS.find((m) => m.value === employee.model)?.label ?? employee.model;
   const perm = PERMISSIONS.find((p) => p.value === employee.permission_mode)?.label ?? employee.permission_mode;
+  const routine = activeRoutine(tasks);
+  const routineLabel = !routine ? "▶ 실행" : routine.status === "running" ? "🔁 하는 중" : "🔁 대기 중";
+  const routineHint = routine
+    ? "이미 기본 업무가 대기 중이거나 진행 중이에요"
+    : employee.status === "working"
+      ? "지금 일이 끝나면 기본 업무를 시작해요"
+      : "기본 업무를 시작해요";
 
   return (
     <aside className="drawer-in card flex h-full flex-col overflow-hidden">
@@ -62,8 +83,35 @@ export function EmployeePanel({ employee, onClose, onEdit }: { employee: Employe
         <button className="absolute right-3 top-2 text-2xl text-ink-soft hover:text-ink" onClick={onClose} aria-label="닫기">×</button>
       </div>
 
+      {/* default work */}
+      <div className="border-t-2 border-line px-4 pt-3">
+        {employee.routine ? (
+          <div className="flex items-start gap-2 rounded-2xl bg-[#fff8ea] p-2.5">
+            <div className="min-w-0 flex-1">
+              <div className="font-display text-sm">🔁 기본 업무</div>
+              <p className="line-clamp-2 text-xs text-ink-soft" title={employee.routine}>{employee.routine}</p>
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary shrink-0 !px-3 !py-1.5 !text-sm"
+              onClick={runRoutine}
+              disabled={busy || !!routine}
+              title={routineHint}
+              aria-label={routine ? `기본 업무 ${routine.status === "running" ? "진행 중" : "대기 중"}` : "기본 업무 실행"}
+            >
+              {routineLabel}
+            </button>
+          </div>
+        ) : (
+          <button type="button" onClick={onEdit} className="w-full rounded-2xl border-2 border-dashed border-line p-2.5 text-left text-xs text-ink-soft hover:border-brand">
+            🔁 기본 업무가 아직 없어요. <span className="underline">✏️ 정보 수정</span>에서 적어 두면 ▶ 한 번으로 시킬 수 있어요.
+          </button>
+        )}
+        {routineError && <p className="mt-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-600">{routineError}</p>}
+      </div>
+
       {/* order form */}
-      <form onSubmit={submit} className="border-y-2 border-line p-4">
+      <form onSubmit={submit} className="border-b-2 border-line p-4">
         <label className="label" htmlFor="order">📮 업무 지시</label>
         <textarea
           id="order"

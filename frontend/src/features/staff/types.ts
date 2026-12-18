@@ -14,6 +14,8 @@ export interface Employee extends AvatarLook {
   name: string;
   role: string;
   persona: string;
+  /** Default work order, run with "▶ 기본 업무". Empty means none. */
+  routine: string;
   model: string;
   permission_mode: PermissionMode;
   desk: number;

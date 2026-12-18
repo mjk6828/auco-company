@@ -9,6 +9,7 @@ from typing import Optional
 from ...shared.domain import Conflict, Invalid, utcnow
 
 MAX_DESKS = 8
+MAX_ROUTINE = 4000
 _HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 
@@ -55,6 +56,13 @@ def allocate_desk(taken: set[int]) -> int:
     raise Conflict(f"책상이 꽉 찼어요 (최대 {MAX_DESKS}명).")
 
 
+def _routine(text: str) -> str:
+    text = text.strip()
+    if len(text) > MAX_ROUTINE:
+        raise Invalid(f"기본 업무는 {MAX_ROUTINE}자까지 적을 수 있어요.")
+    return text
+
+
 def _required(value: str, what: str) -> str:
     if not value.strip():
         raise Invalid(f"{what}을(를) 입력해 주세요.")
@@ -73,6 +81,7 @@ class Employee:
     permission_mode: PermissionMode
     look: AvatarLook
     desk: int
+    routine: str = ""  # the default work order for this employee ("▶ 기본 업무")
     status: Status = Status.IDLE
     session_id: Optional[str] = None  # claude session resumed between tasks
     id: Optional[int] = None
@@ -90,6 +99,7 @@ class Employee:
         model: str,
         permission_mode: PermissionMode,
         look: AvatarLook,
+        routine: str = "",
     ) -> Employee:
         return cls(
             office_id=office_id,
@@ -100,6 +110,7 @@ class Employee:
             permission_mode=permission_mode,
             look=look,
             desk=allocate_desk(taken_desks),
+            routine=_routine(routine),
         )
 
     # ---- profile ----
@@ -113,6 +124,7 @@ class Employee:
         model: Optional[str] = None,
         permission_mode: Optional[PermissionMode] = None,
         look: Optional[AvatarLook] = None,
+        routine: Optional[str] = None,
     ) -> None:
         if name is not None:
             self.name = _required(name, "이름")
@@ -126,6 +138,8 @@ class Employee:
             self.permission_mode = permission_mode
         if look is not None:
             self.look = look
+        if routine is not None:
+            self.routine = _routine(routine)
         if self.status is Status.ERROR:  # being looked after clears the error face
             self.status = Status.IDLE
 

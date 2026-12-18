@@ -8,12 +8,13 @@ import { useBubbles } from "../hooks/useBubbles";
 import { useOfficeRoster } from "../hooks/useOfficeRoster";
 import { DESK_COUNT } from "../model/layout";
 import { EmployeePanel } from "./EmployeePanel";
+import { MorningDialog } from "./MorningDialog";
 import { OfficeMap } from "./OfficeMap";
 
 /** The office screen: header, floor map, roster chips, employee drawer and dialogs. */
 export function OfficeView({ officeId }: { officeId: number }) {
   const [selected, setSelected] = useState<number | null>(null);
-  const [dialog, setDialog] = useState<"hire" | "edit" | null>(null);
+  const [dialog, setDialog] = useState<"hire" | "edit" | "morning" | null>(null);
   const { office, employees, setEmployees, error, online } = useOfficeRoster(officeId, (id) =>
     setSelected((s) => (s === id ? null : s)),
   );
@@ -48,6 +49,9 @@ export function OfficeView({ officeId }: { officeId: number }) {
             {online ? "실시간" : "연결 끊김"}
           </span>
         </div>
+        <button className="btn btn-ghost" onClick={() => setDialog("morning")} disabled={employees.length === 0} title="쉬고 있는 직원 모두 기본 업무 시작">
+          ☀️ 모두 출근
+        </button>
         <button className="btn btn-primary" onClick={() => setDialog("hire")} disabled={employees.length >= DESK_COUNT}>
           🙋 직원 채용
         </button>
@@ -103,6 +107,13 @@ export function OfficeView({ officeId }: { officeId: number }) {
             setSelected(e.id);
             say(e.id, { text: "👋 안녕하세요! 잘 부탁드려요", tone: "done" }, 5000);
           }}
+        />
+      )}
+      {dialog === "morning" && (
+        <MorningDialog
+          officeId={officeId}
+          employees={employees}
+          onClose={() => setDialog(null)}
         />
       )}
       {dialog === "edit" && current && (

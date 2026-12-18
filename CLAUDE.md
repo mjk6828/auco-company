@@ -8,6 +8,7 @@ AI 직원(로컬 `claude` CLI 프로세스)이 사용자 컴퓨터에서 실제�
 - `backend/` — Python FastAPI + SQLite, **DDD**(바운디드 컨텍스트 office·staff·work). 규칙은 `backend/CLAUDE.md`
 - `Makefile` — `make setup`(처음 한 번), `make dev`(backend :8000 + frontend :3000 동시 실행)
 - 사용법·동작 방식·환경 변수는 `README.md`
+- 설계 문서는 `docs/specs/<날짜>-<주제>.md`. 기능을 구현하기 전에 관련 설계 문서를 먼저 읽고, 구현하며 바뀐 결정은 문서에도 반영한다.
 
 ## 공통 규칙
 
