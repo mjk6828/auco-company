@@ -41,18 +41,30 @@ def _tool_summary(name: str, inp: dict[str, Any]) -> str:
     return f"{name}: {_short(json.dumps(inp, ensure_ascii=False), 160)}"
 
 
+def _blocks(msg: dict[str, Any]) -> list[dict[str, Any]]:
+    """The content blocks of a message. Agent output is untrusted: anything not shaped as expected is dropped."""
+    message = msg.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+
+
 def _outputs(msg: dict[str, Any]) -> list[AgentOutput]:
     """Condense one stream-json message into diary lines. The raw JSON never leaves this module."""
     out: list[AgentOutput] = []
     if msg.get("type") == "assistant":
-        for block in msg.get("message", {}).get("content", []) or []:
+        for block in _blocks(msg):
             if block.get("type") == "text" and str(block.get("text", "")).strip():
                 out.append(AgentOutput(LogKind.TEXT, _short(block["text"].strip(), 400)))
             elif block.get("type") == "tool_use":
-                out.append(AgentOutput(LogKind.TOOL, _tool_summary(block.get("name", "?"), block.get("input") or {})))
+                inp = block.get("input")
+                out.append(
+                    AgentOutput(
+                        LogKind.TOOL, _tool_summary(str(block.get("name", "?")), inp if isinstance(inp, dict) else {})
+                    )
+                )
     elif msg.get("type") == "user":
-        for block in msg.get("message", {}).get("content", []) or []:
-            if isinstance(block, dict) and block.get("type") == "tool_result" and block.get("is_error"):
+        for block in _blocks(msg):
+            if block.get("type") == "tool_result" and block.get("is_error"):
                 content = block.get("content")
                 if isinstance(content, list):
                     content = " ".join(c.get("text", "") for c in content if isinstance(c, dict))
@@ -121,9 +133,12 @@ class ClaudeCliRunner:
             limit=16 * 1024 * 1024,
         )
         self._procs[request.task_id] = proc
+        assert proc.stdin and proc.stdout and proc.stderr
+        # read stderr alongside stdout. asyncio buffers it anyway (up to 2×limit), but this keeps a very chatty
+        # CLI from ever stalling on a full stderr pipe while we wait for stdout
+        stderr_reader = asyncio.ensure_future(proc.stderr.read())
         try:
             # prompt via stdin: no argv length limit, and a prompt starting with "-" is never read as a flag
-            assert proc.stdin and proc.stdout and proc.stderr
             proc.stdin.write(request.prompt.encode("utf-8"))
             await proc.stdin.drain()
             proc.stdin.close()
@@ -145,9 +160,15 @@ class ClaudeCliRunner:
                 for out in _outputs(msg):
                     await on_output(out)
             await proc.wait()
-            stderr = (await proc.stderr.read()).decode("utf-8", "replace")
+            stderr = (await stderr_reader).decode("utf-8", "replace")
         finally:
             self._procs.pop(request.task_id, None)
+            # an error or cancellation above must not leave claude running where nothing can stop it any more
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+            if not stderr_reader.done():
+                stderr_reader.cancel()
 
         if final is None:
             if proc.returncode in (-15, 143):

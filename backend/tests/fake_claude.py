@@ -6,6 +6,7 @@ few env vars as JSON so tests can check what the adapter sent. Never calls anyth
 
 import json
 import os
+import signal
 import sys
 import time
 
@@ -27,7 +28,11 @@ def main():
                     "argv": sys.argv[1:],
                     "cwd": os.getcwd(),
                     "stdin": prompt,
-                    "env": {k: os.environ.get(k) for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "KEEP_ME")},
+                    "env": {
+                        k: os.environ.get(k)
+                        for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "KEEP_ME")
+                    },
+                    "pid": os.getpid(),
                 },
                 f,
                 ensure_ascii=False,
@@ -35,6 +40,14 @@ def main():
     scenario = os.environ.get("FAKE_CLAUDE_SCENARIO", "success")
     resume = sys.argv[sys.argv.index("--resume") + 1] if "--resume" in sys.argv else None
 
+    if scenario == "no_conversation_always":  # session-like error text, but this run did not resume
+        print("No conversation found with session ID: x", file=sys.stderr)
+        return 1
+    if scenario == "big_stderr":  # more than a pipe buffer of stderr before stdout closes
+        sys.stderr.write("경고 " * 60000)
+        sys.stderr.flush()
+    if scenario == "slow_trap":  # a CLI that handles SIGTERM itself and exits 143
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     if scenario == "crash":
         print("boom: something broke", file=sys.stderr)
         return 3
@@ -45,7 +58,22 @@ def main():
         return 1
 
     sid = resume or "fake-session-1"
+    if scenario == "odd_messages":  # real shapes the adapter must skip: hooks before init, unknown types
+        emit({"type": "system", "subtype": "hook_started", "hook_name": "SessionStart"})
     emit({"type": "system", "subtype": "init", "session_id": sid})
+    if scenario == "odd_messages":
+        emit({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed"}})
+        emit({"type": "assistant", "message": {"content": "plain string content"}})
+        emit({"type": "assistant", "message": "not even a dict"})
+        emit({"type": "assistant", "message": {"content": [{"type": "thinking", "thinking": "hmm"}, "loose string"]}})
+        emit({"type": "user", "message": {"content": "a plain string"}})
+        emit(
+            {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": "not a dict"}]}}
+        )
+    if scenario == "spoke_then_session_error" and resume:
+        emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "시작할게요"}]}})
+        print("session expired mid-run", file=sys.stderr)
+        return 1
     if scenario == "garbage":
         print("not json at all", flush=True)
         emit(["a", "list", "is", "not", "a", "message"])
@@ -75,7 +103,7 @@ def main():
             },
         }
     )
-    if scenario == "slow":
+    if scenario in ("slow", "slow_trap"):
         time.sleep(30)
     emit(
         {

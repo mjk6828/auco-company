@@ -20,6 +20,10 @@ def head(db: Database) -> str:
         return c.execute(text("select version_num from alembic_version")).scalar_one()
 
 
+def columns(db: Database, table: str) -> set[str]:
+    return {c["name"] for c in inspect(db.engine).get_columns(table)}
+
+
 def alembic(db: Database, fn, *args) -> None:  # type: ignore[no-untyped-def]
     cfg = _config()
     with db.engine.begin() as conn:
@@ -96,5 +100,15 @@ def test_database_from_before_alembic_is_stamped_and_upgraded(tmp_path: Path):
         c.execute(text("drop table alembic_version"))  # what create_all left behind
     upgrade_db(db.engine)
     assert head(db) == "0002"
+    assert "routine" in columns(db, "employee") and "kind" in columns(db, "task")  # 0002 really ran
     with db.engine.connect() as c:
         assert c.execute(text("select name from office")).scalar_one() == "옛 팀"
+
+
+def test_0002_downgrade_removes_its_columns(tmp_path: Path):
+    db = Database(tmp_path)
+    upgrade_db(db.engine)
+    alembic(db, command.downgrade, "0001")
+    assert "routine" not in columns(db, "employee") and "kind" not in columns(db, "task")
+    alembic(db, command.upgrade, "head")
+    assert "routine" in columns(db, "employee") and "kind" in columns(db, "task")
