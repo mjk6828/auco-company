@@ -55,17 +55,20 @@ export function EmployeeDialog({
   const [busy, setBusy] = useState(false);
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
 
-  // Switching role swaps in that role's texts, but never overwrites text the user wrote themselves.
+  // Switching role swaps in that role's texts, but never overwrites (or refills) text the user edited themselves.
+  const [routineEdited, setRoutineEdited] = useState(false);
   function pickRole(role: string) {
     const preset = ROLE_PRESETS.find((r) => r.role === role);
-    const personaUntouched = !form.persona || ROLE_PRESETS.some((r) => r.persona === form.persona);
-    const routineUntouched = !form.routine || ROLE_PRESETS.some((r) => r.routine === form.routine);
-    setForm((f) => ({
-      ...f,
-      role,
-      persona: preset && personaUntouched ? preset.persona : f.persona,
-      routine: preset && routineUntouched ? preset.routine : f.routine,
-    }));
+    setForm((f) => {
+      const personaUntouched = !f.persona || ROLE_PRESETS.some((r) => r.persona === f.persona);
+      const routineUntouched = !routineEdited && (!f.routine || ROLE_PRESETS.some((r) => r.routine === f.routine));
+      return {
+        ...f,
+        role,
+        persona: preset && personaUntouched ? preset.persona : f.persona,
+        routine: preset && routineUntouched ? preset.routine : f.routine,
+      };
+    });
   }
 
   async function submit(e: React.FormEvent) {
@@ -167,7 +170,10 @@ export function EmployeeDialog({
               maxLength={4000}
               value={form.routine}
               placeholder="비워 두면 기본 업무 없이 지시만 받아요."
-              onChange={(e) => set("routine", e.target.value)}
+              onChange={(e) => {
+                setRoutineEdited(true);
+                set("routine", e.target.value);
+              }}
             />
             <p className="mt-1 text-xs text-ink-soft">여러 번 시켜도 의미 있는 일(점검 → 정리 → 보고)이 좋아요.</p>
           </div>

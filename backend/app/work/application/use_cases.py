@@ -151,7 +151,11 @@ class StartOfficeRoutines:
             raise NotFound("사무실을 찾을 수 없어요.")
         started: list[TaskView] = []
         skipped: list[Skipped] = []
-        for member in self.members.members_of(office_id):
+        for listed in self.members.members_of(office_id):
+            # publishing below yields to the event loop, so someone listed may have been let go meanwhile
+            member = self.members.find(listed.id)
+            if member is None:
+                continue
             reason = why_not_join_morning(member, self.repo.list_active(member.id))
             if reason:
                 skipped.append(Skipped(member.id, member.name, reason))
@@ -198,6 +202,10 @@ class RunTask:
         member = self.members.find(task.employee_id)
         place = self.workplaces.find(task.office_id)
         if member is None or place is None:
+            # the employee left or the office closed while this waited: close it instead of leaving it queued forever
+            task.cancel()
+            self.repo.save(task)
+            await self.bus.publish(TaskChanged(task=task))
             return
         try:
             await self._run(task, member, place, fresh_session)

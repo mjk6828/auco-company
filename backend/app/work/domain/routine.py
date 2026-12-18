@@ -9,7 +9,7 @@ from .ports import Member
 from .task import Task, TaskKind
 
 NO_ROUTINE = "기본 업무가 비어 있어요. 정보 수정에서 먼저 적어 주세요."
-ROUTINE_RUNNING = "이미 기본 업무를 하고 있어요."
+ROUTINE_RUNNING = "이미 기본 업무가 대기 중이거나 진행 중이에요."
 BUSY = "다른 업무를 하고 있어요."
 
 
