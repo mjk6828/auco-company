@@ -6,7 +6,7 @@ import { Avatar, roleEmoji, type Employee } from "@/features/staff";
 import type { Approval, Bubble } from "@/features/work";
 import { type ActorView, useDirector } from "../hooks/useDirector";
 import { askBubble } from "../model/choreography";
-import { DESKS, DOOR, H, TILE, W, WALL } from "../model/layout";
+import { DESKS, DOOR, H, REPORT_BOX, TILE, W, WALL } from "../model/layout";
 
 /* ---------- one character (the director in useDirector moves it; this only draws) ---------- */
 
@@ -24,7 +24,7 @@ function Walker({
   selected: boolean;
   onClick: () => void;
 }) {
-  const { emp, pos, dur, walking, facingLeft, pose } = actor;
+  const { emp, pos, dur, walking, facingLeft, pose, leaving, drop } = actor;
   // what is really going on comes first: a question, then work bubbles, then the scene's own bubble.
   // short on purpose: neighbours' bubbles must not cover each other; the request itself is in the panel
   const bubble: Bubble | undefined = asking
@@ -33,7 +33,7 @@ function Walker({
   const seated = pose === "typing" && !walking;
   return (
     <div
-      className="absolute cursor-pointer"
+      className={`absolute ${leaving ? "pointer-events-none" : "cursor-pointer"}`}
       style={{
         left: pos.x,
         top: pos.y,
@@ -63,6 +63,17 @@ function Walker({
           <span className="line-clamp-2 break-all">{bubble.text}</span>
           <span className="absolute -bottom-[7px] left-1/2 h-3 w-3 -translate-x-1/2 rotate-45 border-b-2 border-r-2 border-inherit bg-inherit" />
         </div>
+      )}
+      {drop !== undefined && (
+        // the report goes into the box (the box is on the side the character faces)
+        <span
+          key={drop}
+          className="paper-drop absolute top-1/3 text-base"
+          style={{ [facingLeft ? "right" : "left"]: "100%" }}
+          aria-hidden
+        >
+          📄
+        </span>
       )}
       {asking && (
         <div
@@ -128,6 +139,21 @@ function Desk({ x, y, on, owner, accent }: { x: number; y: number; on: boolean; 
           <div className="text-center text-[10px] leading-4 text-[#a98058]">빈 자리</div>
         )}
       </div>
+    </div>
+  );
+}
+
+/** 📥 where employees drop their reports when a task ends (decoration: nothing to click). */
+function ReportBox() {
+  return (
+    <div
+      className="absolute flex flex-col items-center"
+      style={{ left: REPORT_BOX.x - 22, top: REPORT_BOX.y - 40, width: 44, zIndex: REPORT_BOX.y }}
+      aria-hidden
+    >
+      <div className="h-[6px] w-8 rounded-t-md bg-[#5c5670]" />
+      <div className="flex h-[30px] w-11 items-center justify-center rounded-lg bg-[#ffcf8a] text-base shadow-[0_3px_0_#e8a95c]">📥</div>
+      <div className="mt-0.5 rounded bg-white/80 px-1 text-[9px] leading-3 text-[#a98058]">보고함</div>
     </div>
   );
 }
@@ -238,6 +264,7 @@ export function OfficeMap({
             <Desk key={i} {...d} owner={byDesk.get(i)} on={byDesk.get(i)?.status === "working"} accent={t.accent} />
           ))}
           <Lounge />
+          <ReportBox />
           {/* people */}
           {cast.map((a) => (
             <Walker

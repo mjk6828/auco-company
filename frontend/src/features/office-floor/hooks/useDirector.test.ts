@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Employee } from "@/features/staff";
 import type { Approval } from "@/features/work";
-import { DOOR, SEAT, inLounge } from "../model/layout";
-import { Stage } from "./useDirector";
+import { DOOR, REPORT_SPOT, SEAT, inLounge } from "../model/layout";
+import { walkMs } from "../model/choreography";
+import { FIRST_FRAME_MS, REPORT_SETTLE_MS, Stage } from "./useDirector";
 
 const emp = (id: number, status: Employee["status"] = "idle", desk = id): Employee => ({
   id, office_id: 1, name: `직원${id}`, role: "QA", persona: "", routine: "", allowed_tools: [], model: "haiku",
@@ -38,12 +39,14 @@ describe("Stage (the director)", () => {
 
   it("sits a worker at their desk and gets them up again when the work ends", () => {
     stage.sync([emp(1, "working", 4)], none, T0);
-    expect(view(1).pos).toEqual(SEAT(4));
-    expect(view(1).walking).toBe(true);
+    expect(view(1)).toMatchObject({ pos: DOOR, walking: false }); // drawn at the door first, so the walk in shows
+    vi.advanceTimersByTime(FIRST_FRAME_MS);
+    expect(view(1)).toMatchObject({ pos: SEAT(4), walking: true });
     vi.advanceTimersByTime(20_000);
     expect(view(1)).toMatchObject({ walking: false, pose: "typing" });
     stage.sync([emp(1, "idle", 4)], none, T0);
-    expect(view(1).pose).toBe("stand");
+    expect(view(1)).toMatchObject({ pose: "stand", pos: SEAT(4) }); // up, a moment by the desk
+    vi.advanceTimersByTime(REPORT_SETTLE_MS + 300);
     expect(inLounge(view(1).pos)).toBe(true);
   });
 
@@ -53,22 +56,114 @@ describe("Stage (the director)", () => {
     const asking = new Map([[1, ask(1)]]);
     stage.sync([emp(1, "working", 0)], asking, T0 + 1000);
     expect(view(1)).toMatchObject({ pose: "raising", asking: "fresh" });
-    const facing = view(1).facingLeft;
     stage.sync([emp(1, "working", 0)], asking, T0 + 61_000);
     expect(view(1).asking).toBe("turned");
     expect(view(1).facingLeft).toBe(DOOR.x < SEAT(0).x);
-    expect(typeof facing).toBe("boolean");
     // answered: back to typing
     stage.sync([emp(1, "working", 0)], none, T0 + 62_000);
     expect(view(1)).toMatchObject({ pose: "typing", asking: undefined });
   });
 
-  it("takes people who left off the floor and stops their timers", () => {
+  it("keeps walking from where they are when a walk is cut short (a question on the way to the desk)", () => {
+    stage.sync([emp(1)], none, T0);
+    vi.advanceTimersByTime(60_000); // resting in the lounge
+    stage.sync([emp(1, "working", 0)], none, T0);
+    vi.advanceTimersByTime(1000);
+    stage.sync([emp(1, "working", 0)], new Map([[1, ask(1)]]), T0);
+    // still walking to the desk, hand up only once there
+    expect(view(1)).toMatchObject({ walking: true, pos: SEAT(0) });
+    expect(view(1).dur).toBeLessThan(walkMs(DOOR, SEAT(0)) + 10_000);
+    vi.advanceTimersByTime(20_000);
+    expect(view(1)).toMatchObject({ walking: false, pose: "raising" });
+  });
+
+  it("answered while still on the way: keeps walking, then sits and types", () => {
+    stage.sync([emp(1)], none, T0);
+    vi.advanceTimersByTime(60_000);
+    stage.sync([emp(1, "working", 0)], new Map([[1, ask(1)]]), T0);
+    vi.advanceTimersByTime(500);
+    stage.sync([emp(1, "working", 0)], none, T0);
+    expect(view(1)).toMatchObject({ walking: true, pose: "stand" }); // not "seated" while gliding
+    vi.advanceTimersByTime(20_000);
+    expect(view(1)).toMatchObject({ walking: false, pose: "typing", pos: SEAT(0) });
+  });
+
+  it("moves to the new desk when the desk changes during work", () => {
+    stage.sync([emp(1, "working", 0)], none, T0);
+    vi.advanceTimersByTime(20_000);
+    stage.sync([emp(1, "working", 5)], none, T0);
+    vi.advanceTimersByTime(20_000);
+    expect(view(1)).toMatchObject({ pos: SEAT(5), pose: "typing" });
+  });
+
+  it("lets an employee in error stroll the lounge like anyone resting", () => {
+    stage.sync([emp(1, "error")], none, T0);
+    vi.advanceTimersByTime(60_000);
+    expect(inLounge(view(1).pos)).toBe(true);
+  });
+
+  it("walks someone who left out of the door with a goodbye, then takes them off the floor", () => {
     stage.sync([emp(1), emp(2)], none, T0);
+    vi.advanceTimersByTime(30_000);
     stage.sync([emp(2)], none, T0);
+    expect(view(1)).toMatchObject({ leaving: true, bubble: { text: "👋 그동안 고마웠어요" } });
+    vi.advanceTimersByTime(1000);
+    expect(view(1).pos).toEqual(DOOR);
+    vi.advanceTimersByTime(30_000);
     expect(stage.getSnapshot().map((a) => a.emp.id)).toEqual([2]);
+  });
+
+  it("does not let anything interrupt a goodbye", () => {
+    stage.sync([emp(1)], none, T0);
+    vi.advanceTimersByTime(30_000);
+    stage.sync([], none, T0);
+    stage.taskEnded(1, "done");
+    vi.advanceTimersByTime(REPORT_SETTLE_MS + 100);
+    expect(view(1).leaving).toBe(true);
+    expect(view(1).pos).toEqual(DOOR);
+  });
+
+  it("stops every timer on dispose", () => {
+    stage.sync([emp(1), emp(2, "working")], none, T0);
+    stage.taskEnded(2, "done");
+    stage.sync([emp(2, "working")], none, T0);
     stage.dispose();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("has resting colleagues wave at someone new, but nobody waves at the people already there", () => {
+    stage.sync([emp(1), emp(2)], none, T0);
+    expect(stage.getSnapshot().every((a) => a.bubble === undefined)).toBe(true);
+    vi.advanceTimersByTime(30_000);
+    stage.sync([emp(1), emp(2), emp(3)], none, T0);
+    vi.advanceTimersByTime(1000);
+    for (const id of [1, 2]) expect(view(id)).toMatchObject({ pose: "raising", bubble: { text: "👋" } });
+    expect(view(3).bubble).toBeUndefined();
+  });
+
+  it("sends someone whose task ended to the report box", () => {
+    stage.sync([emp(1, "working", 0)], none, T0);
+    vi.advanceTimersByTime(20_000);
+    stage.taskEnded(1, "done");
+    stage.sync([emp(1, "idle", 0)], none, T0); // the status arrives around the same time
+    vi.advanceTimersByTime(REPORT_SETTLE_MS - 1);
+    const from = view(1).pos;
+    expect(from).toEqual(SEAT(0)); // stood by the desk instead of heading off to the lounge first
+    vi.advanceTimersByTime(1);
+    expect(view(1).pos).toEqual(REPORT_SPOT);
+    vi.advanceTimersByTime(walkMs(from, REPORT_SPOT) + 10); // arrived
+    expect(view(1).bubble).toEqual({ text: "✅ 끝났어요!", tone: "done" });
+    expect(view(1).drop).toBe(1);
+    vi.advanceTimersByTime(10_000);
+    expect(inLounge(view(1).pos) || view(1).walking).toBe(true); // back to strolling
+  });
+
+  it("only shows a ✅ at the desk when the next task already started", () => {
+    stage.sync([emp(1, "working", 0)], none, T0);
+    vi.advanceTimersByTime(20_000);
+    stage.taskEnded(1, "failed"); // status stays working: the next task is running
+    vi.advanceTimersByTime(REPORT_SETTLE_MS);
+    expect(view(1)).toMatchObject({ pos: SEAT(0), pose: "typing", bubble: { text: "😥 잘 안 됐어요…" } });
   });
 
   it("does not hand out a new snapshot when nothing changed (no render loop)", () => {
