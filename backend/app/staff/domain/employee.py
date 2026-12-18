@@ -97,6 +97,7 @@ class Employee:
     desk: int
     routine: str = ""  # the default work order for this employee ("▶ 기본 업무")
     allowed_tools: list[str] = field(default_factory=list)  # "항상 허용": passed to claude as --allowedTools
+    is_lead: bool = False  # 👑 팀장: takes the office's issues and runs its meetings (one per office)
     status: Status = Status.IDLE
     session_id: Optional[str] = None  # claude session resumed between tasks
     id: Optional[int] = None
@@ -162,6 +163,12 @@ class Employee:
                 self.allow_tool(rule)
         if self.status is Status.ERROR:  # being looked after clears the error face
             self.status = Status.IDLE
+
+    def appoint_lead(self) -> None:
+        self.is_lead = True
+
+    def step_down(self) -> None:
+        self.is_lead = False
 
     def allow_tool(self, rule: str) -> None:
         """Remember an "항상 허용" rule. Adding one that is already there changes nothing."""

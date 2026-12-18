@@ -13,8 +13,8 @@ from sqlalchemy.exc import OperationalError
 from app.migrate import _config, upgrade_db
 from app.shared.infrastructure.db import Database
 
-TABLES = {"office", "employee", "task", "taskevent", "approval", "alembic_version"}
-HEAD = "0003"
+TABLES = {"office", "employee", "task", "taskevent", "approval", "issue", "meeting_note", "alembic_version"}
+HEAD = "0004"
 
 
 def head(db: Database) -> str:
@@ -91,6 +91,8 @@ def test_later_migrations_fill_defaults_for_existing_rows(tmp_path: Path):
         assert c.execute(text("select routine from employee")).scalar_one() == ""
         assert c.execute(text("select kind from task")).scalar_one() == "order"
         assert c.execute(text("select allowed_tools from employee")).scalar_one() == "[]"  # 0003
+        assert c.execute(text("select is_lead from employee")).scalar_one() == 0  # 0004
+        assert c.execute(text("select issue_id from task")).scalar_one() is None  # 0004
 
 
 def test_database_from_before_alembic_is_stamped_and_upgraded(tmp_path: Path):
@@ -217,3 +219,13 @@ def test_failed_migration_rolls_back_from_the_alembic_command_too(
     with pytest.raises(OperationalError, match="Cannot add a NOT NULL column"):
         command.upgrade(cfg, "head")
     _nothing_left_behind(db)
+
+
+def test_0004_downgrade_removes_issues_and_lead(tmp_path: Path):
+    db = Database(tmp_path)
+    upgrade_db(db.engine)
+    alembic(db, command.downgrade, "0003")
+    assert {"issue", "meeting_note"}.isdisjoint(inspect(db.engine).get_table_names())
+    assert "is_lead" not in columns(db, "employee") and "issue_id" not in columns(db, "task")
+    alembic(db, command.upgrade, "head")
+    assert "is_lead" in columns(db, "employee") and "issue_id" in columns(db, "task")

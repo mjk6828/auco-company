@@ -28,6 +28,7 @@ class EmployeeRow(SQLModel, table=True):
     desk: int = 0
     routine: str = ""
     allowed_tools: str = "[]"  # JSON list of permission rules
+    is_lead: bool = False
     status: str = "idle"
     session_id: Optional[str] = None
     created_at: datetime = Field(default_factory=utcnow)
@@ -54,6 +55,7 @@ def _to_domain(r: EmployeeRow) -> Employee:
         desk=r.desk,
         routine=r.routine,
         allowed_tools=_rules(r.allowed_tools),
+        is_lead=r.is_lead,
         status=Status(r.status),
         session_id=r.session_id,
         created_at=r.created_at,
@@ -66,6 +68,7 @@ def _write(r: EmployeeRow, e: Employee) -> None:
     r.skin, r.hair, r.hair_style, r.shirt = e.look.skin, e.look.hair, e.look.hair_style, e.look.shirt
     r.desk, r.routine, r.status, r.session_id = e.desk, e.routine, e.status.value, e.session_id
     r.allowed_tools = json.dumps(e.allowed_tools, ensure_ascii=False)
+    r.is_lead = e.is_lead
 
 
 class SqlEmployeeRepository:

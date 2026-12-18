@@ -31,6 +31,7 @@ from .staff.infrastructure.live import publish_staff_to_live
 from .staff.infrastructure.office_directory import OfficeDirectoryAdapter
 from .staff.infrastructure.repository import SqlEmployeeRepository
 from .staff.interface.router import build_router as staff_router
+from .work.application import issues as issue_cases
 from .work.application import use_cases as work
 from .work.domain.events import AgentSessionSeen, TaskFinished, TaskStarted
 from .work.domain.ports import AgentRunner
@@ -42,10 +43,12 @@ from .work.infrastructure.directories import (
     ToolAllowlistAdapter,
     WorkplaceDirectoryAdapter,
 )
+from .work.infrastructure.issues import SqlIssueRepository
 from .work.infrastructure.live import publish_work_to_live
 from .work.infrastructure.queue import AsyncioTaskQueue
 from .work.infrastructure.repository import SqlTaskRepository
 from .work.infrastructure.tokens import InMemoryRunTokens
+from .work.interface.issues import build_router as issues_router
 from .work.interface.mcp import PATH as MCP_PATH
 from .work.interface.mcp import build_mcp
 from .work.interface.router import build_router as work_router
@@ -72,6 +75,7 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
     update_employee = staff.UpdateEmployee(employee_repo, bus)
     fire = staff.FireEmployee(employee_repo, bus)
     allow_tool = staff.AllowTool(employee_repo, bus)
+    appoint_lead = staff.AppointLead(employee_repo, bus)
     track_work = staff.TrackWork(employee_repo, bus)
     dismiss_office_staff = staff.DismissOfficeStaff(fire, employee_repo)
     reset_staff = staff.ResetStaffAfterRestart(employee_repo)
@@ -106,12 +110,18 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
     list_approvals = work.ListApprovals(approval_repo)
     close_task_approvals = work.CloseTaskApprovals(approval_repo, waiter, bus)
     mcp_server, mcp_app = build_mcp(request_approval, tokens)
+    issue_repo = SqlIssueRepository(db)
+    post_issue, edit_issue = issue_cases.PostIssue(issue_repo, bus), issue_cases.EditIssue(issue_repo, bus)
+    list_issues, get_issue = issue_cases.ListIssues(issue_repo), issue_cases.GetIssue(issue_repo, task_repo)
+    close_issue = issue_cases.CloseIssue(issue_repo, task_repo, cancel, bus)
+    clear_office_issues = issue_cases.ClearOfficeIssues(issue_repo)
     recover_work = work.RecoverWork(task_repo, queue, approval_repo)
     clear_employee_work = work.ClearEmployeeWork(task_repo, queue, approval_repo)
 
     # ---------- cross-context reactions ----------
     async def _office_closed(ev: OfficeClosed) -> None:
         await dismiss_office_staff(ev.office_id)
+        clear_office_issues(ev.office_id)
 
     async def _employee_removed(ev: EmployeeRemoved) -> None:
         await clear_employee_work(ev.employee_id)
@@ -162,7 +172,7 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
     app.include_router(
         office_router(open_office, get_office, list_offices, update_office, close_office, browse_folders)
     )
-    app.include_router(staff_router(hire, update_employee, fire, list_employees))
+    app.include_router(staff_router(hire, update_employee, fire, list_employees, appoint_lead))
     app.include_router(
         work_router(
             assign,
@@ -176,9 +186,11 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
             decide_approval,
         )
     )
+    app.include_router(issues_router(post_issue, edit_issue, list_issues, get_issue, close_issue))
     app.include_router(live_router(hub))
     app.router.add_route(MCP_PATH, mcp_app, methods=["GET", "POST", "DELETE"], include_in_schema=False)
     app.state.request_approval = request_approval  # tests ask approvals directly through this
+    app.state.task_repo, app.state.queue = task_repo, queue  # tests: tasks only later steps make
     return app
 
 

@@ -28,6 +28,7 @@ class EmployeeView:
     desk: int
     routine: str
     allowed_tools: list[str]
+    is_lead: bool
     status: str
     session_id: Optional[str]
     created_at: Optional[str]
@@ -49,6 +50,7 @@ def to_view(e: Employee) -> EmployeeView:
         desk=e.desk,
         routine=e.routine,
         allowed_tools=list(e.allowed_tools),
+        is_lead=e.is_lead,
         status=e.status.value,
         session_id=e.session_id,
         created_at=iso(e.created_at),
@@ -165,6 +167,31 @@ class AllowTool:
         emp.allow_tool(rule)
         self.repo.save(emp)
         await self.bus.publish(EmployeeChanged(employee=emp))
+
+
+class AppointLead:
+    """👑 팀장 표시를 켜고 끈다. 켜면 같은 사무실의 기존 팀장은 내려온다(사무실당 한 명)."""
+
+    def __init__(self, repo: EmployeeRepository, bus: EventBus) -> None:
+        self.repo, self.bus = repo, bus
+
+    async def __call__(self, employee_id: int, lead: bool = True) -> EmployeeView:
+        emp = _load(self.repo, employee_id)
+        changed: list[Employee] = []
+        if lead:
+            for other in self.repo.list_by_office(emp.office_id):
+                if other.is_lead and other.id != emp.id:
+                    other.step_down()
+                    changed.append(other)
+            emp.appoint_lead()
+        else:
+            emp.step_down()
+        changed.append(emp)
+        for e in changed:
+            self.repo.save(e)
+        for e in changed:
+            await self.bus.publish(EmployeeChanged(employee=e))
+        return to_view(emp)
 
 
 class FireEmployee:

@@ -52,6 +52,7 @@ class Task:
     status: TaskStatus = TaskStatus.QUEUED
     result: Optional[str] = None
     cost_usd: Optional[float] = None
+    issue_id: Optional[int] = None  # part of an issue (a meeting turn, a planned task or the lead's report)
     id: Optional[int] = None
     created_at: datetime = field(default_factory=utcnow)
     started_at: Optional[datetime] = None
@@ -59,10 +60,17 @@ class Task:
     _new_logs: list[LogEntry] = field(default_factory=list, repr=False, compare=False)
 
     @classmethod
-    def assign(cls, office_id: int, employee_id: int, prompt: str, kind: TaskKind = TaskKind.ORDER) -> Task:
+    def assign(
+        cls,
+        office_id: int,
+        employee_id: int,
+        prompt: str,
+        kind: TaskKind = TaskKind.ORDER,
+        issue_id: Optional[int] = None,
+    ) -> Task:
         if not prompt.strip():
             raise Invalid("업무 내용을 입력해 주세요.")
-        return cls(office_id=office_id, employee_id=employee_id, prompt=prompt.strip(), kind=kind)
+        return cls(office_id=office_id, employee_id=employee_id, prompt=prompt.strip(), kind=kind, issue_id=issue_id)
 
     @property
     def is_active(self) -> bool:
