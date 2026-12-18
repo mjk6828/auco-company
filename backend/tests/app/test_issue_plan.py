@@ -33,6 +33,13 @@ def approve(api: Api, issue_id: int, status: int = 200) -> dict:
     return api.call("POST", f"/api/issues/{issue_id}/plan/approve", status, json={"plan_key": key})
 
 
+def revise(api: Api, issue_id: int, plan: dict[str, Any], status: int = 200) -> dict:
+    """✏️ 저장 the way the screen does it: edits on top of the plan it shows."""
+    issue = detail(api, issue_id)["issue"]
+    key = issue["plan"]["key"] if issue["plan"] else ""
+    return api.call("PUT", f"/api/issues/{issue_id}/plan", status, json={**plan, "plan_key": key})
+
+
 def planned(api: Api, plan: dict[str, Any] | Callable[[list[dict]], dict[str, Any]], n: int = 2):  # type: ignore[no-untyped-def]
     office, lead, members = team(api, n)
     raw = plan(members) if callable(plan) else plan
@@ -97,14 +104,14 @@ def test_a_failed_item_skips_what_comes_after_it_and_is_reported(api: Api):
 def test_the_owner_edits_the_plan_before_approving(api: Api):
     office, lead, (tori, momo), i = planned(api, lambda m: plan_for(m[0]["id"], m[1]["id"]))
     edited = {"summary": "모모 혼자", "tasks": [{"assignee_id": momo["id"], "prompt": "고친 일", "after": []}]}
-    view = api.call("PUT", f"/api/issues/{i['id']}/plan", json=edited)
+    view = revise(api, i["id"], edited)
     assert view["plan"]["tasks"] == [{"assignee_id": momo["id"], "prompt": "고친 일", "after": []}]
     bad = {"tasks": [{"assignee_id": 999, "prompt": "x", "after": []}]}
-    assert api.call("PUT", f"/api/issues/{i['id']}/plan", 400, json=bad)["detail"]
+    assert revise(api, i["id"], bad, 400)["detail"]
     approve(api, i["id"])
     wait_issue(api, i["id"], "review")
     assert [r.prompt for r in api.runner.requests if not r.talk_only][0] == "고친 일"
-    api.call("PUT", f"/api/issues/{i['id']}/plan", 409, json=edited)  # only while waiting for approval
+    revise(api, i["id"], edited, 409)  # only while waiting for approval
 
 
 def test_approving_a_plan_whose_assignee_left_is_refused(api: Api):
@@ -282,8 +289,12 @@ def test_a_plan_changed_since_the_owner_saw_it_is_not_run(api: Api):
     office, lead, (tori, momo), i = planned(api, lambda m: plan_for(m[0]["id"], m[1]["id"]))
     seen = detail(api, i["id"])["issue"]["plan"]
     edited = {"summary": "다른 탭에서 고침", "tasks": [{"assignee_id": tori["id"], "prompt": "고친 일", "after": []}]}
-    changed = api.call("PUT", f"/api/issues/{i['id']}/plan", json=edited)
+    changed = revise(api, i["id"], edited)  # another tab
     assert changed["plan"]["key"] != seen["key"]
+    mine = {"summary": "이 탭에서 고침", "tasks": [{"assignee_id": momo["id"], "prompt": "내 일", "after": []}]}
+    stale = {**mine, "plan_key": seen["key"]}  # edits made on the plan seen before the other tab's
+    assert "바뀌었어요" in api.call("PUT", f"/api/issues/{i['id']}/plan", 409, json=stale)["detail"]
+    assert detail(api, i["id"])["issue"]["plan"]["key"] == changed["plan"]["key"]  # not overwritten
 
     refused = api.call("POST", f"/api/issues/{i['id']}/plan/approve", 409, json={"plan_key": seen["key"]})
     assert "바뀌었어요" in refused["detail"]

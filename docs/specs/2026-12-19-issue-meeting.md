@@ -142,7 +142,7 @@ open → meeting → planned → in_progress → reporting → review → done
 - `POST /api/offices/{id}/issues`, `GET /api/offices/{id}/issues?status=`, `PATCH /api/issues/{id}`(제목·설명·우선순위, `open`일 때만)
 - `POST /api/issues/{id}/start` `{rounds}` → 팀장 없음 400, 이미 진행 중 409
 - `GET /api/issues/{id}` → 이슈와 회의록, 연결된 업무 요약
-- `PUT /api/issues/{id}/plan` `{tasks}` → 사용자가 고친 계획(검증)
+- `PUT /api/issues/{id}/plan` `{summary, tasks, plan_key}` → 사용자가 고친 계획(검증, `plan_key`는 고치기 시작한 계획의 키)
 - `POST /api/issues/{id}/plan/approve` `{plan_key}`(본 계획의 `plan.key`), `POST /api/issues/{id}/rethink` `{note}`, `POST /api/issues/{id}/done`, `POST /api/issues/{id}/close`
 - `POST /api/employees/{id}/lead` → 팀장 지정
 - WebSocket: `issue`(이슈 뷰), `meeting_note`(새 발언). 프론트 새 feature `issues`가 소유한다.
@@ -180,6 +180,8 @@ open → meeting → planned → in_progress → reporting → review → done
 - **후속 수정(2026-12-19):**
   - ▶ 진행은 사용자가 본 계획만 실행한다. 이슈 응답의 `plan.key`(계획 내용의 해시)를 `POST /plan/approve` `{plan_key}`로 돌려보내고, 그사이 계획이 바뀌었으면(다시 회의, 다른 탭에서 고침) 409로 거절한다. 계획 카드는 서버의 계획이 바뀌었을 때 손대지 않은 상태면 그것으로 바꿔 보여준다(자기가 저장한 뒤 실시간 알림이 오기 전에 옛 계획으로 되돌아가지 않게, 바뀐 순간에만 맞춘다).
   - 고친 계획을 저장한 뒤 ▶ 진행이 실패해도, 저장된 계획을 바로 보드에 알린다(`onChanged`).
+  - ✏️ 저장(`PUT /plan`)도 고치기 시작한 계획의 `plan_key`를 받는다. 그사이 다른 곳에서 계획이 바뀌었으면 409로 거절해 덮어쓰지 않는다. 카드는 409를 받으면 고치던 내용을 버리고 지금 계획을 다시 보여주며 그 이유를 적는다. 저장하는 동안에는 입력을 잠근다(그때 고친 내용이 저장된 계획에 덮여 사라지지 않게). (리뷰 반영)
+  - 브라우저 확인: 고치던 중 다른 곳에서 계획이 바뀐 뒤 ▶ 진행 → 저장 409, 진행 요청 없음, 서버 계획 그대로, 카드가 바뀐 계획을 보여줌 → 다시 ▶ 진행하면 그 계획이 실행됨. 저장 중 입력 잠김 확인.
   - 브라우저 확인(실제 haiku 회의 1번): 고친 계획 저장 → 진행 실패(요청 가로채기)에도 고친 내용 유지·다시 열어도 유지, 진행은 새 키로 감. 다른 곳에서 계획을 바꾸면 카드가 바뀐 계획을 보여주고 진행은 그 키로 감.
   - 이슈 상세는 가장 최근 불러오기를 시작한 뒤 실시간으로 들은 회의 발언을 따로 모아 두었다가, 불러온 회의록에 합친다. 불러오는 동안(처음 열 때 포함) 도착한 발언이 빠지지 않는다. 서버는 발언을 저장한 뒤 알리므로, 불러오기를 시작하기 전에 들은 것은 응답에 이미 들어 있다.
 

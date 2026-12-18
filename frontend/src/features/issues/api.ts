@@ -11,7 +11,12 @@ export const issuesApi = {
   /** 📋 이슈 처리: the lead opens a meeting. */
   start: (id: number, rounds: number) => req<Issue>(`/api/issues/${id}/start`, { method: "POST", body: json({ rounds }) }),
   rethink: (id: number, note: string) => req<Issue>(`/api/issues/${id}/rethink`, { method: "POST", body: json({ note }) }),
-  revisePlan: (id: number, plan: Plan) => req<Issue>(`/api/issues/${id}/plan`, { method: "PUT", body: json(plan) }),
+  /** ✏️ 저장: `plan` is the edited one, `baseKey` the `key` of the plan the edits started from. */
+  revisePlan: (id: number, plan: Plan, baseKey: string) =>
+    req<Issue>(`/api/issues/${id}/plan`, {
+      method: "PUT",
+      body: json({ summary: plan.summary, tasks: plan.tasks, plan_key: baseKey }),
+    }),
   /** ▶ 진행 the plan the owner saw (`planKey` = that plan's `key`). */
   approve: (id: number, planKey: string) =>
     req<Issue>(`/api/issues/${id}/plan/approve`, { method: "POST", body: json({ plan_key: planKey }) }),

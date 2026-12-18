@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { ApiError } from "@/shared/api";
 import type { Employee } from "@/features/staff";
 import type { Task } from "@/features/work";
 import { issuesApi } from "../api";
@@ -58,7 +59,7 @@ export function PlanCard({
     try {
       let key = seenKey;
       if (dirty) {
-        const saved = await issuesApi.revisePlan(issue.id, draft);
+        const saved = await issuesApi.revisePlan(issue.id, draft, seenKey);
         key = saved.plan!.key;
         setSeenKey(key);
         setDirty(false);
@@ -66,7 +67,15 @@ export function PlanCard({
       }
       if (approve) onChanged(await issuesApi.approve(issue.id, key));
     } catch (err) {
-      setError((err as Error).message);
+      if (err instanceof ApiError && err.status === 409 && issue.plan) {
+        // the plan changed under these edits: show the current one rather than run or save over it
+        setDraft(issue.plan);
+        setSeenKey(issue.plan.key);
+        setDirty(false);
+        setError(`${err.message} 지금 계획을 다시 보여드려요.`);
+      } else {
+        setError((err as Error).message);
+      }
     } finally {
       setBusy(false);
     }
@@ -77,80 +86,83 @@ export function PlanCard({
     <section className="space-y-2">
       <h4 className="font-display text-sm">📋 업무 계획 {editing && <span className="text-xs text-[#d0603a]">— 확인해 주세요</span>}</h4>
       {plan.summary && <p className="whitespace-pre-wrap break-words rounded-2xl bg-[#fff8ea] p-2.5 text-sm">{plan.summary}</p>}
-      <ol className="space-y-2">
-        {plan.tasks.map((t, i) => {
-          const state = progress[i];
-          const task = tasks.find((x) => x.id === taskIds[i]);
-          return (
-            <li key={i} className="rounded-2xl border-2 border-line bg-white p-2.5">
-              <div className="flex items-center gap-2 text-sm">
-                <span className="font-display">{i + 1}.</span>
-                {editing ? (
-                  <select
-                    className="input !w-auto !py-0.5 text-sm"
-                    aria-label={`${i + 1}번 담당자`}
-                    value={t.assignee_id}
-                    onChange={(e) =>
-                      change({ ...draft, tasks: draft.tasks.map((x, j) => (j === i ? { ...x, assignee_id: Number(e.target.value) } : x)) })
-                    }
-                  >
-                    {!names.has(t.assignee_id) && <option value={t.assignee_id}>(나간 직원)</option>}
-                    {employees.map((e) => (
-                      <option key={e.id} value={e.id}>{e.is_lead ? "👑 " : ""}{e.name}</option>
-                    ))}
-                  </select>
-                ) : (
-                  <span className="font-bold">{names.get(t.assignee_id) ?? "(나간 직원)"}</span>
-                )}
-                {!editing && state && <span className={`ml-auto text-xs ${ITEM_STATE[state].cls}`}>{ITEM_STATE[state].label}</span>}
-                {editing && draft.tasks.length > 1 && (
-                  <button className="ml-auto text-xs text-ink-soft hover:text-red-500" onClick={() => change(removeItem(draft, i))}>
-                    빼기
-                  </button>
-                )}
-              </div>
-              {editing ? (
-                <textarea
-                  className="input mt-1.5 min-h-20 text-sm"
-                  aria-label={`${i + 1}번 업무 내용`}
-                  value={t.prompt}
-                  maxLength={MAX_PLAN_PROMPT}
-                  onChange={(e) =>
-                    change({ ...draft, tasks: draft.tasks.map((x, j) => (j === i ? { ...x, prompt: e.target.value } : x)) })
-                  }
-                />
-              ) : (
-                <p className="mt-1 line-clamp-4 whitespace-pre-wrap break-words text-sm text-ink-soft" title={t.prompt}>{t.prompt}</p>
-              )}
-              {i > 0 && (
-                <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[11px]">
-                  <span className="text-ink-soft">먼저 끝나야 할 업무:</span>
-                  {editing
-                    ? Array.from({ length: i }, (_, b) => (
-                        <button
-                          key={b}
-                          className={`rounded-full border px-1.5 ${t.after.includes(b) ? "border-brand bg-[#fff1ec]" : "border-line"}`}
-                          aria-pressed={t.after.includes(b)}
-                          onClick={() => change(toggleAfter(draft, i, b))}
-                        >
-                          {b + 1}번
-                        </button>
-                      ))
-                    : t.after.length > 0
-                      ? t.after.map((b) => <span key={b} className="rounded-full border border-line px-1.5">{b + 1}번</span>)
-                      : <span className="text-ink-soft">없음</span>}
+      {/* locked while saving: an edit made then would be lost under the saved plan */}
+      <fieldset disabled={busy} className="m-0 min-w-0 border-0 p-0">
+        <ol className="space-y-2">
+          {plan.tasks.map((t, i) => {
+            const state = progress[i];
+            const task = tasks.find((x) => x.id === taskIds[i]);
+            return (
+              <li key={i} className="rounded-2xl border-2 border-line bg-white p-2.5">
+                <div className="flex items-center gap-2 text-sm">
+                  <span className="font-display">{i + 1}.</span>
+                  {editing ? (
+                    <select
+                      className="input !w-auto !py-0.5 text-sm"
+                      aria-label={`${i + 1}번 담당자`}
+                      value={t.assignee_id}
+                      onChange={(e) =>
+                        change({ ...draft, tasks: draft.tasks.map((x, j) => (j === i ? { ...x, assignee_id: Number(e.target.value) } : x)) })
+                      }
+                    >
+                      {!names.has(t.assignee_id) && <option value={t.assignee_id}>(나간 직원)</option>}
+                      {employees.map((e) => (
+                        <option key={e.id} value={e.id}>{e.is_lead ? "👑 " : ""}{e.name}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="font-bold">{names.get(t.assignee_id) ?? "(나간 직원)"}</span>
+                  )}
+                  {!editing && state && <span className={`ml-auto text-xs ${ITEM_STATE[state].cls}`}>{ITEM_STATE[state].label}</span>}
+                  {editing && draft.tasks.length > 1 && (
+                    <button className="ml-auto text-xs text-ink-soft hover:text-red-500" onClick={() => change(removeItem(draft, i))}>
+                      빼기
+                    </button>
+                  )}
                 </div>
-              )}
-              {task?.result && !editing && (
-                <details className="mt-1.5 text-xs">
-                  <summary className="cursor-pointer text-ink-soft">결과 보기</summary>
-                  <p className="mt-1 whitespace-pre-wrap break-words">{task.result}</p>
-                </details>
-              )}
-            </li>
-          );
-        })}
-      </ol>
+                {editing ? (
+                  <textarea
+                    className="input mt-1.5 min-h-20 text-sm"
+                    aria-label={`${i + 1}번 업무 내용`}
+                    value={t.prompt}
+                    maxLength={MAX_PLAN_PROMPT}
+                    onChange={(e) =>
+                      change({ ...draft, tasks: draft.tasks.map((x, j) => (j === i ? { ...x, prompt: e.target.value } : x)) })
+                    }
+                  />
+                ) : (
+                  <p className="mt-1 line-clamp-4 whitespace-pre-wrap break-words text-sm text-ink-soft" title={t.prompt}>{t.prompt}</p>
+                )}
+                {i > 0 && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[11px]">
+                    <span className="text-ink-soft">먼저 끝나야 할 업무:</span>
+                    {editing
+                      ? Array.from({ length: i }, (_, b) => (
+                          <button
+                            key={b}
+                            className={`rounded-full border px-1.5 ${t.after.includes(b) ? "border-brand bg-[#fff1ec]" : "border-line"}`}
+                            aria-pressed={t.after.includes(b)}
+                            onClick={() => change(toggleAfter(draft, i, b))}
+                          >
+                            {b + 1}번
+                          </button>
+                        ))
+                      : t.after.length > 0
+                        ? t.after.map((b) => <span key={b} className="rounded-full border border-line px-1.5">{b + 1}번</span>)
+                        : <span className="text-ink-soft">없음</span>}
+                  </div>
+                )}
+                {task?.result && !editing && (
+                  <details className="mt-1.5 text-xs">
+                    <summary className="cursor-pointer text-ink-soft">결과 보기</summary>
+                    <p className="mt-1 whitespace-pre-wrap break-words">{task.result}</p>
+                  </details>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      </fieldset>
       {editing && (
         <div className="space-y-1.5">
           {(problem || error) && <p className="text-sm text-red-500">{problem ?? error}</p>}
