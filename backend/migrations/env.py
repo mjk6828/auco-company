@@ -8,8 +8,9 @@ from logging.config import fileConfig
 from alembic import context
 from sqlmodel import SQLModel
 
+from app.migrate import migration_engine
 from app.settings import Settings
-from app.shared.infrastructure.db import Database
+from app.shared.infrastructure.db import DB_FILE
 from app.tables import import_all_tables
 
 config = context.config
@@ -21,7 +22,10 @@ target_metadata = SQLModel.metadata
 
 
 def _engine():  # type: ignore[no-untyped-def]
-    return Database(Settings.from_env().data_dir).engine
+    # the same all-or-nothing transaction the app uses at startup (see app.migrate.migration_engine)
+    data_dir = Settings.from_env().data_dir
+    data_dir.mkdir(parents=True, exist_ok=True)
+    return migration_engine(f"sqlite:///{data_dir / DB_FILE}")
 
 
 def run_migrations_offline() -> None:
@@ -30,6 +34,7 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         render_as_batch=True,  # SQLite can't ALTER most things in place
+        transactional_ddl=True,  # wrap the --sql script in BEGIN/COMMIT, all or nothing like online runs
         dialect_opts={"paramstyle": "named"},
     )
     with context.begin_transaction():
@@ -41,12 +46,21 @@ def run_migrations_online() -> None:
     if connection is not None:  # called from the app at startup
         _run(connection)
         return
-    with _engine().connect() as conn:
-        _run(conn)
+    engine = _engine()
+    try:
+        with engine.connect() as conn:
+            _run(conn)
+    finally:
+        engine.dispose()
 
 
 def _run(connection) -> None:  # type: ignore[no-untyped-def]
-    context.configure(connection=connection, target_metadata=target_metadata, render_as_batch=True)
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        render_as_batch=True,
+        transactional_ddl=True,  # the whole run in one transaction (SQLite can, once BEGIN is ours)
+    )
     with context.begin_transaction():
         context.run_migrations()
 
