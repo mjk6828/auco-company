@@ -8,6 +8,7 @@ from logging.config import fileConfig
 from alembic import context
 from sqlmodel import SQLModel
 
+from app.migrate import migration_engine
 from app.settings import Settings
 from app.shared.infrastructure.db import Database
 from app.tables import import_all_tables
@@ -21,7 +22,8 @@ target_metadata = SQLModel.metadata
 
 
 def _engine():  # type: ignore[no-untyped-def]
-    return Database(Settings.from_env().data_dir).engine
+    # the same all-or-nothing transaction the app uses at startup (see app.migrate.migration_engine)
+    return migration_engine(Database(Settings.from_env().data_dir).engine.url)
 
 
 def run_migrations_offline() -> None:
@@ -46,7 +48,12 @@ def run_migrations_online() -> None:
 
 
 def _run(connection) -> None:  # type: ignore[no-untyped-def]
-    context.configure(connection=connection, target_metadata=target_metadata, render_as_batch=True)
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        render_as_batch=True,
+        transactional_ddl=True,  # the whole run in one transaction (SQLite can, once BEGIN is ours)
+    )
     with context.begin_transaction():
         context.run_migrations()
 

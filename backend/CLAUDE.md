@@ -14,7 +14,7 @@
 - 테스트: `.venv/bin/pytest -q` (루트에서 `make test`). 바꾸기 전과 후에 돌리고, 결과 줄(`N passed`)을 그대로 적는다.
   - `tests/domain/`: 도메인 단위 테스트(DB 없음).
   - `tests/app/`: `create_app(Settings(data_dir=임시), runner=FakeRunner())`로 앱 전체를 임시 SQLite에서 돌리는 시나리오 테스트. 유스케이스와 컨텍스트 간 반응을 실제 배선 그대로 시험한다.
-  - `tests/adapters/`: 인프라 어댑터를 실제로 돌린다. `ClaudeCliRunner`는 `tests/fake_claude.py`(가짜 `claude` 실행 파일, `FAKE_CLAUDE_SCENARIO`로 성공·오류 결과·비정상 종료·세션 없음·느린 작업 선택, `FAKE_CLAUDE_RECORD`로 받은 argv·stdin·cwd·env 기록)를 subprocess로 실행한다. 마이그레이션(새 DB, 기존 행 기본값, Alembic 전 DB 스탬프, downgrade·upgrade, check), 폴더 탐색도 여기서 시험한다.
+  - `tests/adapters/`: 인프라 어댑터를 실제로 돌린다. `ClaudeCliRunner`는 `tests/fake_claude.py`(가짜 `claude` 실행 파일, `FAKE_CLAUDE_SCENARIO`로 성공·오류 결과·비정상 종료·세션 없음·느린 작업 선택, `FAKE_CLAUDE_RECORD`로 받은 argv·stdin·cwd·env 기록)를 subprocess로 실행한다. 마이그레이션(새 DB, 기존 행 기본값, 중간 실패 시 전체 되돌리기, Alembic 전 DB 스탬프, downgrade·upgrade, check), 폴더 탐색도 여기서 시험한다.
   - stream-json 해석(`claude_cli.py`)을 바꾸면 `fake_claude.py`에 그 모양의 메시지를 더하고 테스트를 같이 고친다. 마이그레이션을 더하면 `test_migrations.py`의 head 리비전과 기본값 테스트를 갱신한다.
   - `tests/fakes.py`의 `FakeRunner`가 claude를 대신한다(`hold=True`로 붙잡아 취소·대기열 시험, `lost_sessions`, `outcome`으로 결과 지정). 붙잡은 실행을 풀 때는 `api.release()`(앱의 이벤트 루프에서 실행)를 쓴다.
   - `tests/conftest.py`는 import 전에 `AUTOCO_DATA_DIR`를 임시 폴더로, `AUTOCO_CLAUDE_BIN`을 없는 경로로 바꾼다. 테스트가 실제 `data/`나 실제 claude에 닿지 않게 하기 위해서다.
@@ -87,5 +87,6 @@ migrations/                    Alembic env.py와 versions/000N_*.py
 - SQLite는 ALTER가 제한적이라 `render_as_batch=True`로 생성된다(batch 모드). autogenerate가 놓치는 것(이름 바꾸기, 데이터 옮기기, 서버 기본값)은 손으로 쓴다. NOT NULL 컬럼을 더할 때는 기존 행을 위한 `server_default`를 준다.
 - 마이그레이션 파일은 그 시점의 스키마만 다룬다. 앱 코드(도메인·저장소)를 import하지 않는다. 데이터 이전이 필요하면 `op.execute`나 `sa.table`로 쓴다.
 - 새 마이그레이션은 `upgrade` → `downgrade base` → `upgrade head` → `alembic check` 순서로 임시 DB에서 확인한다. 실제 `data/` DB로 시험하지 않는다.
+- 마이그레이션 실행은 **전부 되거나 전부 안 된다.** 파이썬 sqlite3는 CREATE/ALTER를 혼자 커밋하므로, 마이그레이션 전용 엔진(`app/migrate.py`의 `migration_engine`: 자동 트랜잭션 끄고 BEGIN을 직접)으로 한 트랜잭션에서 돌린다. 앱 시작과 `alembic` 명령 둘 다 이 엔진을 쓴다. 중간에 실패해도 반쯤 만든 테이블이 남지 않는다(`test_failed_migration_rolls_back_completely`).
 - Alembic 도입 전(`create_all`) DB는 시작할 때 자동으로 `0001`로 stamp된다(`app/migrate.py`의 `BASELINE`). `0001`의 내용은 바꾸지 않는다.
 - `data/`와 `.venv/`는 커밋하지 않는다.

@@ -124,3 +124,70 @@ def test_0003_downgrade_removes_approvals_and_allowed_tools(tmp_path: Path):
     assert "allowed_tools" not in columns(db, "employee")
     alembic(db, command.upgrade, "head")
     assert "approval" in inspect(db.engine).get_table_names() and "allowed_tools" in columns(db, "employee")
+
+
+# ---------- a migration that fails halfway must leave nothing behind ----------
+
+BROKEN = '''"""broken on purpose: creates a table, then fails (like 0003 once did on a real DB)"""
+from alembic import op
+import sqlalchemy as sa
+
+revision = "9999"
+down_revision = "{head}"
+branch_labels = None
+depends_on = None
+
+
+def upgrade() -> None:
+    op.create_table("half_done", sa.Column("id", sa.Integer(), primary_key=True))
+    with op.batch_alter_table("employee") as batch_op:
+        batch_op.add_column(sa.Column("must_have", sa.String(), nullable=False))  # no default: existing rows fail
+
+
+def downgrade() -> None:
+    op.drop_table("half_done")
+'''
+
+
+@pytest.fixture
+def broken_migrations(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The real migrations plus one that fails halfway, in a scratch copy (never in the repo's versions/)."""
+    import shutil
+
+    import app.migrate as migrate
+
+    scripts = tmp_path / "migrations"
+    shutil.copytree(migrate.BACKEND_DIR / "migrations", scripts, ignore=shutil.ignore_patterns("__pycache__"))
+    (scripts / "versions" / "9999_broken.py").write_text(BROKEN.replace("{head}", HEAD))
+    real_config = migrate._config
+
+    def config():  # type: ignore[no-untyped-def]
+        cfg = real_config()
+        cfg.set_main_option("script_location", str(scripts))
+        return cfg
+
+    monkeypatch.setattr(migrate, "_config", config)
+    return scripts
+
+
+def test_failed_migration_rolls_back_completely(tmp_path: Path, broken_migrations: Path):
+    db = Database(tmp_path / "d")
+    alembic(db, command.upgrade, HEAD)
+    with db.engine.begin() as c:
+        c.execute(
+            text("insert into office (name, workdir, theme, created_at) values ('팀', '/tmp', 'mint', '2026-01-01')")
+        )
+        c.execute(
+            text(
+                "insert into employee (office_id, name, role, persona, model, permission_mode, skin, hair, hair_style,"
+                " shirt, desk, status, created_at) values (1, '토리', 'QA', '', 'haiku', 'acceptEdits', '#FFFFFF',"
+                " '#000000', 0, '#7CC6FE', 0, 'idle', '2026-01-01')"
+            )
+        )
+    with pytest.raises(Exception):  # noqa: B017 (whatever SQLite raises: the point is what is left afterwards)
+        upgrade_db(db.engine)
+    assert head(db) == HEAD  # still at the last good revision
+    assert "half_done" not in inspect(db.engine).get_table_names()  # the CREATE TABLE was rolled back too
+    assert "must_have" not in columns(db, "employee")
+    with db.engine.connect() as c:
+        assert c.execute(text("select name from employee")).scalar_one() == "토리"  # data untouched
