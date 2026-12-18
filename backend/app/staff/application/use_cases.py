@@ -27,6 +27,7 @@ class EmployeeView:
     shirt: str
     desk: int
     routine: str
+    allowed_tools: list[str]
     status: str
     session_id: Optional[str]
     created_at: Optional[str]
@@ -47,6 +48,7 @@ def to_view(e: Employee) -> EmployeeView:
         shirt=e.look.shirt,
         desk=e.desk,
         routine=e.routine,
+        allowed_tools=list(e.allowed_tools),
         status=e.status.value,
         session_id=e.session_id,
         created_at=iso(e.created_at),
@@ -80,6 +82,7 @@ class ProfilePatch:
     shirt: Optional[str] = None
     desk: Optional[int] = None
     routine: Optional[str] = None
+    allowed_tools: Optional[list[str]] = None
 
 
 def _load(repo: EmployeeRepository, employee_id: int) -> Employee:
@@ -136,6 +139,7 @@ class UpdateEmployee:
             permission_mode=PermissionMode.parse(p.permission_mode) if p.permission_mode is not None else None,
             look=look,
             routine=p.routine,
+            allowed_tools=p.allowed_tools,
         )
         if p.desk is not None and p.desk != emp.desk:
             others = {e.desk for e in self.repo.list_by_office(emp.office_id) if e.id != emp.id}
@@ -143,6 +147,24 @@ class UpdateEmployee:
         self.repo.save(emp)
         await self.bus.publish(EmployeeChanged(employee=emp))
         return to_view(emp)
+
+
+class AllowTool:
+    """ "이 명령은 항상 허용": the work context calls this when the owner approves with remember."""
+
+    def __init__(self, repo: EmployeeRepository, bus: EventBus) -> None:
+        self.repo, self.bus = repo, bus
+
+    def check(self, employee_id: int, rule: str) -> None:
+        """Would `rule` be accepted? Raises the same errors as the call, changes nothing."""
+        emp = _load(self.repo, employee_id)
+        emp.allow_tool(rule)
+
+    async def __call__(self, employee_id: int, rule: str) -> None:
+        emp = _load(self.repo, employee_id)
+        emp.allow_tool(rule)
+        self.repo.save(emp)
+        await self.bus.publish(EmployeeChanged(employee=emp))
 
 
 class FireEmployee:

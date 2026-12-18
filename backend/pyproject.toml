@@ -8,6 +8,7 @@ dependencies = [
     "uvicorn[standard]>=0.32",
     "sqlmodel>=0.0.22",
     "alembic>=1.14",
+    "mcp==2.3.0",  # pinned: the /mcp approval endpoint; its API changed a lot between majors
 ]
 
 [project.optional-dependencies]

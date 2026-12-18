@@ -1,6 +1,17 @@
 export { workApi } from "./api";
+export { ApprovalCard } from "./components/ApprovalCard";
 export { TaskCard } from "./components/TaskCard";
+export { useApprovals } from "./hooks/useApprovals";
 export { useEmployeeTasks } from "./hooks/useEmployeeTasks";
 export { type Bubble, bubbleFromEvent } from "./model/display";
 export { activeRoutine } from "./model/routine";
-export type { MorningResult, Task, TaskEvent, TaskKind, TaskStatus, WorkLiveMessage } from "./types";
+export type {
+  Approval,
+  ApprovalStatus,
+  MorningResult,
+  Task,
+  TaskEvent,
+  TaskKind,
+  TaskStatus,
+  WorkLiveMessage,
+} from "./types";

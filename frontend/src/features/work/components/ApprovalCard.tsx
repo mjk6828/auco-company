@@ -1,0 +1,137 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { ApiError } from "@/shared/api";
+import { workApi } from "../api";
+import { formatLeft, isClipped, revealHidden, riskHints, secondsLeft, toolLabel } from "../model/approval";
+import type { Approval } from "../types";
+
+function useNow(ms: number) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), ms);
+    return () => clearInterval(t);
+  }, [ms]);
+  return now;
+}
+
+/**
+ * "❗ 승인 요청": what the employee wants to run, and allow / deny / always allow.
+ * Everything shown comes from the agent: text only, never HTML.
+ */
+export function ApprovalCard({
+  approval,
+  name,
+  workdir,
+  onDecided,
+}: {
+  approval: Approval;
+  /** Employee name, for the heading. */
+  name: string;
+  /** The office folder, to tell paths inside it from paths outside. */
+  workdir?: string;
+  /** Decided here, or found already closed (404/409): take the card away. */
+  onDecided: (id: number) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const now = useNow(1000);
+  const left = secondsLeft(approval, now);
+  const expired = left === 0;
+  const hints = riskHints(approval, workdir);
+  const shown = revealHidden(approval.detail || approval.summary);
+  const rule = approval.rule ? revealHidden(approval.rule).text : null;
+
+  async function decide(allow: boolean, remember = false) {
+    setBusy(true);
+    setError(null);
+    try {
+      await workApi.decide(approval.id, allow, remember);
+      onDecided(approval.id);
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 404 || err.status === 409)) {
+        onDecided(approval.id); // already answered, expired or the task ended: nothing left to decide
+        return;
+      }
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section
+      className="ask-in rounded-2xl border-2 border-[#ffd36e] bg-[#fffaf0] p-3 shadow-[0_3px_0_#f5d48a]"
+      aria-label={`${name}의 승인 요청`}
+    >
+      <div className="flex items-center gap-2">
+        <span className="text-lg" aria-hidden>🙋</span>
+        <div className="min-w-0 flex-1">
+          <div className="font-display text-sm">
+            {name}의 질문 · {toolLabel(approval.tool)}
+          </div>
+          <div className="text-[11px] text-ink-soft">
+            {left === null
+              ? "⏳ 답하지 않으면 잠시 뒤 자동으로 거절돼요"
+              : left > 0
+                ? `⏳ ${formatLeft(left)} 안에 답하지 않으면 자동으로 거절돼요`
+                : "⏳ 시간이 지나 자동으로 거절되는 중이에요"}
+          </div>
+        </div>
+      </div>
+
+      {/* always scrollable: nothing of the command may be out of reach when deciding */}
+      <pre
+        tabIndex={0}
+        aria-label="실행하려는 내용"
+        className={`mt-2 overflow-y-auto whitespace-pre-wrap break-all rounded-xl bg-[#3d3a4b] px-3 py-2 font-mono text-xs leading-relaxed text-[#f6f3ff] ${
+          showAll ? "max-h-96" : "max-h-40"
+        }`}
+      >
+        {shown.text}
+      </pre>
+      <div className="mt-1 flex items-center gap-2 text-[11px] text-ink-soft">
+        <button type="button" className="underline" onClick={() => setShowAll((v) => !v)}>
+          {showAll ? "작게 보기" : "크게 보기"}
+        </button>
+        {isClipped(approval.detail) && <span>✂️ 너무 길어 앞부분만 보여요. 잘 모르겠으면 거절해 주세요.</span>}
+      </div>
+      {shown.hidden && (
+        <p className="mt-1 rounded-xl bg-[#ffeaea] px-3 py-1.5 text-xs text-[#d14b4b]">
+          ⚠️ 화면에 안 보이는 문자가 들어 있어요(⟨U+…⟩로 표시). 보이는 것과 실제 실행이 다를 수 있어요.
+        </p>
+      )}
+
+      {hints.length > 0 && (
+        <ul className="mt-2 space-y-0.5 rounded-xl bg-[#fff0e6] px-3 py-1.5 text-xs text-[#b5542b]">
+          {hints.map((h) => (
+            <li key={h}>{h}</li>
+          ))}
+        </ul>
+      )}
+
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" className="btn btn-primary flex-1 !py-1.5 !text-sm" disabled={busy || expired} onClick={() => decide(true)}>
+          ✅ 허용
+        </button>
+        <button type="button" className="btn btn-ghost flex-1 !py-1.5 !text-sm" disabled={busy || expired} onClick={() => decide(false)}>
+          🚫 거절
+        </button>
+      </div>
+      {approval.can_remember && rule && !shown.hidden ? (
+        <button
+          type="button"
+          className="mt-2 w-full rounded-xl border-2 border-dashed border-[#f5d48a] px-2 py-1.5 text-left text-xs text-ink-soft hover:border-brand disabled:opacity-50"
+          disabled={busy || expired}
+          onClick={() => decide(true, true)}
+          title="다음부터 이 직원은 똑같은 것을 묻지 않고 바로 해요. 정보 수정에서 지울 수 있어요."
+        >
+          📌 허용하고 다음부터 묻지 않기: <span className="break-all font-mono">{rule}</span>
+        </button>
+      ) : (
+        <p className="mt-2 text-[11px] text-ink-soft">이 요청은 한 번씩만 허용할 수 있어요.</p>
+      )}
+      {error && <p className="mt-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-600">{error}</p>}
+    </section>
+  );
+}

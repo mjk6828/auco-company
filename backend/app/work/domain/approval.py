@@ -1,0 +1,212 @@
+"""Approval requests: an employee asks the owner before running a tool that needs permission."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from enum import Enum
+from typing import Any, Optional
+from urllib.parse import urlparse
+
+from ...shared.domain import Conflict, Invalid, utcnow
+
+MAX_DETAIL = 4000
+MAX_PER_TASK = 30  # one run asking more than this is stuck in a loop: refuse the rest
+RETRY_WINDOW = timedelta(minutes=5)  # same request refused this recently → refuse again without asking
+
+DENIED_MESSAGE = "사용자가 거절했어요. 다른 방법을 찾거나, 할 수 없으면 그렇게 보고해 주세요."
+EXPIRED_MESSAGE = "사용자가 제때 응답하지 않아 거절됐어요. 다른 방법을 찾거나 보고해 주세요."
+CANCELLED_MESSAGE = "업무가 끝나거나 취소되어 승인 요청이 닫혔어요."
+REPEAT_MESSAGE = "방금 거절된 것과 같은 요청이에요. 같은 일을 다시 시도하지 말고 다른 방법을 찾거나 보고해 주세요."
+TOO_MANY_MESSAGE = "이 업무에서 승인 요청이 너무 많아요. 지금까지 한 일을 보고해 주세요."
+
+# "Always allow" is only offered when the saved rule can match nothing broader than the one command the owner saw.
+# It is an exact-match rule, so the bar is: no claude rule syntax, no shell plumbing, nothing destructive.
+# These commands can still be approved once.
+_RULE_SYNTAX = re.compile(r"[()*,\\]|:\*")  # parentheses, wildcards, list separators, escapes in rule syntax
+_SHELL_PLUMBING = re.compile(r";|&&|\|\||\||`|\$\(|\$\{|>|<")  # chaining, pipes, substitution, redirects
+_RISKY = [
+    re.compile(p)
+    for p in (
+        r"\brm\b",
+        r"\bsudo\b|\bsu\b|\bdoas\b",
+        r"\bgit\b.*\bpush\b",
+        r"\bgit\b.*\breset\b.*--hard",
+        r"\bgit\b.*\bclean\b",
+        r"\b(curl|wget)\b",
+        r"\b(ba|z|da|k)?sh\s+-c\b|\beval\b|\bexec\b|\bxargs\b|\benv\b",
+        r"\bfind\b.*-(delete|exec)",
+        r"\bchmod\b|\bchown\b|\bmkfs\b|\bdd\b|\bshred\b|\btruncate\b",
+        r"\b(kill|pkill|killall)\b",
+    )
+]
+REMEMBERABLE_TOOLS = frozenset({"WebSearch"})  # whole-tool rules: only tools that can not change anything
+
+
+def is_risky(command: str) -> bool:
+    return any(p.search(command) for p in _RISKY)
+
+
+def _plain(text: str) -> bool:
+    """One line of printable characters (no NUL, CR, U+2028 … that could hide or split what the owner saw)."""
+    return bool(text) and text.isprintable()
+
+
+def bash_rule(command: str) -> Optional[str]:
+    exact = command.strip()
+    if not _plain(exact) or len(exact) > 300 or exact.startswith("-"):
+        return None
+    if _RULE_SYNTAX.search(exact) or _SHELL_PLUMBING.search(exact) or is_risky(exact):
+        return None
+    return f"Bash({exact})"
+
+
+def webfetch_rule(url: str) -> Optional[str]:
+    if not _plain(url) or "\\" in url:
+        return None
+    try:
+        parts = urlparse(url)
+    except ValueError:
+        return None
+    host = (parts.hostname or "").lower()
+    if parts.scheme not in ("http", "https") or "@" in parts.netloc:
+        return None
+    labels = host.split(".")
+    if len(labels) < 2 or any(not re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?", label) for label in labels):
+        return None  # also refuses localhost, empty labels ("a..b") and leading "-"
+    if all(label.isdigit() for label in labels):
+        return None  # IP address: local network, not a site
+    return f"WebFetch(domain:{host})"
+
+
+def _clip(text: str, n: int) -> str:
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
+def _one_line(text: str, n: int) -> str:
+    return _clip(" ".join(text.split()), n)
+
+
+@dataclass(frozen=True)
+class Described:
+    summary: str  # one line for bubbles and the diary
+    detail: str  # what the owner reads before deciding
+    rule: Optional[str]  # the "always allow" rule this would become, None when it must not
+
+
+def describe(tool: str, tool_input: dict[str, Any]) -> Described:
+    """Domain service: turn a tool call into something a person can judge. Never executes or interprets it."""
+    if tool == "Bash":
+        command = str(tool_input.get("command", ""))
+        return Described(f"Bash: {_one_line(command, 160)}", _clip(command, MAX_DETAIL), bash_rule(command))
+    if tool == "WebFetch":
+        url = str(tool_input.get("url", ""))
+        return Described(f"WebFetch: {_one_line(url, 160)}", _clip(url, MAX_DETAIL), webfetch_rule(url))
+    if tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+        path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
+        body = json.dumps(
+            {k: v for k, v in tool_input.items() if k not in ("file_path", "notebook_path")},
+            ensure_ascii=False,
+            default=str,
+        )
+        # file edits: allow them all with the "파일 수정 허용" permission instead of one rule per file
+        return Described(f"{tool}: {_one_line(path, 160)}", _clip(f"{path}\n\n{body}", MAX_DETAIL), None)
+    text = json.dumps(tool_input, ensure_ascii=False, default=str)
+    rule = tool if tool in REMEMBERABLE_TOOLS else None
+    return Described(f"{tool}: {_one_line(text, 160)}", _clip(text, MAX_DETAIL), rule)
+
+
+def fingerprint(tool: str, tool_input: dict[str, Any]) -> str:
+    """Same tool with the same input → same fingerprint (to spot a retry of something just refused)."""
+    raw = json.dumps([tool, tool_input], ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+class ApprovalStatus(str, Enum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    DENIED = "denied"
+    EXPIRED = "expired"  # nobody answered in time
+    CANCELLED = "cancelled"  # the task ended first
+
+
+@dataclass
+class ApprovalRequest:
+    """Aggregate root: one question to the owner. Decided at most once."""
+
+    task_id: int
+    employee_id: int
+    office_id: int
+    tool: str
+    summary: str
+    detail: str
+    rule: Optional[str]
+    fingerprint: str
+    expires_at: datetime
+    status: ApprovalStatus = ApprovalStatus.PENDING
+    id: Optional[int] = None
+    created_at: datetime = field(default_factory=utcnow)
+    decided_at: Optional[datetime] = None
+
+    @classmethod
+    def ask(
+        cls, *, task_id: int, employee_id: int, office_id: int, tool: str, tool_input: dict[str, Any], wait: timedelta
+    ) -> ApprovalRequest:
+        d = describe(tool, tool_input)
+        now = utcnow()
+        return cls(
+            task_id=task_id,
+            employee_id=employee_id,
+            office_id=office_id,
+            tool=tool,
+            summary=d.summary,
+            detail=d.detail,
+            rule=d.rule,
+            fingerprint=fingerprint(tool, tool_input),
+            expires_at=now + wait,
+            created_at=now,
+        )
+
+    @property
+    def is_pending(self) -> bool:
+        return self.status is ApprovalStatus.PENDING
+
+    def decide(self, allow: bool, remember: bool = False) -> None:
+        if not self.is_pending:
+            raise Conflict("이미 처리된 승인 요청이에요.")
+        if remember and not allow:
+            raise Invalid("'항상 허용'은 허용할 때만 고를 수 있어요.")
+        if remember and self.rule is None:
+            raise Invalid("이 요청은 '항상 허용'으로 저장할 수 없어요. 한 번만 허용해 주세요.")
+        self._close(ApprovalStatus.APPROVED if allow else ApprovalStatus.DENIED)
+
+    def expire(self) -> bool:
+        return self._close_if_pending(ApprovalStatus.EXPIRED)
+
+    def cancel(self) -> bool:
+        return self._close_if_pending(ApprovalStatus.CANCELLED)
+
+    @property
+    def allowed(self) -> bool:
+        return self.status is ApprovalStatus.APPROVED
+
+    @property
+    def message(self) -> str:
+        """What the agent is told (for anything but approval)."""
+        return {
+            ApprovalStatus.DENIED: DENIED_MESSAGE,
+            ApprovalStatus.EXPIRED: EXPIRED_MESSAGE,
+            ApprovalStatus.CANCELLED: CANCELLED_MESSAGE,
+        }.get(self.status, "")
+
+    def _close_if_pending(self, status: ApprovalStatus) -> bool:
+        if not self.is_pending:
+            return False
+        self._close(status)
+        return True
+
+    def _close(self, status: ApprovalStatus) -> None:
+        self.status, self.decided_at = status, utcnow()

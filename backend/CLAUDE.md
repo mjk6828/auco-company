@@ -3,7 +3,7 @@
 ## 명령 (이 폴더에서)
 
 - 설치: `python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'` (테스트·린트 도구 포함)
-- 실행: `.venv/bin/uvicorn app.main:app --reload --port 8000`
+- 실행: `make backend`(루트) 또는 `AUTOCO_MCP_URL=http://127.0.0.1:8000/mcp .venv/bin/uvicorn app.main:app --reload --port 8000 --timeout-graceful-shutdown 5`. 포트를 바꾸면 `AUTOCO_MCP_URL`도 같이 바꾼다(직원 claude가 승인을 물으러 오는 주소). graceful 타임아웃이 없으면 대기 중인 승인 요청 때문에 종료·리로드가 멈춘다.
 - 임시 데이터로 실행: `AUTOCO_DATA_DIR=<임시폴더> .venv/bin/uvicorn app.main:app --port 8000`
 - DB 마이그레이션 (Alembic, 이 폴더에서):
   - 적용: 서버가 시작할 때 자동으로 `upgrade head`. 수동은 `.venv/bin/alembic upgrade head`
@@ -25,8 +25,9 @@
 | 컨텍스트 | 애그리거트 루트 | 주요 규칙 |
 |---|---|---|
 | `office` | `Office` | 작업 폴더는 존재하는 절대 경로. 일하는 직원이 있으면 닫을 수 없음 |
-| `staff` | `Employee` | 책상은 사무실당 최대 8개(`MAX_DESKS`). 일하는 중에는 내보낼 수 없음 |
+| `staff` | `Employee` | 책상은 사무실당 최대 8개(`MAX_DESKS`). 일하는 중에는 내보낼 수 없음. "항상 허용" 규칙(`allowed_tools`)은 최대 50개 |
 | `work` | `Task` (자식 엔티티 `TaskEvent`) | 상태 전이 `queued→running→done/failed/cancelled`. 한 직원은 한 번에 한 업무 |
+| `work` | `ApprovalRequest` | `pending→approved/denied/expired/cancelled`, 결정은 한 번(저장소 `close()`가 조건부 UPDATE). 업무가 끝나면 cancelled, 재시작하면 expired, 앱 종료 시 기다리던 요청을 모두 닫음. 위험한 명령은 "항상 허용" 불가(`is_risky`) |
 
 ## 폴더 구조
 
@@ -68,13 +69,15 @@ migrations/                    Alembic env.py와 versions/000N_*.py
 
 - claude 호출: `claude -p --output-format stream-json --verbose --model --permission-mode --append-system-prompt [--resume]`
   - 프롬프트는 stdin으로 넘기고, `cwd`는 사무실 폴더다.
+  - 승인: `bypassPermissions`가 아니면 업무마다 일회용 토큰(`RunTokens`)을 발급해 `--mcp-config <0600 임시 파일> --permission-prompt-tool mcp__<실행마다 무작위 서버 이름>__approve`를 붙이고, 실행이 끝나면 파일을 지우고 토큰을 폐기한다. 토큰은 argv·로그에 넣지 않는다. `MCP_TOOL_TIMEOUT`은 우리 만료보다 길게. "항상 허용" 규칙은 `--allowedTools`로 넘긴다.
+  - `/mcp`(`work/interface/mcp.py`)는 유효한 실행 토큰이 없으면 401. 승인을 묻는 업무는 토큰으로만 정하고 에이전트가 보낸 값으로 정하지 않는다. 도구는 `structured_output=False`(claude가 structuredContent를 거부). MCP 세션 매니저는 앱 lifespan 안에서 돈다.
   - 부모가 Claude Code 안에서 떠 있을 때를 대비해 `CLAUDECODE` 등 env를 지운다(`work/infrastructure/claude_cli.py`의 `_STRIP_ENV`).
   - stream-json 원문 해석은 이 파일 안에서만 한다. 밖으로는 `AgentOutput`/`AgentOutcome`만 나간다.
   - 에이전트 출력은 모양을 믿지 않는다. 예상과 다른 메시지·블록은 건너뛴다(`_blocks`). 읽다가 오류가 나거나 취소되면 `finally`에서 claude 프로세스를 반드시 끝낸다(고아 프로세스 금지).
 - 직원마다 `asyncio.Queue` 하나와 워커 하나를 둔다(`work/infrastructure/queue.py`). 업무 하나의 실패가 워커를 죽이지 않도록 `RunTask`가 예외를 삼키고 업무를 실패 처리한다.
 - 시작 순서: `RecoverWork`(실행 중이던 업무 실패 처리, 대기 업무 재등록) 다음에 `ResetStaffAfterRestart`. 순서를 바꾸면 복구가 직원을 오류 상태로 만든다.
 - stream-json 이벤트는 `TaskEvent`(text/tool/tool_result/result/error/system)로 짧게 요약해 저장한다. 원문 JSON 전체를 DB나 WebSocket으로 보내지 않는다.
-- WebSocket 메시지 형식(`employee`, `employee_removed`, `task`, `task_event`)을 바꾸면 프론트 타입도 같이 고친다. 응답 스키마 필드도 마찬가지다.
+- WebSocket 메시지 형식(`employee`, `employee_removed`, `task`, `task_event`, `approval`)을 바꾸면 프론트 타입도 같이 고친다. 응답 스키마 필드도 마찬가지다.
 
 ## DB 규칙 (SQLite + Alembic)
 

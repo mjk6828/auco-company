@@ -2,8 +2,8 @@ from dataclasses import asdict
 
 from ...shared.events import EventBus
 from ...shared.infrastructure.live import Hub
-from ..application.use_cases import log_view, task_view
-from ..domain.events import TaskChanged, TaskLogged
+from ..application.use_cases import approval_view, log_view, task_view
+from ..domain.events import ApprovalChanged, TaskChanged, TaskLogged
 
 
 def publish_work_to_live(bus: EventBus, hub: Hub) -> None:
@@ -20,5 +20,9 @@ def publish_work_to_live(bus: EventBus, hub: Hub) -> None:
             }
         )
 
+    async def approval(ev: ApprovalChanged) -> None:
+        await hub.publish({"type": "approval", "approval": asdict(approval_view(ev.approval))})
+
     bus.subscribe(TaskChanged, changed)
+    bus.subscribe(ApprovalChanged, approval)
     bus.subscribe(TaskLogged, logged)

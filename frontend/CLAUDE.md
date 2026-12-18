@@ -45,7 +45,7 @@ features/<name>/
 - **의존 방향:**
   - `app → features → shared`. `shared`는 `features`를 import하지 않는다.
   - feature 사이에 순환 의존을 만들지 않는다. 지금 그래프는 `staff`·`work` → (없음), `office` → `staff`, `office-floor` → `office`·`staff`·`work`다. 이 방향을 거꾸로 만들지 않는다.
-- **실시간 메시지 타입은 그 메시지를 소유한 feature에 둔다.** 예: `StaffLiveMessage`(employee, employee_removed), `WorkLiveMessage`(task, task_event). 구독할 때는 `useLive<StaffLiveMessage>(...)`처럼 필요한 유니언을 지정한다. 새 메시지를 추가하면 백엔드 hub와 소유 feature의 타입을 같이 고친다.
+- **실시간 메시지 타입은 그 메시지를 소유한 feature에 둔다.** 예: `StaffLiveMessage`(employee, employee_removed), `WorkLiveMessage`(task, task_event, approval). 구독할 때는 `useLive<StaffLiveMessage>(...)`처럼 필요한 유니언을 지정한다. 새 메시지를 추가하면 백엔드 hub와 소유 feature의 타입을 같이 고친다.
 - 두 개 이상의 feature가 같은 코드를 쓰게 되면 `shared`로 옮긴다. 이때 도메인 지식은 빼고 옮긴다. 도메인 지식이 있는 코드라면 소유 feature 하나를 정하고 공개 API로 내보낸다.
 - **HTTP 호출은 feature의 `api.ts`에서만** 한다. 컴포넌트는 hooks를 통해 데이터를 받는다. 컴포넌트에서 `fetch`나 `WebSocket`을 직접 만들지 않는다. 실시간 데이터는 `shared/live`의 `useLive`/`useLiveStatus`로만 받는다.
 - 순수 로직(상태→말풍선, 좌표 계산, 프리셋, 경로 조각)은 `model/`에 두고 테스트를 붙인다. 컴포넌트 파일에 섞지 않는다.
@@ -53,7 +53,7 @@ features/<name>/
 
 ## 코드 규칙
 
-- 에이전트가 만든 글(말풍선, 업무 일지, 보고서)은 텍스트로만 렌더링한다. HTML이나, 마크다운을 HTML로 바꾼 결과를 넣지 않는다.
+- 에이전트가 만든 글(말풍선, 업무 일지, 보고서, 승인 요청의 명령 원문)은 텍스트로만 렌더링한다. HTML이나, 마크다운을 HTML로 바꾼 결과를 넣지 않는다.
 - `any`를 쓰지 않는다. 바깥에서 온 값은 `unknown`으로 받아 좁힌다.
 - lint의 `react-hooks/set-state-in-effect`를 지킨다. 대상이 바뀔 때 상태를 초기화하려면 effect 대신 `key`로 컴포넌트를 다시 만든다(`office-floor`의 `EmployeePanel`, `work`의 `useEmployeeTasks` 참고).
 - 맵 좌표(타일 48px, 18×11, 책상·라운지 위치)는 `office-floor/model/layout.ts`에 상수로만 둔다. 책상 수 `DESK_COUNT`(8)는 백엔드 `MAX_DESKS`와 맞춘다.

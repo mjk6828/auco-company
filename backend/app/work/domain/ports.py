@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
 from enum import Enum
 from typing import Optional, Protocol
 
+from .approval import ApprovalRequest
 from .task import LogEntry, LogKind, Task, TaskStatus
 
 # ---------- what work needs to know about other contexts ----------
@@ -23,6 +25,7 @@ class Member:
     permission_mode: str
     session_id: Optional[str]
     routine: str = ""
+    allowed_tools: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -59,7 +62,60 @@ class TaskRepository(Protocol):
         ...
 
     def logs(self, task_id: int) -> list[LogEntry]: ...
+    def append_log(self, task_id: int, kind: LogKind, summary: str) -> LogEntry:
+        """Add one diary line without touching the task itself (safe while another holder runs it)."""
+        ...
+
     def delete_by_employee(self, employee_id: int) -> None: ...
+
+
+class ApprovalRepository(Protocol):
+    def add(self, approval: ApprovalRequest) -> ApprovalRequest: ...
+    def get(self, approval_id: int) -> Optional[ApprovalRequest]: ...
+    def close(self, approval: ApprovalRequest) -> bool:
+        """Store a decided/expired/cancelled request, only if it is still pending in storage. False if not."""
+        ...
+
+    def list_pending(self, office_id: Optional[int] = None) -> list[ApprovalRequest]: ...
+    def list_pending_for_task(self, task_id: int) -> list[ApprovalRequest]: ...
+    def count_for_task(self, task_id: int) -> int: ...
+    def refused_since(self, task_id: int, fingerprint: str, since: datetime) -> bool:
+        """Was the same request (by fingerprint) denied or left to expire in this task since then?"""
+        ...
+
+    def delete_by_employee(self, employee_id: int) -> None: ...
+
+
+class ApprovalWaiter(Protocol):
+    """Lets the caller asking for approval sleep until the owner decides (in memory, one process)."""
+
+    def open(self, approval_id: int) -> None: ...
+    async def wait(self, approval_id: int, timeout_s: float) -> bool:
+        """True when woken by a decision, False on timeout."""
+        ...
+
+    def wake(self, approval_id: int) -> None: ...
+    def discard(self, approval_id: int) -> None:
+        """Forget the wait (the caller stopped waiting): nothing stays behind per request."""
+        ...
+
+
+class ToolAllowlist(Protocol):
+    """What work needs from staff: remember an "always allow" rule for an employee."""
+
+    def ensure_room(self, employee_id: int, rule: str) -> None:
+        """Raise Conflict/Invalid if this rule could not be added (list full, bad rule)."""
+        ...
+
+    async def allow(self, employee_id: int, rule: str) -> None: ...
+
+
+class RunTokens(Protocol):
+    """One secret per running task, so only that claude process can ask approvals in that task's name."""
+
+    def issue(self, task_id: int) -> str: ...
+    def task_of(self, token: str) -> Optional[int]: ...
+    def revoke(self, token: str) -> None: ...
 
 
 class TaskQueue(Protocol):
@@ -81,6 +137,8 @@ class AgentRequest:
     permission_mode: str
     system_prompt: str
     resume_session: Optional[str]
+    allowed_tools: tuple[str, ...] = ()  # "항상 허용" rules (--allowedTools)
+    approval_token: Optional[str] = None  # set: unknown permissions are asked to the owner with this one-time token
 
 
 @dataclass(frozen=True)

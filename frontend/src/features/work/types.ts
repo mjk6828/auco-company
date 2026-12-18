@@ -30,7 +30,30 @@ export interface MorningResult {
   skipped: { employee_id: number; name: string; reason: string }[];
 }
 
+export type ApprovalStatus = "pending" | "approved" | "denied" | "expired" | "cancelled";
+
+/** An employee asking the owner before running a tool that needs permission ("❗ 승인 요청"). */
+export interface Approval {
+  id: number;
+  task_id: number;
+  employee_id: number;
+  office_id: number;
+  tool: string;
+  /** One line, e.g. "Bash: npm test". Written from agent input: render as text only. */
+  summary: string;
+  /** The tool input as the owner should judge it (clipped). Agent input: render as text only. */
+  detail: string;
+  /** "이 명령은 항상 허용" is offered (the server decided the rule is safe and exact). */
+  can_remember: boolean;
+  rule: string | null;
+  status: ApprovalStatus;
+  created_at: string;
+  expires_at: string;
+  decided_at: string | null;
+}
+
 /** Live messages owned by work (see backend hub). */
 export type WorkLiveMessage =
   | { type: "task"; task: Task }
-  | { type: "task_event"; office_id: number; employee_id: number; event: TaskEvent };
+  | { type: "task_event"; office_id: number; employee_id: number; event: TaskEvent }
+  | { type: "approval"; approval: Approval };

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Optional
 
 from ...office.application.use_cases import GetOffice
-from ...staff.application.use_cases import EmployeeView, GetEmployee, ListEmployees
+from ...staff.application.use_cases import AllowTool, EmployeeView, GetEmployee, ListEmployees
 from ..domain.ports import Member, Workplace
 
 
@@ -18,6 +18,7 @@ def _member(e: EmployeeView) -> Member:
         persona=e.persona,
         model=e.model,
         permission_mode=e.permission_mode,
+        allowed_tools=tuple(e.allowed_tools),
         session_id=e.session_id,
         routine=e.routine,
     )
@@ -44,3 +45,16 @@ class WorkplaceDirectoryAdapter:
         if o is None:
             return None
         return Workplace(id=office_id, name=o.name, workdir=o.workdir.path, workdir_exists=o.workdir.exists())
+
+
+class ToolAllowlistAdapter:
+    """ "항상 허용" goes to the staff context through its public use case."""
+
+    def __init__(self, allow_tool: AllowTool) -> None:
+        self.allow_tool = allow_tool
+
+    def ensure_room(self, employee_id: int, rule: str) -> None:
+        self.allow_tool.check(employee_id, rule)
+
+    async def allow(self, employee_id: int, rule: str) -> None:
+        await self.allow_tool(employee_id, rule)

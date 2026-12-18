@@ -6,6 +6,7 @@ from app.shared.events import EventBus
 from app.work.application.use_cases import RunTask
 from app.work.domain.events import TaskChanged
 from app.work.domain.task import Task, TaskStatus
+from app.work.infrastructure.tokens import InMemoryRunTokens
 
 from ..fakes import FakeRunner
 
@@ -36,7 +37,7 @@ def test_queued_task_of_someone_who_left_is_closed_not_left_waiting():
         seen.append(ev.task.status)
 
     bus.subscribe(TaskChanged, on_change)
-    asyncio.run(RunTask(repo, Nobody(), Nobody(), runner, bus)(7))  # type: ignore[arg-type]
+    asyncio.run(RunTask(repo, Nobody(), Nobody(), runner, bus, InMemoryRunTokens())(7))  # type: ignore[arg-type]
     assert task.status is TaskStatus.CANCELLED
     assert repo.saved == [TaskStatus.CANCELLED] and seen == [TaskStatus.CANCELLED]
     assert runner.requests == []

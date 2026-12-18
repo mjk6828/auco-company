@@ -12,7 +12,8 @@ from sqlalchemy import inspect, text
 from app.migrate import _config, upgrade_db
 from app.shared.infrastructure.db import Database
 
-TABLES = {"office", "employee", "task", "taskevent", "alembic_version"}
+TABLES = {"office", "employee", "task", "taskevent", "approval", "alembic_version"}
+HEAD = "0003"
 
 
 def head(db: Database) -> str:
@@ -35,9 +36,9 @@ def test_fresh_database_gets_every_table_at_head(tmp_path: Path):
     db = Database(tmp_path)
     upgrade_db(db.engine)
     assert set(inspect(db.engine).get_table_names()) == TABLES
-    assert head(db) == "0002"
+    assert head(db) == HEAD
     upgrade_db(db.engine)  # running again at startup is a no-op
-    assert head(db) == "0002"
+    assert head(db) == HEAD
 
 
 def test_models_match_migrations(tmp_path: Path):
@@ -61,10 +62,10 @@ def test_downgrade_to_base_and_back(tmp_path: Path):
     alembic(db, command.downgrade, "base")
     assert set(inspect(db.engine).get_table_names()) == {"alembic_version"}
     alembic(db, command.upgrade, "head")
-    assert head(db) == "0002"
+    assert head(db) == HEAD
 
 
-def test_0002_fills_defaults_for_existing_rows(tmp_path: Path):
+def test_later_migrations_fill_defaults_for_existing_rows(tmp_path: Path):
     db = Database(tmp_path)
     alembic(db, command.upgrade, "0001")
     with db.engine.begin() as c:
@@ -88,6 +89,7 @@ def test_0002_fills_defaults_for_existing_rows(tmp_path: Path):
     with db.engine.connect() as c:
         assert c.execute(text("select routine from employee")).scalar_one() == ""
         assert c.execute(text("select kind from task")).scalar_one() == "order"
+        assert c.execute(text("select allowed_tools from employee")).scalar_one() == "[]"  # 0003
 
 
 def test_database_from_before_alembic_is_stamped_and_upgraded(tmp_path: Path):
@@ -99,7 +101,7 @@ def test_database_from_before_alembic_is_stamped_and_upgraded(tmp_path: Path):
         )
         c.execute(text("drop table alembic_version"))  # what create_all left behind
     upgrade_db(db.engine)
-    assert head(db) == "0002"
+    assert head(db) == HEAD
     assert "routine" in columns(db, "employee") and "kind" in columns(db, "task")  # 0002 really ran
     with db.engine.connect() as c:
         assert c.execute(text("select name from office")).scalar_one() == "옛 팀"
@@ -112,3 +114,13 @@ def test_0002_downgrade_removes_its_columns(tmp_path: Path):
     assert "routine" not in columns(db, "employee") and "kind" not in columns(db, "task")
     alembic(db, command.upgrade, "head")
     assert "routine" in columns(db, "employee") and "kind" in columns(db, "task")
+
+
+def test_0003_downgrade_removes_approvals_and_allowed_tools(tmp_path: Path):
+    db = Database(tmp_path)
+    upgrade_db(db.engine)
+    alembic(db, command.downgrade, "0002")
+    assert "approval" not in inspect(db.engine).get_table_names()
+    assert "allowed_tools" not in columns(db, "employee")
+    alembic(db, command.upgrade, "head")
+    assert "approval" in inspect(db.engine).get_table_names() and "allowed_tools" in columns(db, "employee")

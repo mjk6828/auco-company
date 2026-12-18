@@ -1,5 +1,5 @@
 import { json, req } from "@/shared/api";
-import type { MorningResult, Task, TaskEvent } from "./types";
+import type { Approval, MorningResult, Task, TaskEvent } from "./types";
 
 export const workApi = {
   tasks: (employeeId: number) => req<Task[]>(`/api/employees/${employeeId}/tasks`),
@@ -9,4 +9,7 @@ export const workApi = {
   startOfficeRoutines: (officeId: number) => req<MorningResult>(`/api/offices/${officeId}/routine`, { method: "POST" }),
   events: (taskId: number) => req<TaskEvent[]>(`/api/tasks/${taskId}/events`),
   cancel: (taskId: number) => req<{ ok: boolean }>(`/api/tasks/${taskId}/cancel`, { method: "POST" }),
+  approvals: (officeId: number) => req<Approval[]>(`/api/offices/${officeId}/approvals`),
+  decide: (approvalId: number, allow: boolean, remember = false) =>
+    req<Approval>(`/api/approvals/${approvalId}/decision`, { method: "POST", body: json({ allow, remember }) }),
 };

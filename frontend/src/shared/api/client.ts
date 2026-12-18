@@ -1,6 +1,14 @@
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
-export class ApiError extends Error {}
+export class ApiError extends Error {
+  /** HTTP status, or undefined when the server could not be reached. */
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+  }
+}
 
 /** fetch wrapper for the backend: JSON in/out, Korean error messages from `detail`. */
 export async function req<T>(path: string, init?: RequestInit): Promise<T> {
@@ -19,7 +27,7 @@ export async function req<T>(path: string, init?: RequestInit): Promise<T> {
       const body: unknown = await res.json();
       if (body && typeof body === "object" && "detail" in body && typeof body.detail === "string") detail = body.detail;
     } catch {}
-    throw new ApiError(detail);
+    throw new ApiError(detail, res.status);
   }
   return res.status === 204 ? (undefined as T) : res.json();
 }

@@ -8,7 +8,10 @@ setup:
 	cd frontend && pnpm install
 
 backend:
-	cd backend && .venv/bin/uvicorn app.main:app --reload --port $(BACKEND_PORT)
+	# employee claude processes ask approvals at /mcp on this same port; graceful-shutdown timeout so an
+	# approval still waiting for an answer does not hold up Ctrl+C or a --reload
+	cd backend && AUTOCO_MCP_URL=http://127.0.0.1:$(BACKEND_PORT)/mcp .venv/bin/uvicorn app.main:app --reload \
+		--port $(BACKEND_PORT) --timeout-graceful-shutdown 5
 
 frontend:
 	cd frontend && NEXT_PUBLIC_API_URL=http://localhost:$(BACKEND_PORT) pnpm dev --port $(FRONTEND_PORT)

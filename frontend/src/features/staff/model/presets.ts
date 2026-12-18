@@ -64,10 +64,22 @@ export const MODELS = [
 ];
 
 export const PERMISSIONS: { value: PermissionMode; label: string; hint: string }[] = [
-  { value: "acceptEdits", label: "파일 수정 허용", hint: "작업 폴더 안의 파일 편집은 자동 승인, 명령 실행은 제한돼요." },
+  {
+    value: "acceptEdits",
+    label: "파일 수정 허용",
+    hint: "작업 폴더 안의 파일 편집은 바로 하고, 명령 실행처럼 승인이 필요한 일은 손을 들고 물어봐요 🙋",
+  },
   { value: "plan", label: "계획만", hint: "아무것도 바꾸지 않고 계획만 세워요." },
-  { value: "default", label: "읽기 위주", hint: "승인이 필요한 도구는 사용하지 않아요." },
-  { value: "bypassPermissions", label: "전부 허용 ⚠", hint: "명령 실행을 포함해 모든 도구를 승인 없이 사용해요. 믿을 수 있는 폴더에서만!" },
+  {
+    value: "default",
+    label: "하나하나 물어보기",
+    hint: "파일 읽기 말고는 파일 쓰기·명령 실행 모두 손을 들고 물어봐요 🙋",
+  },
+  {
+    value: "bypassPermissions",
+    label: "전부 허용 ⚠",
+    hint: "묻지 않고 명령 실행을 포함한 모든 도구를 써요. 믿을 수 있는 폴더에서만!",
+  },
 ];
 
 export function randomLook() {

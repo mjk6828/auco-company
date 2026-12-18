@@ -10,6 +10,9 @@ from ...shared.domain import Conflict, Invalid, utcnow
 
 MAX_DESKS = 8
 MAX_ROUTINE = 4000
+MAX_ALLOWED_TOOLS = 50
+MAX_RULE = 500
+_RULE_SHAPE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\([^()]+\))?")
 _HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 
@@ -63,6 +66,17 @@ def _routine(text: str) -> str:
     return text
 
 
+def allowed_tool_rule(rule: str) -> str:
+    """A permission rule the claude CLI understands, e.g. `Bash(npm test)` or `WebFetch(domain:example.com)`."""
+    rule = rule.strip()
+    if not rule or len(rule) > MAX_RULE or not rule.isprintable():
+        raise Invalid(f"허용 규칙은 한 줄, {MAX_RULE}자까지예요.")
+    # a tool name, optionally with one (...) specifier: nothing that could split into more rules or more CLI flags
+    if not _RULE_SHAPE.fullmatch(rule) or "," in rule:
+        raise Invalid("허용 규칙 모양이 올바르지 않아요. 예: Bash(npm test)")
+    return rule
+
+
 def _required(value: str, what: str) -> str:
     if not value.strip():
         raise Invalid(f"{what}을(를) 입력해 주세요.")
@@ -82,6 +96,7 @@ class Employee:
     look: AvatarLook
     desk: int
     routine: str = ""  # the default work order for this employee ("▶ 기본 업무")
+    allowed_tools: list[str] = field(default_factory=list)  # "항상 허용": passed to claude as --allowedTools
     status: Status = Status.IDLE
     session_id: Optional[str] = None  # claude session resumed between tasks
     id: Optional[int] = None
@@ -125,6 +140,7 @@ class Employee:
         permission_mode: Optional[PermissionMode] = None,
         look: Optional[AvatarLook] = None,
         routine: Optional[str] = None,
+        allowed_tools: Optional[list[str]] = None,
     ) -> None:
         if name is not None:
             self.name = _required(name, "이름")
@@ -140,8 +156,21 @@ class Employee:
             self.look = look
         if routine is not None:
             self.routine = _routine(routine)
+        if allowed_tools is not None:
+            self.allowed_tools = []
+            for rule in allowed_tools:
+                self.allow_tool(rule)
         if self.status is Status.ERROR:  # being looked after clears the error face
             self.status = Status.IDLE
+
+    def allow_tool(self, rule: str) -> None:
+        """Remember an "항상 허용" rule. Adding one that is already there changes nothing."""
+        rule = allowed_tool_rule(rule)
+        if rule in self.allowed_tools:
+            return
+        if len(self.allowed_tools) >= MAX_ALLOWED_TOOLS:
+            raise Conflict(f"항상 허용은 {MAX_ALLOWED_TOOLS}개까지예요. 안 쓰는 것을 지워 주세요.")
+        self.allowed_tools = [*self.allowed_tools, rule]
 
     def move_to_desk(self, desk: int, taken_by_others: set[int]) -> None:
         if not 0 <= desk < MAX_DESKS:

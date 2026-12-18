@@ -4,8 +4,10 @@ import Link from "next/link";
 import { useState } from "react";
 import { theme } from "@/features/office";
 import { Avatar, EmployeeDialog, roleEmoji } from "@/features/staff";
+import { useApprovals } from "@/features/work";
 import { useBubbles } from "../hooks/useBubbles";
 import { useOfficeRoster } from "../hooks/useOfficeRoster";
+import { firstAskByEmployee } from "../model/asking";
 import { DESK_COUNT } from "../model/layout";
 import { EmployeePanel } from "./EmployeePanel";
 import { MorningDialog } from "./MorningDialog";
@@ -19,6 +21,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
     setSelected((s) => (s === id ? null : s)),
   );
   const { bubbles, say } = useBubbles(officeId);
+  const { approvals, resolved } = useApprovals(officeId);
 
   if (error)
     return (
@@ -32,6 +35,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
   const t = theme(office.theme);
   const current = employees.find((e) => e.id === selected) ?? null;
   const working = employees.filter((e) => e.status === "working").length;
+  const asking = firstAskByEmployee(approvals, employees);
 
   return (
     <div className="mx-auto flex w-full max-w-[1500px] flex-1 flex-col gap-4 p-4 md:p-6">
@@ -44,6 +48,20 @@ export function OfficeView({ officeId }: { officeId: number }) {
         <div className="flex items-center gap-2 text-sm">
           <span className="rounded-full bg-white px-3 py-1 shadow-sm">👥 {employees.length}명</span>
           <span className="rounded-full bg-white px-3 py-1 shadow-sm">⌨️ {working}명 일하는 중</span>
+          {asking.size > 0 && (
+            <button
+              type="button"
+              className="rounded-full border-2 border-[#ffd36e] bg-[#fffaf0] px-3 py-0.5 font-display shadow-sm hover:-translate-y-0.5"
+              onClick={() => setSelected(approvals.find((a) => asking.has(a.employee_id))?.employee_id ?? null)}
+              title="손 든 직원에게 가서 확인해 주세요"
+            >
+              🙋 승인 대기 {approvals.filter((a) => asking.has(a.employee_id)).length}
+            </button>
+          )}
+          {/* announce new questions to screen readers */}
+          <span className="sr-only" aria-live="polite">
+            {asking.size > 0 ? `승인 대기 ${asking.size}명` : ""}
+          </span>
           <span className="flex items-center gap-1 rounded-full bg-white px-3 py-1 shadow-sm">
             <span className={`h-2 w-2 rounded-full ${online ? "bg-[#3faf7e]" : "bg-[#d9534f]"}`} />
             {online ? "실시간" : "연결 끊김"}
@@ -64,6 +82,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
             themeKey={office.theme}
             employees={employees}
             bubbles={bubbles}
+            asking={asking}
             selectedId={selected}
             onSelect={setSelected}
           />
@@ -77,14 +96,18 @@ export function OfficeView({ officeId }: { officeId: number }) {
                     selected === e.id ? "border-brand" : "border-line"
                   }`}
                 >
-                  <Avatar {...e} size={28} sad={e.status === "error"} />
+                  <Avatar {...e} size={28} sad={e.status === "error"} raising={asking.has(e.id)} />
                   <span className="text-sm">
                     <span className="font-display">{e.name}</span>{" "}
                     <span className="text-ink-soft">{roleEmoji(e.role)}</span>
                   </span>
-                  <span
-                    className={`h-2 w-2 rounded-full ${e.status === "working" ? "animate-pulse bg-[#3d8fd6]" : e.status === "error" ? "bg-[#d9534f]" : "bg-[#b9e4c9]"}`}
-                  />
+                  {asking.has(e.id) ? (
+                    <span className="rounded-full bg-[#ffb020] px-1.5 text-[10px] font-bold text-white" role="img" aria-label="승인 대기">!</span>
+                  ) : (
+                    <span
+                      className={`h-2 w-2 rounded-full ${e.status === "working" ? "animate-pulse bg-[#3d8fd6]" : e.status === "error" ? "bg-[#d9534f]" : "bg-[#b9e4c9]"}`}
+                    />
+                  )}
                 </button>
               ))}
             </div>
@@ -92,7 +115,15 @@ export function OfficeView({ officeId }: { officeId: number }) {
         </div>
         {current && (
           <div className="h-[calc(100vh-140px)] min-h-[520px] lg:sticky lg:top-4">
-            <EmployeePanel key={current.id} employee={current} onClose={() => setSelected(null)} onEdit={() => setDialog("edit")} />
+            <EmployeePanel
+              key={current.id}
+              employee={current}
+              workdir={office.workdir}
+              approvals={approvals.filter((a) => a.employee_id === current.id)}
+              onDecided={resolved}
+              onClose={() => setSelected(null)}
+              onEdit={() => setDialog("edit")}
+            />
           </div>
         )}
       </div>
