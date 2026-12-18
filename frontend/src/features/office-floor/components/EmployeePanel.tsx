@@ -60,6 +60,15 @@ export function EmployeePanel({
     }
   }
 
+  async function toggleLead() {
+    setError(null);
+    try {
+      await staffApi.lead(employee.id, !employee.is_lead); // the roster updates from the live message
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
   async function fire() {
     try {
       await staffApi.fire(employee.id);
@@ -86,7 +95,7 @@ export function EmployeePanel({
       {/* profile */}
       <div className="relative flex items-center gap-3 bg-gradient-to-b from-[#fff4e4] to-white p-4">
         <div className="rounded-2xl bg-white/70 p-1">
-          <Avatar {...employee} size={56} sad={employee.status === "error"} typing={employee.status === "working"} />
+          <Avatar {...employee} size={56} sad={employee.status === "error"} typing={employee.status === "working"} crown={employee.is_lead} />
         </div>
         <div className="min-w-0 flex-1">
           <div className="font-display text-xl">{employee.name}</div>
@@ -94,6 +103,15 @@ export function EmployeePanel({
           <div className="mt-1 flex flex-wrap gap-1 text-[11px]">
             <span className="rounded-full bg-[#f0eef5] px-2 py-0.5">🧠 {model}</span>
             <span className="rounded-full bg-[#f0eef5] px-2 py-0.5">🔑 {perm}</span>
+            <button
+              type="button"
+              className={`rounded-full px-2 py-0.5 ${employee.is_lead ? "bg-[#fff1c2] font-bold text-[#a07400]" : "bg-[#f0eef5] hover:bg-[#fff1c2]"}`}
+              onClick={toggleLead}
+              aria-pressed={employee.is_lead}
+              title={employee.is_lead ? "누르면 팀장을 내려놓아요" : "이슈를 맡아 회의를 여는 팀장으로 정해요 (사무실에 한 명)"}
+            >
+              {employee.is_lead ? "👑 팀장" : "👑 팀장 맡기기"}
+            </button>
           </div>
         </div>
         <button className="absolute right-3 top-2 text-2xl text-ink-soft hover:text-ink" onClick={onClose} aria-label="닫기">×</button>

@@ -13,7 +13,20 @@ export const DESKS = Array.from({ length: DESK_COUNT }, (_, i) => ({
   y: 190 + Math.floor(i / 4) * 170,
 }));
 export const SEAT = (d: number) => ({ x: DESKS[d].x, y: DESKS[d].y + 4 });
-export const LOUNGE = { x0: 640, x1: 830, y0: 230, y1: 480 };
+/** Lounge (strolls, small talk): the lower right, under the meeting room. */
+export const LOUNGE = { x0: 640, x1: 830, y0: 300, y1: 480 };
+/** 🗣️ meeting room, upper right: a table and five seats; seat 0 (the left end) is the lead's. */
+export const MEETING_TABLE = { x: 735, y: 190 };
+export const MEETING_SEATS = [
+  { x: 668, y: 214 },
+  { x: 712, y: 160 },
+  { x: 764, y: 160 },
+  { x: 712, y: 250 },
+  { x: 764, y: 250 },
+];
+/** 📌 the issue board on the back wall, and where the lead stops to read it. */
+export const BOARD = { x: 290, y: 22 };
+export const BOARD_SPOT = { x: 290, y: 132 };
 export const DOOR = { x: 96, y: H - 20 };
 
 /** 📥 report box by the door (bottom centre of the furniture), and where a reporting employee stands. */

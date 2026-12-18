@@ -348,8 +348,10 @@ class RunTask:
             await self._log(task, LogKind.RESULT, clip(result, 400) or "업무에 실패했어요.")
             return await self._fail(task, result or None, outcome.cost_usd)
 
-        # the report is usually the last message already in the diary; don't repeat it
-        summary = clip(result, 400) if result and clip(result, 400) != last_text else "업무 완료!"
+        # the report is usually the last message already in the diary; don't repeat it. A structured meeting
+        # answer is JSON (kept as the result for the issue to read); the diary and the bubble get its words
+        shown = meeting_brief.readable(task.kind, result) if task.kind.is_talk else result
+        summary = clip(shown, 400) if shown and clip(shown, 400) != last_text else "업무 완료!"
         await self._log(task, LogKind.RESULT, summary)
         task.complete(result or None, outcome.cost_usd)
         await self._close(task)

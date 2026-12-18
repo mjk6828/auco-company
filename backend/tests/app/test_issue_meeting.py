@@ -336,3 +336,14 @@ def test_an_empty_seat_keeps_its_round(api: Api):
     seats = [(n["speaker_id"], n["round"], n["text"]) for n in d["minutes"] if n["kind"] == "opinion"]
     assert [(s, r) for s, r, _ in seats] == [(tori["id"], 1), (momo["id"], 1), (tori["id"], 2), (momo["id"], 2)]
     assert [t for s, _, t in seats if s == momo["id"]] == ["(자리에 없어요)"] * 2
+
+
+def test_the_leads_diary_shows_the_speech_not_json(api: Api):
+    office, lead, (tori, _) = team(api)
+    api.runner.outcome = script([tori["id"]], plan_for(tori["id"]))
+    i = issue(api, office["id"])
+    api.call("POST", f"/api/issues/{i['id']}/start", json={})
+    d = wait_issue(api, i["id"], "planned")
+    opening = d["tasks"][0]
+    logs = [e["summary"] for e in api.call("GET", f"/api/tasks/{opening['id']}/events") if e["kind"] == "result"]
+    assert logs == ["비밀번호 찾기를 상의해요."]

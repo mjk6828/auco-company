@@ -7,6 +7,8 @@ type Props = AvatarLook & {
   sad?: boolean;
   /** Hand up: waiting for the owner's approval. */
   raising?: boolean;
+  /** 👑 the team lead. */
+  crown?: boolean;
   className?: string;
 };
 
@@ -21,7 +23,7 @@ const CAP =
   "M9.5 25 C9 13 16.5 8.5 24 8.5 C31.5 8.5 39 13 38.5 25 C35.5 19.5 30.5 17.5 24 18 C17.5 17.5 12.5 19.5 9.5 25 Z";
 
 /** Original chibi character, drawn in a 48×64 box with the feet at the bottom. */
-export function Avatar({ skin, hair, hair_style, shirt, size = 48, walking, typing, sad, raising, className }: Props) {
+export function Avatar({ skin, hair, hair_style, shirt, size = 48, walking, typing, sad, raising, crown, className }: Props) {
   const hairDark = darken(hair);
   const shirtDark = darken(shirt);
   return (
@@ -87,6 +89,12 @@ export function Avatar({ skin, hair, hair_style, shirt, size = 48, walking, typi
         <ellipse cx="15.5" cy="31" rx="2.4" ry="1.5" fill="#FF8FA3" opacity="0.55" />
         <ellipse cx="32.5" cy="31" rx="2.4" ry="1.5" fill="#FF8FA3" opacity="0.55" />
       </g>
+      {crown && (
+        <g aria-label="팀장">
+          <path d="M15 9 L17 2.5 L21 6.5 L24 1 L27 6.5 L31 2.5 L33 9 Z" fill="#ffc83d" stroke="#d99a00" strokeWidth="1" strokeLinejoin="round" />
+          <circle cx="24" cy="5.5" r="1.2" fill="#ff7a8a" />
+        </g>
+      )}
     </svg>
   );
 }

@@ -8,7 +8,11 @@ import {
   allowedWhenReduced,
   askBubble,
   askingStage,
+  baseKind,
   baseScript,
+  handoffScript,
+  meetScript,
+  PRIORITY,
   chatKey,
   leaveScript,
   pickBubble,
@@ -19,7 +23,7 @@ import {
   waveScript,
   walkMs,
 } from "./choreography";
-import { DOOR, LOUNGE, REPORT_SPOT, SEAT, inLounge } from "./layout";
+import { BOARD_SPOT, DOOR, LOUNGE, MEETING_SEATS, REPORT_SPOT, SEAT, inLounge } from "./layout";
 
 /** Deterministic rng cycling through the given values. */
 const seq = (...v: number[]) => {
@@ -273,4 +277,28 @@ it("queues several reporters side by side at the box", () => {
   });
   expect(new Set(spots.map((p) => p!.x)).size).toBe(3);
   expect(spots[0]).toEqual(REPORT_SPOT);
+});
+
+describe("meetings", () => {
+  it("a meeting seat beats work at the desk, a question beats both", () => {
+    expect(baseKind({ status: "working", desk: 0, meeting: 2 })).toBe("meet");
+    expect(baseKind({ status: "working", desk: 0, meeting: 2, asking: "fresh" })).toBe("ask");
+    expect(baseKind({ status: "idle", desk: 0, meeting: 0 })).toBe("meet");
+    expect(PRIORITY.meet).toBeGreaterThan(PRIORITY.work);
+    expect(shouldReplace(baseScript({ status: "idle", desk: 0 }), meetScript(1), "meet")).toBe(true);
+  });
+
+  it("the lead stops at the issue board first, others go straight to their seat", () => {
+    const lead = meetScript(0).steps;
+    expect(lead.find((s) => s.do === "walk")).toEqual({ do: "walk", to: BOARD_SPOT });
+    expect(lead.filter((s) => s.do === "walk").at(-1)).toEqual({ do: "walk", to: MEETING_SEATS[0] });
+    expect(meetScript(3).steps.filter((s) => s.do === "walk")).toEqual([{ do: "walk", to: MEETING_SEATS[3] }]);
+  });
+
+  it("hands out work desk by desk", () => {
+    const s = handoffScript([2, 5]);
+    expect(s.kind).toBe("handoff");
+    expect(s.steps.filter((x) => x.do === "say")).toHaveLength(2);
+    expect(s.steps.filter((x) => x.do === "walk").map((x) => x.do === "walk" && x.to.x)).toEqual([SEAT(2).x + 44, SEAT(5).x + 44]);
+  });
 });

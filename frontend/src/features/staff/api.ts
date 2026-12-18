@@ -8,4 +8,7 @@ export const staffApi = {
   update: (id: number, body: Partial<Employee>) =>
     req<Employee>(`/api/employees/${id}`, { method: "PATCH", body: json(body) }),
   fire: (id: number) => req<void>(`/api/employees/${id}`, { method: "DELETE" }),
+  /** 👑 Make them the lead (the office's previous lead steps down), or step down. */
+  lead: (id: number, lead: boolean) =>
+    req<Employee>(`/api/employees/${id}/lead`, { method: "POST", body: json({ lead }) }),
 };

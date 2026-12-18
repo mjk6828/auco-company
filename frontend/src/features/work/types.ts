@@ -1,6 +1,10 @@
 export type TaskStatus = "queued" | "running" | "done" | "failed" | "cancelled";
-/** order = the owner wrote it, routine = the employee's default work ("▶ 기본 업무"). */
-export type TaskKind = "order" | "routine";
+/**
+ * order = the owner wrote it, routine = the employee's default work ("▶ 기본 업무").
+ * Issue work: meeting_* = a turn in an issue's meeting (talk only), issue = one task of an approved plan,
+ * report = the lead's report on the plan.
+ */
+export type TaskKind = "order" | "routine" | "meeting_open" | "meeting_opinion" | "meeting_close" | "issue" | "report";
 
 export interface Task {
   id: number;

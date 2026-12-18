@@ -61,3 +61,13 @@ def member(i: int) -> Member:
 def test_an_opening_must_be_the_agreed_shape(raw: str):
     with pytest.raises(Invalid):
         read_opening(raw, [member(2)])
+
+
+def test_the_diary_shows_words_not_json():
+    from app.work.domain.meeting_brief import readable
+    from app.work.domain.task import TaskKind
+
+    assert readable(TaskKind.MEETING_OPEN, '{"speech": "열게요", "attendees": [2]}') == "열게요"
+    assert readable(TaskKind.MEETING_CLOSE, '{"summary": "정리", "tasks": [{}, {}]}') == "정리 (업무 2개)"
+    assert readable(TaskKind.MEETING_OPEN, "[1]") == "[1]"
+    assert readable(TaskKind.MEETING_OPINION, '{"speech": "x"}') == '{"speech": "x"}'

@@ -2,7 +2,20 @@
 // Only things that really happened are acted out; small talk is emoji-only decoration (docs/specs/2026-12-19-office-life.md).
 import type { EmployeeStatus } from "@/features/staff";
 import type { Bubble } from "@/features/work";
-import { DOOR, LOUNGE, REPORT_BOX, REPORT_SPOT, SEAT, SPEED, inLounge, randomLoungeSpot } from "./layout";
+import {
+  BOARD,
+  BOARD_SPOT,
+  DOOR,
+  LOUNGE,
+  MEETING_SEATS,
+  MEETING_TABLE,
+  REPORT_BOX,
+  REPORT_SPOT,
+  SEAT,
+  SPEED,
+  inLounge,
+  randomLoungeSpot,
+} from "./layout";
 
 export type Point = { x: number; y: number };
 export type Pose = "stand" | "typing" | "raising";
@@ -17,7 +30,7 @@ export type Step =
   | { do: "drop" }
   | { do: "exit" };
 
-export type ScriptKind = "leave" | "ask" | "work" | "report" | "wave" | "chat" | "stroll";
+export type ScriptKind = "leave" | "ask" | "meet" | "work" | "report" | "handoff" | "wave" | "chat" | "stroll";
 
 export type Script = {
   kind: ScriptKind;
@@ -28,17 +41,19 @@ export type Script = {
 
 /** Higher wins: real state (leaving, a question, work) always beats decoration; a report is not cut off by a wave. */
 export const PRIORITY: Record<ScriptKind, number> = {
-  leave: 7,
-  ask: 6,
+  leave: 8,
+  ask: 7,
+  meet: 6, // in an issue's meeting: their turn is work too, but they take it in the meeting room
   work: 5,
   report: 4,
+  handoff: 4, // the lead hands out a plan's work at the desks
   wave: 3,
   chat: 2,
   stroll: 1,
 };
 
 /** The scripts that show a standing state (see baseKind); the others are one-off scenes. */
-export const BASE_KINDS: readonly ScriptKind[] = ["ask", "work", "stroll"];
+export const BASE_KINDS: readonly ScriptKind[] = ["ask", "meet", "work", "stroll"];
 
 /**
  * Should `next` take over from what the character is doing now? `base` is the standing state right now:
@@ -76,10 +91,11 @@ export function askBubble(stage: AskStage): Bubble {
     : { text: "🙋 확인해 주세요!", tone: "ask" };
 }
 
-export type Standing = { status: EmployeeStatus; desk: number; asking?: AskStage };
+/** `meeting`: their seat in the meeting room while an issue they attend is being discussed (0 = the lead). */
+export type Standing = { status: EmployeeStatus; desk: number; asking?: AskStage; meeting?: number };
 
-export function baseKind(s: Standing): "ask" | "work" | "stroll" {
-  return s.asking ? "ask" : s.status === "working" ? "work" : "stroll";
+export function baseKind(s: Standing): "ask" | "meet" | "work" | "stroll" {
+  return s.asking ? "ask" : s.meeting !== undefined ? "meet" : s.status === "working" ? "work" : "stroll";
 }
 
 /** The script for what the employee is doing anyway, when nothing else is going on. */
@@ -95,6 +111,8 @@ export function baseScript(s: Standing, rng: () => number = Math.random, firstSt
           ...(s.asking !== "fresh" ? [{ do: "face", toward: DOOR } as Step] : []),
         ],
       };
+    case "meet":
+      return meetScript(s.meeting ?? 0);
     case "work":
       return { kind: "work", steps: [{ do: "walk", to: SEAT(s.desk) }, { do: "pose", pose: "typing" }] };
     default:
@@ -114,7 +132,44 @@ export function strollScript(rng: () => number = Math.random, first = false): Sc
   };
 }
 
+/** To the meeting room. The lead (seat 0) first stops at the 📌 board to take the issue. Held until it ends. */
+export function meetScript(seat: number): Script {
+  const at = MEETING_SEATS[seat] ?? MEETING_SEATS[0];
+  return {
+    kind: "meet",
+    steps: [
+      { do: "pose", pose: "stand" },
+      ...(seat === 0
+        ? ([
+            { do: "walk", to: BOARD_SPOT },
+            { do: "face", toward: BOARD },
+            { do: "say", bubble: { text: "📌 이슈 확인!", tone: "work" }, ms: 1500 },
+            { do: "wait", ms: 900 },
+          ] as Step[])
+        : []),
+      { do: "walk", to: at },
+      { do: "face", toward: MEETING_TABLE },
+    ],
+  };
+}
+
 /* ---------- one-off scenes for things that happened ---------- */
+
+/** A plan was approved: the lead stops by each assignee's desk ("이거 부탁해요!"), in plan order. */
+export function handoffScript(desks: number[]): Script {
+  const steps: Step[] = [{ do: "pose", pose: "stand" }];
+  for (const d of desks) {
+    const seat = SEAT(d);
+    const beside = { x: seat.x + 44, y: seat.y + 10 };
+    steps.push(
+      { do: "walk", to: beside },
+      { do: "face", toward: seat },
+      { do: "say", bubble: { text: "📋 이거 부탁해요!", tone: "work" }, ms: 1600 },
+      { do: "wait", ms: 1600 },
+    );
+  }
+  return { kind: "handoff", steps };
+}
 
 /** A task ended. Off to the report box, unless the next task already started: then just a ✅ at the desk. */
 export function reportScene(

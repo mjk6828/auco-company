@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { theme } from "@/features/office";
 import { Avatar, EmployeeDialog, roleEmoji } from "@/features/staff";
+import { IssueBoard, needsOwner, useIssues } from "@/features/issues";
 import { useApprovals } from "@/features/work";
 import { useBubbles } from "../hooks/useBubbles";
 import { useLessMotion } from "../hooks/useLessMotion";
@@ -24,6 +25,17 @@ export function OfficeView({ officeId }: { officeId: number }) {
   const { bubbles, say } = useBubbles(officeId);
   const { approvals, resolved } = useApprovals(officeId);
   const [lessMotion, toggleMotion] = useLessMotion();
+  const { issues, error: issuesError, changed: issueChanged } = useIssues(officeId);
+  const [board, setBoard] = useState(false);
+  // one side panel at a time: picking an employee closes the board and the other way round
+  const pick = (id: number | null) => {
+    setSelected(id);
+    if (id !== null) setBoard(false);
+  };
+  const openBoard = () => {
+    setSelected(null);
+    setBoard(true);
+  };
 
   if (error)
     return (
@@ -38,6 +50,8 @@ export function OfficeView({ officeId }: { officeId: number }) {
   const current = employees.find((e) => e.id === selected) ?? null;
   const working = employees.filter((e) => e.status === "working").length;
   const asking = firstAskByEmployee(approvals, employees);
+  const waitingIssues = issues.filter(needsOwner).length;
+  const side = current || board;
 
   return (
     <div className="mx-auto flex w-full max-w-[1500px] flex-1 flex-col gap-4 p-4 md:p-6">
@@ -54,7 +68,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
             <button
               type="button"
               className="rounded-full border-2 border-[#ffd36e] bg-[#fffaf0] px-3 py-0.5 font-display shadow-sm hover:-translate-y-0.5"
-              onClick={() => setSelected(approvals.find((a) => asking.has(a.employee_id))?.employee_id ?? null)}
+              onClick={() => pick(approvals.find((a) => asking.has(a.employee_id))?.employee_id ?? null)}
               title="손 든 직원에게 가서 확인해 주세요"
             >
               🙋 승인 대기 {approvals.filter((a) => asking.has(a.employee_id)).length}
@@ -80,6 +94,9 @@ export function OfficeView({ officeId }: { officeId: number }) {
             🎬 연출 줄이기
           </button>
         </div>
+        <button className="btn btn-ghost" onClick={openBoard} title="이슈 등록하고 팀에 맡기기">
+          📌 이슈{waitingIssues > 0 && <span className="ml-1 rounded-full bg-[#ff7a59] px-1.5 text-xs text-white">확인 {waitingIssues}</span>}
+        </button>
         <button className="btn btn-ghost" onClick={() => setDialog("morning")} disabled={employees.length === 0} title="쉬고 있는 직원 모두 기본 업무 시작">
           ☀️ 모두 출근
         </button>
@@ -88,7 +105,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
         </button>
       </header>
 
-      <div className={`grid flex-1 gap-4 ${current ? "lg:grid-cols-[1fr_400px]" : ""}`}>
+      <div className={`grid flex-1 gap-4 ${side ? "lg:grid-cols-[1fr_400px]" : ""}`}>
         <div className="min-w-0 space-y-4">
           <OfficeMap
             name={office.name}
@@ -97,15 +114,18 @@ export function OfficeView({ officeId }: { officeId: number }) {
             bubbles={bubbles}
             asking={asking}
             lessMotion={lessMotion}
+            issues={issues}
+            waitingIssues={waitingIssues}
+            onBoard={openBoard}
             selectedId={selected}
-            onSelect={setSelected}
+            onSelect={pick}
           />
           {employees.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {employees.map((e) => (
                 <button
                   key={e.id}
-                  onClick={() => setSelected(e.id)}
+                  onClick={() => pick(e.id)}
                   className={`flex items-center gap-2 rounded-2xl border-2 bg-white py-1 pl-1 pr-3 text-left transition hover:-translate-y-0.5 ${
                     selected === e.id ? "border-brand" : "border-line"
                   }`}
@@ -137,6 +157,18 @@ export function OfficeView({ officeId }: { officeId: number }) {
               onDecided={resolved}
               onClose={() => setSelected(null)}
               onEdit={() => setDialog("edit")}
+            />
+          </div>
+        )}
+        {board && !current && (
+          <div className="h-[calc(100vh-140px)] min-h-[520px] lg:sticky lg:top-4">
+            <IssueBoard
+              officeId={officeId}
+              employees={employees}
+              issues={issues}
+              error={issuesError}
+              onChanged={issueChanged}
+              onClose={() => setBoard(false)}
             />
           </div>
         )}

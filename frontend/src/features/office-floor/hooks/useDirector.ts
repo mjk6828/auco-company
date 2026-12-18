@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { Issue, IssueLiveMessage } from "@/features/issues";
 import { type Employee, roleEmoji } from "@/features/staff";
 import { type Approval, type Bubble, type WorkLiveMessage, parseServerTime } from "@/features/work";
 import { useLive } from "@/shared/live";
@@ -15,6 +16,7 @@ import {
   baseKind,
   baseScript,
   chatKey,
+  handoffScript,
   leaveScript,
   pickChat,
   reportScene,
@@ -23,6 +25,7 @@ import {
   walkMs,
 } from "../model/choreography";
 import { DOOR, inLounge } from "../model/layout";
+import { handoffOrder, meetingSeats, speechBubble } from "../model/meeting";
 
 /** What the map draws for one character. */
 export type ActorView = {
@@ -68,7 +71,7 @@ type Actor = ActorView & {
   started: boolean;
 };
 
-const keyOf = (s: Standing) => `${baseKind(s)}:${s.desk}:${s.asking ?? ""}`;
+const keyOf = (s: Standing) => `${baseKind(s)}:${s.desk}:${s.asking ?? ""}:${s.meeting ?? ""}`;
 
 /**
  * The director: holds every character's position and script on the floor and plays the scripts step by step.
@@ -121,7 +124,7 @@ export class Stage {
   }
 
   /** Bring the cast in line with the roster and everyone's standing state (work, question, rest). */
-  sync(employees: Employee[], asking: Map<number, Approval>, now: number) {
+  sync(employees: Employee[], asking: Map<number, Approval>, now: number, seats: Map<number, number> = new Map()) {
     let dirty = false;
     const ids = new Set(employees.map((e) => e.id));
     this.roster = ids;
@@ -143,6 +146,7 @@ export class Stage {
         status: emp.status,
         desk: emp.desk,
         asking: q ? askingStage(parseServerTime(q.created_at), now) : undefined,
+        meeting: seats.get(emp.id),
       };
       let a = this.actors.get(emp.id);
       if (!a) {
@@ -174,7 +178,7 @@ export class Stage {
         // the base state moved on: it takes over from the old base script, but not from a scene in progress
         let next = baseScript(standing, this.rng, first);
         // work just ended (done, failed or cancelled): stand by the desk a moment, a report walk may follow (taskEnded)
-        if (a.script?.kind === "work" && next.kind === "stroll")
+        if ((a.script?.kind === "work" || a.script?.kind === "meet") && next.kind === "stroll")
           next = { ...next, steps: [{ do: "wait", ms: REPORT_SETTLE_MS + 300 }, ...next.steps] };
         if (isNew) {
           // drawn at the door first, so the walk in shows (otherwise they would pop up at the desk)
@@ -219,6 +223,25 @@ export class Stage {
       else if (this.play(a, scene.script)) a.slot = slot;
       this.changed();
     }, REPORT_SETTLE_MS);
+  }
+
+  /** Someone said something in a meeting: the start of it over their head (the minutes are on the board). */
+  spoke(id: number, text: string) {
+    const a = this.actors.get(id);
+    if (!a || a.leaving) return;
+    this.say(a, { text: speechBubble(text), tone: "work" }, 6000);
+    this.changed();
+  }
+
+  /** A plan was approved: the lead stops by each assignee's desk (only people still on the floor). */
+  handoff(leadId: number, assignees: number[]) {
+    const lead = this.actors.get(leadId);
+    if (!lead || lead.leaving) return;
+    const desks = assignees.flatMap((id) => {
+      const a = this.actors.get(id);
+      return a && !a.leaving ? [a.standing.desk] : [];
+    });
+    if (desks.length > 0 && this.play(lead, handoffScript(desks))) this.changed();
   }
 
   private say(a: Actor, bubble: Bubble, ms: number) {
@@ -324,7 +347,7 @@ export class Stage {
   /** A script ran out: work and questions hold their pose; everything else goes back to the base state. */
   private finished(a: Actor) {
     const s = a.script;
-    if (s && (s.kind === "work" || s.kind === "ask")) return;
+    if (s && (s.kind === "work" || s.kind === "ask" || s.kind === "meet")) return;
     a.script = undefined;
     // with less motion, resting people stay where they are instead of hopping from spot to spot
     if (this.reduced && baseKind(a.standing) === "stroll") return;
@@ -419,8 +442,21 @@ export class Stage {
 }
 
 /** Every character on the floor, as the director currently has them. */
-export function useDirector(employees: Employee[], asking: Map<number, Approval>, lessMotion = false): ActorView[] {
+const TALK = new Set(["meeting_open", "meeting_opinion", "meeting_close"]);
+
+export function useDirector(
+  employees: Employee[],
+  asking: Map<number, Approval>,
+  lessMotion = false,
+  issues: Issue[] = [],
+): ActorView[] {
   const [stage] = useState(() => new Stage());
+  const seats = useMemo(() => meetingSeats(issues), [issues]);
+  // the last status seen per issue: a plan starting (planned → in_progress) sends the lead round the desks
+  const seen = useRef(new Map<number, Issue["status"]>());
+  useEffect(() => {
+    for (const i of issues) if (!seen.current.has(i.id)) seen.current.set(i.id, i.status);
+  }, [issues]);
 
   useLayoutEffect(() => {
     stage.setReduced(lessMotion);
@@ -437,15 +473,23 @@ export function useDirector(employees: Employee[], asking: Map<number, Approval>
 
   // before paint: never draw one frame with the old cast (someone removed still there, a newcomer missing)
   useLayoutEffect(() => {
-    stage.sync(employees, asking, Math.max(now, Date.now()));
-  }, [stage, employees, asking, now]);
+    stage.sync(employees, asking, Math.max(now, Date.now()), seats);
+  }, [stage, employees, asking, now, seats]);
 
   useEffect(() => () => stage.dispose(), [stage]);
 
   // a finished task sends its employee to the report box (the stage ignores people it does not know)
-  useLive<WorkLiveMessage>((m) => {
-    if (m.type === "task" && (m.task.status === "done" || m.task.status === "failed"))
+  // (a meeting turn is not: they are in the meeting room and the meeting goes on)
+  useLive<WorkLiveMessage | IssueLiveMessage>((m) => {
+    if (m.type === "task" && (m.task.status === "done" || m.task.status === "failed") && !TALK.has(m.task.kind))
       stage.taskEnded(m.task.employee_id, m.task.status);
+    else if (m.type === "meeting_note") stage.spoke(m.note.speaker_id, m.note.text);
+    else if (m.type === "issue") {
+      const before = seen.current.get(m.issue.id);
+      seen.current.set(m.issue.id, m.issue.status);
+      if (before === "planned" && m.issue.status === "in_progress" && m.issue.lead_id !== null)
+        stage.handoff(m.issue.lead_id, handoffOrder(m.issue));
+    }
   });
 
   return useSyncExternalStore(stage.subscribe, stage.getSnapshot, stage.getSnapshot);

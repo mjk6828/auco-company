@@ -21,6 +21,8 @@ export interface Employee extends AvatarLook {
   model: string;
   permission_mode: PermissionMode;
   desk: number;
+  /** 👑 the office's team lead (at most one per office): takes issues to the meeting room. */
+  is_lead: boolean;
   status: EmployeeStatus;
   session_id: string | null;
   created_at: string;
