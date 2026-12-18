@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -277,17 +279,15 @@ def test_approval_run_gets_a_private_mcp_config_and_no_secret_in_argv(fake_bin, 
     assert outcome.end is AgentEnd.DONE
     seen = json.loads(record.read_text())
     argv = seen["argv"]
-    assert argv[argv.index("--permission-prompt-tool") + 1] == "mcp__auco__approve"
+    [name] = seen["mcp"]["config"]["mcpServers"]
+    assert re.fullmatch(r"auco_[0-9a-f]{12}", name)  # unguessable: no other MCP config can shadow it
+    assert argv[argv.index("--permission-prompt-tool") + 1] == f"mcp__{name}__approve"
     assert not any("secret-token-123" in a for a in argv)  # the token only lives in the 0600 file
     assert seen["mcp"]["mode"] == "0o600"
-    assert seen["mcp"]["config"] == {
-        "mcpServers": {
-            "auco": {
-                "type": "http",
-                "url": "http://127.0.0.1:8000/mcp",
-                "headers": {"Authorization": "Bearer secret-token-123"},
-            }
-        }
+    assert seen["mcp"]["config"]["mcpServers"][name] == {
+        "type": "http",
+        "url": "http://127.0.0.1:8000/mcp",
+        "headers": {"Authorization": "Bearer secret-token-123"},
     }
     assert seen["env"]["MCP_TOOL_TIMEOUT"] == str((600 + 60) * 1000)  # longer than our own expiry
     assert not os.path.exists(seen["mcp"]["path"])  # deleted after the run
@@ -316,3 +316,33 @@ def test_allowed_tools_are_separate_arguments(fake_bin, tmp_path, monkeypatch, r
     argv = json.loads(record.read_text())["argv"]
     i = argv.index("--allowedTools")
     assert argv[i + 1 : i + 3] == ["Bash(npm test)", "WebFetch(domain:a.com)"]
+
+
+def test_each_run_gets_a_different_server_name(fake_bin, tmp_path, monkeypatch, record):
+    scenario(monkeypatch, "success")
+    runner = ClaudeCliRunner(fake_bin, "http://127.0.0.1:8000/mcp")
+    names = []
+    for _ in range(2):
+        run(runner, dataclasses.replace(request(tmp_path), approval_token="t"))  # noqa: S106 (fake token)
+        names.append(next(iter(json.loads(record.read_text())["mcp"]["config"]["mcpServers"])))
+    assert names[0] != names[1]
+
+
+def test_config_file_is_deleted_when_the_run_is_cancelled(fake_bin, tmp_path, monkeypatch, record):
+    scenario(monkeypatch, "slow")
+    runner = ClaudeCliRunner(fake_bin, "http://127.0.0.1:8000/mcp")
+    req = dataclasses.replace(request(tmp_path), approval_token="t")  # noqa: S106 (fake token)
+
+    async def go() -> None:
+        async def nothing(_: object) -> None:
+            return None
+
+        job = asyncio.ensure_future(runner.run(req, nothing, nothing))
+        while not record.exists() or not record.read_text():  # noqa: ASYNC110 (waiting on another process)
+            await asyncio.sleep(0.02)
+        job.cancel()  # the worker task is cancelled (shutdown): not a normal end of the run
+        with contextlib.suppress(asyncio.CancelledError):
+            await job
+
+    asyncio.run(asyncio.wait_for(go(), 10))
+    assert not os.path.exists(json.loads(record.read_text())["mcp"]["path"])

@@ -1,5 +1,5 @@
 """The /mcp endpoint: an MCP server with one tool, `approve`, that employee claude processes call through
-`--permission-prompt-tool mcp__auco__approve` when they need permission.
+`--permission-prompt-tool mcp__<per-run server name>__approve` when they need permission.
 
 Every request must carry `Authorization: Bearer <run token>`; the token says which task is asking. What the agent
 sends (tool name, input) is untrusted data: it is only described to the owner, never executed here."""
@@ -7,6 +7,7 @@ sends (tool name, input) is untrusted data: it is only described to the owner, n
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any, Optional
 
 from mcp.server.mcpserver import Context, MCPServer
@@ -16,10 +17,10 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from ..application.use_cases import RequestApproval
 from ..domain.ports import RunTokens
 
-SERVER_NAME = "auco"
+SERVER_NAME = "auco"  # claude knows the server by the per-run name in its --mcp-config, not by this
 TOOL_NAME = "approve"
-PROMPT_TOOL = f"mcp__{SERVER_NAME}__{TOOL_NAME}"  # what claude gets as --permission-prompt-tool
 PATH = "/mcp"
+log = logging.getLogger(__name__)
 
 
 def bearer(headers: Any) -> Optional[str]:
@@ -46,6 +47,8 @@ class _RequireRunToken:
             headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
             token = bearer(headers)
             if token is None or self.tokens.task_of(token) is None:
+                # never log the token; a refusal here usually means AUTOCO_MCP_URL points at another backend
+                log.warning("/mcp refused a request without a live run token (check AUTOCO_MCP_URL)")
                 await JSONResponse({"detail": "인증되지 않은 요청이에요."}, status_code=401)(scope, receive, send)
                 return
         await self.app(scope, receive, send)

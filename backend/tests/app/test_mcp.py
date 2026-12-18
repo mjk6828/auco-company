@@ -119,3 +119,40 @@ def test_each_run_gets_its_own_token(mcp_api: Api):
 def test_bypass_permissions_runs_get_no_token(mcp_api: Api):
     _, _, _, token = start(mcp_api, permission_mode="bypassPermissions")
     assert token is None
+
+
+@pytest.mark.parametrize("method", ["GET", "DELETE"])
+def test_every_method_needs_a_token(mcp_api: Api, method: str):
+    start(mcp_api)
+    assert mcp_api.c.request(method, "/mcp", headers=HEADERS).status_code == 401
+
+
+def test_token_dies_when_the_run_crashes(data_dir: Path, workdir: Path):
+    from app.work.domain.ports import AgentEnd, AgentOutcome
+
+    runner = FakeRunner(outcome=lambda r: AgentOutcome(AgentEnd.CRASHED, error="boom"))
+    with TestClient(make_app(data_dir, runner), base_url=BASE) as client:
+        api = Api(client, runner, workdir)
+        office = api.office()
+        emp = api.hire(office["id"])
+        task = api.order(emp["id"])
+        api.wait_status(emp["id"], task["id"], "failed")
+        token = runner.requests[-1].approval_token
+        assert token and rpc(api, token, "tools/list").status_code == 401
+
+
+def test_token_dies_when_the_task_is_cancelled(mcp_api: Api):
+    _, emp, task, token = start(mcp_api)
+    mcp_api.call("POST", f"/api/tasks/{task['id']}/cancel")
+    mcp_api.wait_status(emp["id"], task["id"], "cancelled")
+    assert rpc(mcp_api, token, "tools/list").status_code == 401
+
+
+def test_cancelling_the_task_answers_an_open_question_with_deny(mcp_api: Api):
+    office, emp, task, token = start(mcp_api)
+    with ThreadPoolExecutor(1) as pool:
+        pending = pool.submit(call_approve, mcp_api, token)
+        mcp_api.wait(lambda: len(mcp_api.call("GET", f"/api/offices/{office['id']}/approvals")) == 1, "asked")
+        mcp_api.call("POST", f"/api/tasks/{task['id']}/cancel")
+        answer = text_result(pending.result(timeout=5))
+    assert answer["behavior"] == "deny"

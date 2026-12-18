@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import os
+import secrets
 import shutil
 import tempfile
 from collections.abc import Awaitable, Callable
@@ -74,13 +75,16 @@ def _outputs(msg: dict[str, Any]) -> list[AgentOutput]:
     return out
 
 
-PROMPT_TOOL = "mcp__auco__approve"  # the `approve` tool of the "auco" server in the run's MCP config
+def approval_server_name() -> str:
+    """A fresh MCP server name per run, so no server in the user's or the project's own MCP config (same name)
+    can stand in for ours as the permission prompt tool."""
+    return f"auco_{secrets.token_hex(6)}"
 
 
-def mcp_config(url: str, token: str) -> str:
+def mcp_config(server_name: str, url: str, token: str) -> str:
     """The --mcp-config file content. Holds the run token, so it goes in a private file, never in argv."""
     server = {"type": "http", "url": url, "headers": {"Authorization": f"Bearer {token}"}}
-    return json.dumps({"mcpServers": {"auco": server}})
+    return json.dumps({"mcpServers": {server_name: server}})
 
 
 class ClaudeCliRunner:
@@ -139,10 +143,11 @@ class ClaudeCliRunner:
         env = {k: v for k, v in os.environ.items() if k not in _STRIP_ENV}
         config_path: Optional[str] = None
         if request.approval_token and self.mcp_url:
-            fd, config_path = tempfile.mkstemp(prefix="auco-mcp-", suffix=".json")  # 0600, only we can read it
+            name = approval_server_name()
+            fd, config_path = tempfile.mkstemp(prefix="auco-mcp-", suffix=".json")  # 0600, only this user
             with os.fdopen(fd, "w") as f:
-                f.write(mcp_config(self.mcp_url, request.approval_token))
-            args += ["--mcp-config", config_path, "--permission-prompt-tool", PROMPT_TOOL]
+                f.write(mcp_config(name, self.mcp_url, request.approval_token))
+            args += ["--mcp-config", config_path, "--permission-prompt-tool", f"mcp__{name}__approve"]
             env["MCP_TOOL_TIMEOUT"] = str(self.mcp_timeout_ms)
         if request.allowed_tools:
             args += ["--allowedTools", *request.allowed_tools]

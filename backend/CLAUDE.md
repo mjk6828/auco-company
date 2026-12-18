@@ -3,7 +3,7 @@
 ## 명령 (이 폴더에서)
 
 - 설치: `python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'` (테스트·린트 도구 포함)
-- 실행: `.venv/bin/uvicorn app.main:app --reload --port 8000`
+- 실행: `make backend`(루트) 또는 `AUTOCO_MCP_URL=http://127.0.0.1:8000/mcp .venv/bin/uvicorn app.main:app --reload --port 8000 --timeout-graceful-shutdown 5`. 포트를 바꾸면 `AUTOCO_MCP_URL`도 같이 바꾼다(직원 claude가 승인을 물으러 오는 주소). graceful 타임아웃이 없으면 대기 중인 승인 요청 때문에 종료·리로드가 멈춘다.
 - 임시 데이터로 실행: `AUTOCO_DATA_DIR=<임시폴더> .venv/bin/uvicorn app.main:app --port 8000`
 - DB 마이그레이션 (Alembic, 이 폴더에서):
   - 적용: 서버가 시작할 때 자동으로 `upgrade head`. 수동은 `.venv/bin/alembic upgrade head`
@@ -69,7 +69,7 @@ migrations/                    Alembic env.py와 versions/000N_*.py
 
 - claude 호출: `claude -p --output-format stream-json --verbose --model --permission-mode --append-system-prompt [--resume]`
   - 프롬프트는 stdin으로 넘기고, `cwd`는 사무실 폴더다.
-  - 승인: `bypassPermissions`가 아니면 업무마다 일회용 토큰(`RunTokens`)을 발급해 `--mcp-config <0600 임시 파일> --permission-prompt-tool mcp__auco__approve`를 붙이고, 실행이 끝나면 파일을 지우고 토큰을 폐기한다. 토큰은 argv·로그에 넣지 않는다. `MCP_TOOL_TIMEOUT`은 우리 만료보다 길게. "항상 허용" 규칙은 `--allowedTools`로 넘긴다.
+  - 승인: `bypassPermissions`가 아니면 업무마다 일회용 토큰(`RunTokens`)을 발급해 `--mcp-config <0600 임시 파일> --permission-prompt-tool mcp__<실행마다 무작위 서버 이름>__approve`를 붙이고, 실행이 끝나면 파일을 지우고 토큰을 폐기한다. 토큰은 argv·로그에 넣지 않는다. `MCP_TOOL_TIMEOUT`은 우리 만료보다 길게. "항상 허용" 규칙은 `--allowedTools`로 넘긴다.
   - `/mcp`(`work/interface/mcp.py`)는 유효한 실행 토큰이 없으면 401. 승인을 묻는 업무는 토큰으로만 정하고 에이전트가 보낸 값으로 정하지 않는다. 도구는 `structured_output=False`(claude가 structuredContent를 거부). MCP 세션 매니저는 앱 lifespan 안에서 돈다.
   - 부모가 Claude Code 안에서 떠 있을 때를 대비해 `CLAUDECODE` 등 env를 지운다(`work/infrastructure/claude_cli.py`의 `_STRIP_ENV`).
   - stream-json 원문 해석은 이 파일 안에서만 한다. 밖으로는 `AgentOutput`/`AgentOutcome`만 나간다.
