@@ -27,6 +27,7 @@ class Member:
     session_id: Optional[str]
     routine: str = ""
     allowed_tools: tuple[str, ...] = ()
+    skills: tuple[int, ...] = ()  # 🧰 skill library ids
     is_lead: bool = False
 
 
@@ -45,6 +46,29 @@ class MemberDirectory(Protocol):
 
 class WorkplaceDirectory(Protocol):
     def find(self, office_id: int) -> Optional[Workplace]: ...
+
+
+@dataclass(frozen=True)
+class SkillFileCopy:
+    path: str  # relative path inside the skill folder
+    data: bytes
+    executable: bool
+
+
+@dataclass(frozen=True)
+class SkillMount:
+    slug: str  # claude knows it as auco-skills:<slug>
+    files: tuple[SkillFileCopy, ...]  # the reviewed bytes, written into a fresh folder for each run
+
+
+@dataclass(frozen=True)
+class SkillKit:
+    mounts: tuple[SkillMount, ...] = ()
+    notes: tuple[str, ...] = ()  # skills left out, for the diary
+
+
+class SkillShelf(Protocol):
+    def prepare(self, skill_ids: tuple[int, ...]) -> SkillKit: ...
 
 
 # ---------- persistence and scheduling ----------
@@ -161,6 +185,7 @@ class AgentRequest:
     resume_session: Optional[str]
     allowed_tools: tuple[str, ...] = ()  # "항상 허용" rules (--allowedTools)
     approval_token: Optional[str] = None  # set: unknown permissions are asked to the owner with this one-time token
+    skills: tuple[SkillMount, ...] = ()  # given to claude as one plugin (--plugin-dir), built per run
     disallowed_tools: tuple[str, ...] = ()  # never available, whatever the permission mode
     persist_session: bool = True  # False: --no-session-persistence (nothing of this run is kept)
     talk_only: bool = False  # a meeting turn: no tools, no MCP servers, no session saved

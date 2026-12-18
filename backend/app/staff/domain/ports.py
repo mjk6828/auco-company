@@ -14,6 +14,14 @@ class EmployeeRepository(Protocol):
     def delete(self, employee_id: int) -> None: ...
 
 
+class SkillLibrary(Protocol):
+    """What the staff context needs from the skill context."""
+
+    def usable(self, skill_ids: list[int]) -> set[int]:
+        """Those of `skill_ids` that are reviewed and in use."""
+        ...
+
+
 class OfficeDirectory(Protocol):
     """What the staff context needs from the office context."""
 

@@ -3,7 +3,8 @@ import type { Employee } from "@/features/staff";
 import { previewMorning } from "./morning";
 
 const emp = (id: number, routine: string, status: Employee["status"] = "idle"): Employee => ({
-  id, office_id: 1, name: `직원${id}`, role: "QA", persona: "", routine, allowed_tools: [], model: "haiku", permission_mode: "acceptEdits",
+  id, office_id: 1, name: `직원${id}`, role: "QA", persona: "", routine, allowed_tools: [],
+  skills: [], model: "haiku", permission_mode: "acceptEdits",
   desk: id, is_lead: false, status, session_id: null, created_at: "", skin: "#FFFFFF", hair: "#000000", hair_style: 0, shirt: "#7CC6FE",
 });
 

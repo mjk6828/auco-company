@@ -18,18 +18,22 @@ atexit.register(shutil.rmtree, _IMPORT_DATA_DIR, ignore_errors=True)
 NO_CLAUDE = "/nonexistent/claude"
 os.environ["AUTOCO_DATA_DIR"] = _IMPORT_DATA_DIR
 os.environ["AUTOCO_CLAUDE_BIN"] = NO_CLAUDE
+os.environ["AUTOCO_CLAUDE_HOME"] = os.path.join(_IMPORT_DATA_DIR, "no-claude-home")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.main import create_app  # noqa: E402
 from app.settings import Settings  # noqa: E402
 
-from .fakes import FakeRunner  # noqa: E402
+from .fakes import FakeFetcher, FakeRunner  # noqa: E402
 
 
-def make_app(data_dir: Path, runner: FakeRunner):  # type: ignore[no-untyped-def]
-    """The only way tests build an app: always a temp data folder, always a fake runner, never a real claude."""
-    return create_app(Settings(data_dir=data_dir, claude_bin=NO_CLAUDE), runner=runner)
+def make_app(data_dir: Path, runner: FakeRunner, claude_home: Path | None = None, fetcher=None):  # type: ignore[no-untyped-def]
+    """The only way tests build an app: always a temp data folder, always a fake runner, never a real claude,
+    never the real ~/.claude (skills are copied from `claude_home`, a temp folder) and never the internet."""
+    home = claude_home or data_dir.parent / "claude-home"
+    settings = Settings(data_dir=data_dir, claude_bin=NO_CLAUDE, claude_home=home)
+    return create_app(settings, runner=runner, skill_fetcher=fetcher or FakeFetcher())
 
 
 def wait_until(check: Callable[[], bool], what: str, timeout: float = 5.0) -> None:
@@ -106,6 +110,13 @@ def runner() -> FakeRunner:
 
 
 @pytest.fixture
-def api(data_dir: Path, workdir: Path, runner: FakeRunner) -> Iterator[Api]:
-    with TestClient(make_app(data_dir, runner)) as client:  # runs the lifespan: migrations, recovery, queue
+def fetcher() -> FakeFetcher:
+    return FakeFetcher()
+
+
+@pytest.fixture
+def api(data_dir: Path, workdir: Path, runner: FakeRunner, fetcher: FakeFetcher) -> Iterator[Api]:
+    with TestClient(
+        make_app(data_dir, runner, fetcher=fetcher)
+    ) as client:  # runs the lifespan: migrations, recovery, queue
         yield Api(client, runner, workdir)

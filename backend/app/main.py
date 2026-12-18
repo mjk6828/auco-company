@@ -25,11 +25,22 @@ from .shared.infrastructure.db import Database
 from .shared.infrastructure.live import Hub
 from .shared.interface.http import register_error_handlers
 from .shared.interface.live import build_router as live_router
+from .skill.application import use_cases as skill
+from .skill.domain.events import SkillRemoved
+from .skill.domain.ports import SkillFetcher
+from .skill.infrastructure.fetcher import HttpSkillFetcher
+from .skill.infrastructure.files import FileSkillStore
+from .skill.infrastructure.live import publish_skills_to_live
+from .skill.infrastructure.local_catalog import ClaudeHomeSkillCatalog
+from .skill.infrastructure.repository import SqlSkillRepository
+from .skill.interface.router import SkillUses
+from .skill.interface.router import build_router as skill_router
 from .staff.application import use_cases as staff
 from .staff.domain.events import EmployeeRemoved
 from .staff.infrastructure.live import publish_staff_to_live
 from .staff.infrastructure.office_directory import OfficeDirectoryAdapter
 from .staff.infrastructure.repository import SqlEmployeeRepository
+from .staff.infrastructure.skill_library import SkillLibraryAdapter
 from .staff.interface.router import build_router as staff_router
 from .work.application import issues as issue_cases
 from .work.application import use_cases as work
@@ -47,6 +58,7 @@ from .work.infrastructure.issues import SqlIssueRepository
 from .work.infrastructure.live import publish_work_to_live
 from .work.infrastructure.queue import AsyncioTaskQueue
 from .work.infrastructure.repository import SqlTaskRepository
+from .work.infrastructure.skill_shelf import SkillShelfAdapter
 from .work.infrastructure.tokens import InMemoryRunTokens
 from .work.interface.issues import build_router as issues_router
 from .work.interface.mcp import PATH as MCP_PATH
@@ -54,8 +66,12 @@ from .work.interface.mcp import build_mcp
 from .work.interface.router import build_router as work_router
 
 
-def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner] = None) -> FastAPI:
-    """`runner` replaces the claude CLI (tests pass a fake that never calls the real one)."""
+def create_app(
+    settings: Optional[Settings] = None,
+    runner: Optional[AgentRunner] = None,
+    skill_fetcher: Optional[SkillFetcher] = None,
+) -> FastAPI:
+    """`runner` replaces the claude CLI and `skill_fetcher` the internet (tests never use the real ones)."""
     settings = settings or Settings.from_env()
     bus, hub, db = EventBus(), Hub(), Database(settings.data_dir)
 
@@ -67,12 +83,37 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
         else ClaudeCliRunner(settings.claude_bin, settings.mcp_url, settings.approval_wait_s)
     )
 
+    # ---------- skill ----------
+    skill_repo, skill_store = SqlSkillRepository(db), FileSkillStore(settings.data_dir / "skills")
+    local_skills = ClaudeHomeSkillCatalog(settings.claude_home)
+    fetcher = skill_fetcher if skill_fetcher is not None else HttpSkillFetcher()
+    add_bundle, fetched = skill.AddBundle(skill_repo, skill_store, bus), skill.FetchedArchives()
+    skill_locks = skill.SkillLocks()
+    skill_uses = SkillUses(
+        list_skills=skill.ListSkills(skill_repo),
+        get_skill=skill.GetSkill(skill_repo, skill_store),
+        list_local=skill.ListLocalSkills(skill_repo, local_skills),
+        import_local=skill.ImportLocalSkills(skill_repo, local_skills, add_bundle),
+        fetch=skill.FetchSkills(skill_repo, fetcher, fetched),
+        add_fetched=skill.AddFetchedSkills(skill_repo, fetched, add_bundle),
+        check_update=skill.CheckSkillUpdate(skill_repo, skill_store, fetcher, local_skills, bus, skill_locks),
+        accept_update=skill.AcceptSkillUpdate(skill_repo, skill_store, bus, skill_locks),
+        discard_update=skill.DiscardSkillUpdate(skill_repo, skill_store, bus, skill_locks),
+        approve=skill.ApproveSkill(skill_repo, bus),
+        disable=skill.DisableSkill(skill_repo, bus),
+        enable=skill.EnableSkill(skill_repo, bus),
+        remove=skill.RemoveSkill(skill_repo, skill_store, bus, skill_locks),
+    )
+    skill_library = SkillLibraryAdapter(skill.UsableSkills(skill_repo))
+    skill_shelf = SkillShelfAdapter(skill.PrepareSkills(skill_repo, skill_store))
+
     # ---------- staff ----------
     get_office = office.GetOffice(office_repo)
     list_employees = staff.ListEmployees(employee_repo)
     get_employee = staff.GetEmployee(employee_repo)
-    hire = staff.HireEmployee(employee_repo, OfficeDirectoryAdapter(get_office), bus)
-    update_employee = staff.UpdateEmployee(employee_repo, bus)
+    hire = staff.HireEmployee(employee_repo, OfficeDirectoryAdapter(get_office), skill_library, bus)
+    update_employee = staff.UpdateEmployee(employee_repo, skill_library, bus)
+    detach_skill = staff.DetachSkill(employee_repo, bus)
     fire = staff.FireEmployee(employee_repo, bus)
     allow_tool = staff.AllowTool(employee_repo, bus)
     appoint_lead = staff.AppointLead(employee_repo, bus)
@@ -91,7 +132,7 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
     # ---------- work ----------
     members, workplaces = MemberDirectoryAdapter(get_employee, list_employees), WorkplaceDirectoryAdapter(get_office)
     tokens = InMemoryRunTokens()
-    run_task = work.RunTask(task_repo, members, workplaces, runner, bus, tokens)
+    run_task = work.RunTask(task_repo, members, workplaces, runner, bus, tokens, skill_shelf)
     queue = AsyncioTaskQueue(run_task)
     assign = work.AssignTask(task_repo, members, queue, bus)
     assign_routine = work.AssignRoutine(task_repo, members, queue, bus)
@@ -140,6 +181,9 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
         await close_task_approvals(ev.task_id)
         await track_work.finished(ev.employee_id, succeeded=ev.status is not TaskStatus.FAILED)
 
+    async def _skill_removed(ev: SkillRemoved) -> None:
+        await detach_skill(ev.skill_id)
+
     async def _session_seen(ev: AgentSessionSeen) -> None:
         await track_work.session_seen(ev.employee_id, ev.session_id)
 
@@ -152,8 +196,10 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
     bus.subscribe(TaskStarted, _task_started)
     bus.subscribe(TaskFinished, _task_finished)
     bus.subscribe(AgentSessionSeen, _session_seen)
+    bus.subscribe(SkillRemoved, _skill_removed)
     publish_staff_to_live(bus, hub)
     publish_work_to_live(bus, hub)
+    publish_skills_to_live(bus, hub)
 
     # ---------- app ----------
     @asynccontextmanager
@@ -199,6 +245,7 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
             decide_approval,
         )
     )
+    app.include_router(skill_router(skill_uses))
     app.include_router(
         issues_router(
             post_issue,

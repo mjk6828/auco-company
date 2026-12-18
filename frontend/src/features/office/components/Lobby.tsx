@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { SkillLibrary } from "@/features/skill";
 import { Avatar } from "@/features/staff";
 import { officeApi } from "../api";
 import { useOffices } from "../hooks/useOffices";
@@ -88,6 +89,7 @@ export function Lobby() {
   const router = useRouter();
   const { offices, health, error, reload: load } = useOffices();
   const [creating, setCreating] = useState(false);
+  const [library, setLibrary] = useState(false);
 
   const total = offices?.reduce((n, o) => n + o.headcount, 0) ?? 0;
   const working = offices?.reduce((n, o) => n + o.working, 0) ?? 0;
@@ -105,6 +107,9 @@ export function Lobby() {
           <span className="rounded-full bg-white px-3 py-1 text-sm shadow-sm">👥 직원 {total}명</span>
           <span className="rounded-full bg-white px-3 py-1 text-sm shadow-sm">⌨️ {working}명 일하는 중</span>
           <HealthBadge health={health} error={error} />
+          <button className="btn btn-ghost" onClick={() => setLibrary(true)} disabled={!!error} title="직원에게 붙일 스킬을 들여오고 검토해요">
+            🧰 스킬 보관함
+          </button>
         </div>
       </header>
 
@@ -132,6 +137,7 @@ export function Lobby() {
         </button>
       </div>
 
+      {library && <SkillLibrary onClose={() => setLibrary(false)} />}
       {creating && (
         <CreateOfficeDialog onClose={() => setCreating(false)} onCreated={(id) => router.push(`/office/${id}`)} />
       )}

@@ -11,6 +11,7 @@ from ...shared.domain import Conflict, Invalid, utcnow
 MAX_DESKS = 8
 MAX_ROUTINE = 4000
 MAX_ALLOWED_TOOLS = 50
+MAX_SKILLS = 8
 MAX_RULE = 500
 _RULE_SHAPE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\([^()]+\))?")
 _HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -97,6 +98,7 @@ class Employee:
     desk: int
     routine: str = ""  # the default work order for this employee ("▶ 기본 업무")
     allowed_tools: list[str] = field(default_factory=list)  # "항상 허용": passed to claude as --allowedTools
+    skills: list[int] = field(default_factory=list)  # 🧰 skill library ids (only reviewed ones get attached)
     is_lead: bool = False  # 👑 팀장: takes the office's issues and runs its meetings (one per office)
     status: Status = Status.IDLE
     session_id: Optional[str] = None  # claude session resumed between tasks
@@ -178,6 +180,21 @@ class Employee:
         if len(self.allowed_tools) >= MAX_ALLOWED_TOOLS:
             raise Conflict(f"항상 허용은 {MAX_ALLOWED_TOOLS}개까지예요. 안 쓰는 것을 지워 주세요.")
         self.allowed_tools = [*self.allowed_tools, rule]
+
+    def set_skills(self, skill_ids: list[int], usable: set[int]) -> None:
+        """Attach skills. New ones must be reviewed and in use; ones already attached may stay while turned off."""
+        ids = list(dict.fromkeys(skill_ids))
+        if len(ids) > MAX_SKILLS:
+            raise Invalid(f"스킬은 한 직원에 {MAX_SKILLS}개까지 붙일 수 있어요.")
+        if any(i not in usable and i not in self.skills for i in ids):
+            raise Invalid("검토를 마친(사용 중인) 스킬만 붙일 수 있어요.")
+        self.skills = ids
+
+    def detach_skill(self, skill_id: int) -> bool:
+        if skill_id not in self.skills:
+            return False
+        self.skills = [i for i in self.skills if i != skill_id]
+        return True
 
     def move_to_desk(self, desk: int, taken_by_others: set[int]) -> None:
         if not 0 <= desk < MAX_DESKS:

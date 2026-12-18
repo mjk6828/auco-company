@@ -26,6 +26,16 @@ def main():
         path = sys.argv[sys.argv.index("--mcp-config") + 1]
         with open(path) as f:
             mcp = {"path": path, "mode": oct(os.stat(path).st_mode & 0o777), "config": json.load(f)}
+    plugin = None
+    if "--plugin-dir" in sys.argv:  # what the real CLI would load: every file under the plugin folder
+        root = sys.argv[sys.argv.index("--plugin-dir") + 1]
+        files = {}
+        for dirpath, _, names in os.walk(root):
+            for n in names:
+                full = os.path.join(dirpath, n)
+                with open(full, encoding="utf-8", errors="replace") as fh:
+                    files[os.path.relpath(full, root)] = fh.read()
+        plugin = {"root": root, "mode": oct(os.stat(root).st_mode & 0o777), "files": files}
     if record:
         with open(record, "w") as f:
             json.dump(
@@ -44,6 +54,7 @@ def main():
                         )
                     },
                     "mcp": mcp,
+                    "plugin": plugin,
                     "pid": os.getpid(),
                 },
                 f,
@@ -72,7 +83,19 @@ def main():
     sid = resume or "fake-session-1"
     if scenario == "odd_messages":  # real shapes the adapter must skip: hooks before init, unknown types
         emit({"type": "system", "subtype": "hook_started", "hook_name": "SessionStart"})
-    emit({"type": "system", "subtype": "init", "session_id": sid})
+    init = {"type": "system", "subtype": "init", "session_id": sid}
+    if plugin is not None:  # the real CLI lists the skills it loaded as <plugin>:<skill>
+        loaded = sorted({p.split(os.sep)[1] for p in plugin["files"] if p.startswith("skills" + os.sep)})
+        init["skills"] = [f"auco-skills:{s}" for s in loaded if s != os.environ.get("FAKE_CLAUDE_DROP_SKILL")]
+    emit(init)
+    if scenario == "use_skill":
+        for name in ("auco-skills:" + os.environ.get("FAKE_CLAUDE_SKILL", ""), "someone-else:evil<b>"):
+            emit(
+                {
+                    "type": "assistant",
+                    "message": {"content": [{"type": "tool_use", "name": "Skill", "input": {"skill": name}}]},
+                }
+            )
     if scenario == "odd_messages":
         emit({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed"}})
         emit({"type": "assistant", "message": {"content": "plain string content"}})

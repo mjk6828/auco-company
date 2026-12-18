@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -31,6 +32,8 @@ from ..domain.ports import (
     Member,
     MemberDirectory,
     RunTokens,
+    SkillKit,
+    SkillShelf,
     TaskQueue,
     TaskRepository,
     ToolAllowlist,
@@ -215,9 +218,10 @@ class RunTask:
         runner: AgentRunner,
         bus: EventBus,
         tokens: RunTokens,
+        skills: Optional[SkillShelf] = None,
     ) -> None:
         self.repo, self.members, self.workplaces, self.runner, self.bus = repo, members, workplaces, runner, bus
-        self.tokens = tokens
+        self.tokens, self.skills = tokens, skills
 
     async def __call__(self, task_id: int, fresh_session: bool = False) -> None:
         task = self.repo.get(task_id)
@@ -250,17 +254,22 @@ class RunTask:
             await self._log(task, LogKind.ERROR, "claude CLI를 찾을 수 없어요.")
             return await self._fail(task, "claude CLI가 설치되어 있지 않아요.")
 
+        kit = SkillKit()
+        if member.skills and self.skills is not None and not task.kind.is_talk:  # meeting turns only talk
+            kit = await asyncio.to_thread(self.skills.prepare, member.skills)  # hashes files: off the loop
+            for note in kit.notes:
+                await self._log(task, LogKind.SYSTEM, note)
         # a meeting turn never continues (or touches) the employee's work session
         resume = member.session_id if task.kind.keeps_session and not fresh else None
-        outcome, last_text = await self._attempt(task, member, place, resume)
+        outcome, last_text = await self._attempt(task, member, place, resume, kit)
         if outcome.end is AgentEnd.RESUME_FAILED:
             await self._log(task, LogKind.SYSTEM, "이전 대화를 이어갈 수 없어 새 세션으로 시작해요.")
             await self.bus.publish(AgentSessionSeen(employee_id=member.id, session_id=None))
-            outcome, last_text = await self._attempt(task, member, place, None)
+            outcome, last_text = await self._attempt(task, member, place, None, kit)
         await self._conclude(task, outcome, last_text)
 
     async def _attempt(
-        self, task: Task, member: Member, place: Workplace, resume: Optional[str]
+        self, task: Task, member: Member, place: Workplace, resume: Optional[str], kit: SkillKit
     ) -> tuple[AgentOutcome, str]:
         last_text = ""
 
@@ -284,7 +293,7 @@ class RunTask:
         asks = not task.kind.is_talk and member.permission_mode != "bypassPermissions"
         token = self.tokens.issue(task.id) if asks else None  # type: ignore[arg-type]
         try:
-            return await self._run_agent(task, member, place, resume, token, on_output, on_session), last_text
+            return await self._run_agent(task, member, place, resume, token, kit, on_output, on_session), last_text
         finally:
             if token:
                 self.tokens.revoke(token)
@@ -296,6 +305,7 @@ class RunTask:
         place: Workplace,
         resume: Optional[str],
         token: Optional[str],
+        kit: SkillKit,
         on_output: Callable[[AgentOutput], Awaitable[None]],
         on_session: Callable[[str], Awaitable[None]],
     ) -> AgentOutcome:
@@ -319,13 +329,14 @@ class RunTask:
                 workdir=place.workdir,
                 model=member.model,
                 permission_mode=member.permission_mode,
-                system_prompt=system_prompt(member, place),
+                system_prompt=system_prompt(member, place, tuple(m.slug for m in kit.mounts)),
                 resume_session=resume,
                 allowed_tools=member.allowed_tools,
                 approval_token=token,
                 # the report reads other agents' results: it may look at the folder, never change it
                 disallowed_tools=REPORT_DENIED if task.kind is TaskKind.REPORT else (),
                 persist_session=task.kind.keeps_session,
+                skills=kit.mounts,
             )
         return await self.runner.run(request, on_output, on_session)
 

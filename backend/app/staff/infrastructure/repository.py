@@ -30,6 +30,7 @@ class EmployeeRow(SQLModel, table=True):
     desk: int = 0
     routine: str = ""
     allowed_tools: str = "[]"  # JSON list of permission rules
+    skills: str = "[]"  # JSON list of skill library ids
     is_lead: bool = False
     status: str = "idle"
     session_id: Optional[str] = None
@@ -42,6 +43,14 @@ def _rules(raw: str) -> list[str]:
     except json.JSONDecodeError:
         return []
     return [r for r in value if isinstance(r, str)] if isinstance(value, list) else []
+
+
+def _ids(raw: str) -> list[int]:
+    try:
+        value = json.loads(raw or "[]")
+    except json.JSONDecodeError:
+        return []
+    return [i for i in value if isinstance(i, int) and not isinstance(i, bool)] if isinstance(value, list) else []
 
 
 def _to_domain(r: EmployeeRow) -> Employee:
@@ -57,6 +66,7 @@ def _to_domain(r: EmployeeRow) -> Employee:
         desk=r.desk,
         routine=r.routine,
         allowed_tools=_rules(r.allowed_tools),
+        skills=_ids(r.skills),
         is_lead=r.is_lead,
         status=Status(r.status),
         session_id=r.session_id,
@@ -70,6 +80,7 @@ def _write(r: EmployeeRow, e: Employee) -> None:
     r.skin, r.hair, r.hair_style, r.shirt = e.look.skin, e.look.hair, e.look.hair_style, e.look.shirt
     r.desk, r.routine, r.status, r.session_id = e.desk, e.routine, e.status.value, e.session_id
     r.allowed_tools = json.dumps(e.allowed_tools, ensure_ascii=False)
+    r.skills = json.dumps(e.skills)
     r.is_lead = e.is_lead
 
 

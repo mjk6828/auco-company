@@ -158,6 +158,20 @@ def test_allow_tool_accepts_rule_shapes_claude_knows(rule):
     assert e.allowed_tools == [rule]
 
 
+def test_skills_attach_only_when_usable_and_up_to_eight():
+    from app.staff.domain.employee import MAX_SKILLS
+
+    e = hire()
+    e.set_skills([1, 2, 2], {1, 2})
+    assert e.skills == [1, 2]
+    with pytest.raises(Invalid):
+        e.set_skills([3], {1, 2})
+    e.set_skills([1, 2], set())  # already attached ones may stay while turned off
+    with pytest.raises(Invalid):
+        e.set_skills(list(range(MAX_SKILLS + 1)), set(range(MAX_SKILLS + 1)))
+    assert e.detach_skill(1) and e.skills == [2] and not e.detach_skill(1)
+
+
 def test_lead_flag():
     e = hire()
     assert not e.is_lead
@@ -165,3 +179,28 @@ def test_lead_flag():
     assert e.is_lead
     e.step_down()
     assert not e.is_lead
+
+
+def test_detach_writes_every_row_before_announcing():
+    import asyncio
+
+    from app.staff.application.use_cases import DetachSkill
+
+    a, b = hire(), hire()
+    a.id, b.id = 1, 2
+    a.skills, b.skills = [7], [7, 8]
+    order: list[str] = []
+
+    class Repo:
+        def list_all(self):  # type: ignore[no-untyped-def]
+            return [a, b]
+
+        def save(self, e):  # type: ignore[no-untyped-def]
+            order.append(f"save{e.id}")
+
+    class Bus:
+        async def publish(self, ev):  # type: ignore[no-untyped-def]
+            order.append(f"pub{ev.employee.id}")
+
+    asyncio.run(DetachSkill(Repo(), Bus())(7))  # type: ignore[arg-type]
+    assert order == ["save1", "save2", "pub1", "pub2"] and a.skills == [] and b.skills == [8]
