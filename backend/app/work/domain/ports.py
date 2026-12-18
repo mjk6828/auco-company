@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from enum import Enum
-from typing import Awaitable, Callable, Optional, Protocol
+from typing import Optional, Protocol
 
 from .task import LogEntry, LogKind, Task, TaskStatus
 
@@ -50,11 +51,13 @@ class TaskRepository(Protocol):
     def save(self, task: Task) -> list[LogEntry]:
         """Store the task and its new log entries; returns those entries with ids."""
         ...
+
     def list_by_employee(self, employee_id: int, limit: int) -> list[Task]: ...
     def list_by_status(self, status: TaskStatus) -> list[Task]: ...
     def list_active(self, employee_id: int) -> list[Task]:
         """Queued or running tasks of one employee."""
         ...
+
     def logs(self, task_id: int) -> list[LogEntry]: ...
     def delete_by_employee(self, employee_id: int) -> None: ...
 
@@ -122,4 +125,5 @@ class AgentRunner(Protocol):
     def cancel(self, task_id: int) -> bool:
         """Stop a running task. False when it is not running."""
         ...
+
     async def shutdown(self) -> None: ...

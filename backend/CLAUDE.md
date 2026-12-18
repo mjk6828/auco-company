@@ -2,7 +2,7 @@
 
 ## 명령 (이 폴더에서)
 
-- 설치: `python3 -m venv .venv && .venv/bin/pip install -e .`
+- 설치: `python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'` (테스트·린트 도구 포함)
 - 실행: `.venv/bin/uvicorn app.main:app --reload --port 8000`
 - 임시 데이터로 실행: `AUTOCO_DATA_DIR=<임시폴더> .venv/bin/uvicorn app.main:app --port 8000`
 - DB 마이그레이션 (Alembic, 이 폴더에서):
@@ -10,7 +10,15 @@
   - 새 마이그레이션: 모델(`<context>/infrastructure/repository.py`의 `*Row`)을 고친 뒤 `.venv/bin/alembic revision --autogenerate --rev-id 000N -m "설명"`. 생성된 파일은 반드시 읽고 고친다.
   - 모델과 마이그레이션 일치 확인: `.venv/bin/alembic check` ("No new upgrade operations detected."가 나와야 함)
   - 임시 DB로 하려면 앞에 `AUTOCO_DATA_DIR=<임시폴더>`를 붙인다. 기본값은 실제 데이터 `data/`다.
-- 최소 확인: `.venv/bin/python -c "import app.main"`. 아직 린터와 자동 테스트가 없다. 바꾼 API는 curl로 직접 호출해 확인하고, 그렇게 확인했다고 적는다.
+- 린트·포맷: `.venv/bin/ruff check .` 와 `.venv/bin/ruff format --check .` (고치기: `ruff check --fix .`, `ruff format .`). 설정은 `pyproject.toml`, `migrations/versions/`는 제외.
+- 테스트: `.venv/bin/pytest -q` (루트에서 `make test`). 바꾸기 전과 후에 돌리고, 결과 줄(`N passed`)을 그대로 적는다.
+  - `tests/domain/`: 도메인 단위 테스트(DB 없음).
+  - `tests/app/`: `create_app(Settings(data_dir=임시), runner=FakeRunner())`로 앱 전체를 임시 SQLite에서 돌리는 시나리오 테스트. 유스케이스와 컨텍스트 간 반응을 실제 배선 그대로 시험한다.
+  - `tests/adapters/`: 인프라 어댑터를 실제로 돌린다. `ClaudeCliRunner`는 `tests/fake_claude.py`(가짜 `claude` 실행 파일, `FAKE_CLAUDE_SCENARIO`로 성공·오류 결과·비정상 종료·세션 없음·느린 작업 선택, `FAKE_CLAUDE_RECORD`로 받은 argv·stdin·cwd·env 기록)를 subprocess로 실행한다. 마이그레이션(새 DB, 기존 행 기본값, Alembic 전 DB 스탬프, downgrade·upgrade, check), 폴더 탐색도 여기서 시험한다.
+  - stream-json 해석(`claude_cli.py`)을 바꾸면 `fake_claude.py`에 그 모양의 메시지를 더하고 테스트를 같이 고친다. 마이그레이션을 더하면 `test_migrations.py`의 head 리비전과 기본값 테스트를 갱신한다.
+  - `tests/fakes.py`의 `FakeRunner`가 claude를 대신한다(`hold=True`로 붙잡아 취소·대기열 시험, `lost_sessions`, `outcome`으로 결과 지정). 붙잡은 실행을 풀 때는 `api.release()`(앱의 이벤트 루프에서 실행)를 쓴다.
+  - `tests/conftest.py`는 import 전에 `AUTOCO_DATA_DIR`를 임시 폴더로, `AUTOCO_CLAUDE_BIN`을 없는 경로로 바꾼다. 테스트가 실제 `data/`나 실제 claude에 닿지 않게 하기 위해서다.
+  - 새 기능은 도메인 규칙은 `tests/domain/`, 흐름은 `tests/app/`에 테스트를 같이 넣는다. 기다릴 때는 `api.wait(...)`/`wait_until(...)`을 쓰고 고정 `sleep`을 쓰지 않는다.
 
 ## 바운디드 컨텍스트
 
@@ -30,8 +38,10 @@ app/
 │  ├─ infrastructure/          SQLModel 테이블과 저장소 구현, claude CLI 어댑터, WebSocket 발행
 │  └─ interface/               FastAPI 라우터, 요청/응답 스키마, 도메인 오류를 HTTP로 변환
 ├─ shared/                     공용 커널: domain.py(오류·DomainEvent·utcnow·iso), events.py(EventBus),
-│                              infrastructure/(db, WebSocket hub), interface/(오류→HTTP, /ws)
-├─ main.py                     조립 지점(composition root): 객체 생성, 컨텍스트 간 반응 연결, 라우터 등록, lifespan
+│                              infrastructure/(Database, WebSocket Hub), interface/(오류→HTTP, /ws)
+├─ settings.py                 Settings(data_dir, claude_bin, cors_regex). 환경 변수는 Settings.from_env()에서만 읽는다
+├─ main.py                     조립 지점: create_app(settings)가 객체 생성, 컨텍스트 간 반응 연결, 라우터 등록, lifespan.
+│                              uvicorn용 `app = create_app()`은 환경 변수로 만든다
 ├─ tables.py                   모든 컨텍스트의 테이블 등록 (Alembic용, main.py처럼 전 컨텍스트를 알아도 됨)
 └─ migrate.py                  시작 시 Alembic upgrade
 migrations/                    Alembic env.py와 versions/000N_*.py
@@ -51,7 +61,8 @@ migrations/                    Alembic env.py와 versions/000N_*.py
 - 다른 컨텍스트의 기능이 필요하면 자기 domain에 포트를 두고(예: work의 `MemberDirectory`), 자기 infrastructure의 어댑터가 상대 컨텍스트의 **application** 유스케이스를 호출해 구현한다(예: `MemberDirectoryAdapter` → `staff.GetEmployee`). 다른 컨텍스트의 domain·infrastructure·interface를 import하지 않는다.
 - 컨텍스트 간 반응(OfficeClosed → 직원 해산 → 업무 삭제, TaskStarted/Finished → 직원 상태, AgentSessionSeen → 세션 기억)은 **main.py에서만** 이벤트 버스에 연결한다. 컨텍스트끼리 서로의 이벤트를 직접 구독하지 않는다.
 - 실시간 전송은 각 컨텍스트의 `infrastructure/live.py`가 자기 도메인 이벤트를 받아 hub로 보낸다.
-- 테스트(도입 시): domain은 DB 없이 단위 테스트한다. application은 메모리 저장소와 가짜 `AgentRunner`로 테스트한다. 실제 claude CLI는 부르지 않는다.
+- **모듈 전역 상태를 두지 않는다.** DB(`Database`), `Hub`, `EventBus`, 큐, 러너는 `create_app` 안에서 만들어 생성자로 넘긴다. 환경 변수는 `Settings.from_env()` 밖에서 읽지 않는다. 테스트가 앱을 여러 개 만들어 서로 격리하기 위해서다.
+- 테스트: domain은 DB 없이 단위 테스트한다. application은 `create_app`에 가짜 `AgentRunner`를 넣고 임시 SQLite로 테스트한다. 실제 claude CLI는 부르지 않는다.
 
 ## 런타임 규칙 (claude CLI · 실시간)
 
@@ -59,6 +70,7 @@ migrations/                    Alembic env.py와 versions/000N_*.py
   - 프롬프트는 stdin으로 넘기고, `cwd`는 사무실 폴더다.
   - 부모가 Claude Code 안에서 떠 있을 때를 대비해 `CLAUDECODE` 등 env를 지운다(`work/infrastructure/claude_cli.py`의 `_STRIP_ENV`).
   - stream-json 원문 해석은 이 파일 안에서만 한다. 밖으로는 `AgentOutput`/`AgentOutcome`만 나간다.
+  - 에이전트 출력은 모양을 믿지 않는다. 예상과 다른 메시지·블록은 건너뛴다(`_blocks`). 읽다가 오류가 나거나 취소되면 `finally`에서 claude 프로세스를 반드시 끝낸다(고아 프로세스 금지).
 - 직원마다 `asyncio.Queue` 하나와 워커 하나를 둔다(`work/infrastructure/queue.py`). 업무 하나의 실패가 워커를 죽이지 않도록 `RunTask`가 예외를 삼키고 업무를 실패 처리한다.
 - 시작 순서: `RecoverWork`(실행 중이던 업무 실패 처리, 대기 업무 재등록) 다음에 `ResetStaffAfterRestart`. 순서를 바꾸면 복구가 직원을 오류 상태로 만든다.
 - stream-json 이벤트는 `TaskEvent`(text/tool/tool_result/result/error/system)로 짧게 요약해 저장한다. 원문 JSON 전체를 DB나 WebSocket으로 보내지 않는다.

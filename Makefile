@@ -1,10 +1,10 @@
-.PHONY: setup dev backend frontend
+.PHONY: setup dev backend frontend test
 
 BACKEND_PORT ?= 8000
 FRONTEND_PORT ?= 3000
 
 setup:
-	cd backend && python3 -m venv .venv && .venv/bin/pip install -q -e .
+	cd backend && python3 -m venv .venv && .venv/bin/pip install -q -e '.[dev]'
 	cd frontend && pnpm install
 
 backend:
@@ -12,6 +12,11 @@ backend:
 
 frontend:
 	cd frontend && NEXT_PUBLIC_API_URL=http://localhost:$(BACKEND_PORT) pnpm dev --port $(FRONTEND_PORT)
+
+# automated tests (never call the real claude CLI)
+test:
+	cd backend && .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/pytest -q
+	cd frontend && pnpm test
 
 # run both; Ctrl+C stops both
 dev:

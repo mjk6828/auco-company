@@ -5,7 +5,8 @@
 ## 명령 (이 폴더에서)
 
 - 개발: `pnpm dev --port 3000`. 3000번이 차 있으면 다른 포트를 쓴다. 백엔드 CORS는 localhost 전 포트를 허용한다.
-- 검사: `pnpm exec tsc --noEmit` → `pnpm lint` → `pnpm build`. 셋 다 통과해야 완료다.
+- 검사: `pnpm exec tsc --noEmit` → `pnpm lint` → `pnpm test` → `pnpm build`. 넷 다 통과해야 완료다. (CI도 같은 순서로 돈다)
+- 테스트: `pnpm test` (vitest). `model/`의 순수 로직은 옆에 `*.test.ts`를 둔다(예: `work/model/display.test.ts`). 컴포넌트·훅은 tsc·lint·build와 브라우저 확인으로 본다.
 - `PageProps`나 `LayoutProps` 타입이 없다고 나오면 `pnpm exec next typegen`을 먼저 돌린다.
 - 백엔드 주소: `NEXT_PUBLIC_API_URL` (기본값 `http://localhost:8000`)
 
@@ -47,7 +48,7 @@ features/<name>/
 - **실시간 메시지 타입은 그 메시지를 소유한 feature에 둔다.** 예: `StaffLiveMessage`(employee, employee_removed), `WorkLiveMessage`(task, task_event). 구독할 때는 `useLive<StaffLiveMessage>(...)`처럼 필요한 유니언을 지정한다. 새 메시지를 추가하면 백엔드 hub와 소유 feature의 타입을 같이 고친다.
 - 두 개 이상의 feature가 같은 코드를 쓰게 되면 `shared`로 옮긴다. 이때 도메인 지식은 빼고 옮긴다. 도메인 지식이 있는 코드라면 소유 feature 하나를 정하고 공개 API로 내보낸다.
 - **HTTP 호출은 feature의 `api.ts`에서만** 한다. 컴포넌트는 hooks를 통해 데이터를 받는다. 컴포넌트에서 `fetch`나 `WebSocket`을 직접 만들지 않는다. 실시간 데이터는 `shared/live`의 `useLive`/`useLiveStatus`로만 받는다.
-- 순수 로직(상태→말풍선, 좌표 계산, 프리셋)은 `model/`에 둔다. 컴포넌트 파일에 섞지 않는다.
+- 순수 로직(상태→말풍선, 좌표 계산, 프리셋, 경로 조각)은 `model/`에 두고 테스트를 붙인다. 컴포넌트 파일에 섞지 않는다.
 - `app/`의 페이지에는 로직을 두지 않는다. 요청 데이터(`params`, `useSearchParams`)는 `<Suspense>` 안에서 읽는다. Cache Components가 켜져 있기 때문이다. 모르는 API는 `node_modules/next/dist/docs/`에서 확인한다.
 
 ## 코드 규칙

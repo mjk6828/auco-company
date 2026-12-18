@@ -1,17 +1,25 @@
-import os
 from pathlib import Path
 
+from sqlalchemy import Engine
 from sqlmodel import Session, create_engine
 
-DATA_DIR = Path(os.environ.get("AUTOCO_DATA_DIR", Path(__file__).resolve().parents[3] / "data"))
-DATA_DIR.mkdir(parents=True, exist_ok=True)
-
-engine = create_engine(
-    f"sqlite:///{DATA_DIR / 'auco-company.db'}",
-    connect_args={"check_same_thread": False},
-)
+DB_FILE = "auco-company.db"
 
 
-def session() -> Session:
-    # objects stay readable after commit; repositories map rows to domain entities anyway
-    return Session(engine, expire_on_commit=False)
+class Database:
+    """One SQLite file in the data folder. Each app (and each test) owns its own instance."""
+
+    def __init__(self, data_dir: Path | str) -> None:
+        data_dir = Path(data_dir)
+        data_dir.mkdir(parents=True, exist_ok=True)
+        self.engine: Engine = create_engine(
+            f"sqlite:///{data_dir / DB_FILE}",
+            connect_args={"check_same_thread": False},
+        )
+
+    def session(self) -> Session:
+        # objects stay readable after commit; repositories map rows to domain entities anyway
+        return Session(self.engine, expire_on_commit=False)
+
+    def dispose(self) -> None:
+        self.engine.dispose()

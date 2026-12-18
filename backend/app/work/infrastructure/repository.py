@@ -6,7 +6,7 @@ from typing import Optional
 from sqlmodel import Field, SQLModel, col, delete, select
 
 from ...shared.domain import utcnow
-from ...shared.infrastructure.db import session
+from ...shared.infrastructure.db import Database
 from ..domain.task import LogEntry, LogKind, Task, TaskKind, TaskStatus
 
 
@@ -57,13 +57,16 @@ def _entry(r: TaskEventRow) -> LogEntry:
 
 
 class SqlTaskRepository:
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
     def get(self, task_id: int) -> Optional[Task]:
-        with session() as s:
+        with self.db.session() as s:
             r = s.get(TaskRow, task_id)
             return _task(r) if r else None
 
     def add(self, task: Task) -> Task:
-        with session() as s:
+        with self.db.session() as s:
             r = TaskRow(
                 office_id=task.office_id,
                 employee_id=task.employee_id,
@@ -77,7 +80,7 @@ class SqlTaskRepository:
             return task
 
     def save(self, task: Task) -> list[LogEntry]:
-        with session() as s:
+        with self.db.session() as s:
             r = s.get(TaskRow, task.id)
             if r is None:
                 return []
@@ -85,35 +88,42 @@ class SqlTaskRepository:
             r.started_at, r.finished_at = task.started_at, task.finished_at
             s.add(r)
             entries = task.pull_new_logs()
-            rows = [TaskEventRow(task_id=r.id, kind=e.kind.value, summary=e.summary, created_at=e.created_at) for e in entries]  # type: ignore[arg-type]
+            rows = [
+                TaskEventRow(task_id=r.id, kind=e.kind.value, summary=e.summary, created_at=e.created_at)  # type: ignore[arg-type]
+                for e in entries
+            ]
             s.add_all(rows)
             s.commit()
-            for e, row in zip(entries, rows):
+            for e, row in zip(entries, rows, strict=True):
                 e.id, e.task_id = row.id, row.task_id
             return entries
 
     def list_by_employee(self, employee_id: int, limit: int) -> list[Task]:
-        with session() as s:
+        with self.db.session() as s:
             q = select(TaskRow).where(TaskRow.employee_id == employee_id).order_by(col(TaskRow.id).desc()).limit(limit)
             return [_task(r) for r in s.exec(q).all()]
 
     def list_active(self, employee_id: int) -> list[Task]:
         active = (TaskStatus.QUEUED.value, TaskStatus.RUNNING.value)
-        with session() as s:
-            q = select(TaskRow).where(TaskRow.employee_id == employee_id, col(TaskRow.status).in_(active)).order_by(col(TaskRow.id))
+        with self.db.session() as s:
+            q = (
+                select(TaskRow)
+                .where(TaskRow.employee_id == employee_id, col(TaskRow.status).in_(active))
+                .order_by(col(TaskRow.id))
+            )
             return [_task(r) for r in s.exec(q).all()]
 
     def list_by_status(self, status: TaskStatus) -> list[Task]:
-        with session() as s:
+        with self.db.session() as s:
             return [_task(r) for r in s.exec(select(TaskRow).where(TaskRow.status == status.value)).all()]
 
     def logs(self, task_id: int) -> list[LogEntry]:
-        with session() as s:
+        with self.db.session() as s:
             q = select(TaskEventRow).where(TaskEventRow.task_id == task_id).order_by(col(TaskEventRow.id))
             return [_entry(r) for r in s.exec(q).all()]
 
     def delete_by_employee(self, employee_id: int) -> None:
-        with session() as s:
+        with self.db.session() as s:
             ids = list(s.exec(select(TaskRow.id).where(TaskRow.employee_id == employee_id)).all())
             if ids:
                 s.exec(delete(TaskEventRow).where(col(TaskEventRow.task_id).in_(ids)))  # type: ignore[call-overload]
