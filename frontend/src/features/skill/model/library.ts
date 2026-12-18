@@ -27,6 +27,7 @@ const RISKY: Record<string, string> = {
   "disable-model-invocation": "자동으로 쓰이는 방식을 바꾸려 했어요",
   context: "실행 방식을 바꾸려 했어요",
   agent: "다른 에이전트로 실행하려 했어요",
+  "(알 수 없는 설정)": "읽을 수 없는 설정 줄이 있었어요 (위 설정을 숨겼을 수 있어요)",
 };
 
 export interface Risk {
@@ -44,6 +45,37 @@ export function splitStripped(keys: readonly string[]): { risky: Risk[]; other: 
     else other.push(k);
   }
   return { risky, other };
+}
+
+// Invisible or direction-changing characters: text a person cannot see but the model reads.
+const HIDDEN = /[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF]|[\u{E0000}-\u{E007F}]/gu;
+
+/** SKILL.md made safe to read: hidden characters become a visible marker, and how many there were. */
+export function revealHidden(text: string): { text: string; hidden: number } {
+  let hidden = 0;
+  const out = text.replace(HIDDEN, (c) => {
+    hidden += 1;
+    return `⟦U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟧`;
+  });
+  return { text: out, hidden };
+}
+
+/**
+ * The skill ids an employee form should send. Picks are kept as changes (added/removed) and applied to the
+ * employee's latest list, so a skill another tab took off is not put back by an unrelated save.
+ * Ids no longer in the library are dropped (they were deleted), and a new hire only gets skills in use.
+ */
+export function skillsToSend(
+  latest: readonly number[],
+  added: ReadonlySet<number>,
+  removed: ReadonlySet<number>,
+  library: readonly Skill[] | null,
+  hiring: boolean,
+): number[] {
+  const ids = [...latest.filter((i) => !removed.has(i)), ...[...added].filter((i) => !latest.includes(i))];
+  if (!library) return ids;
+  const known = new Map(library.map((s) => [s.id, s]));
+  return ids.filter((i) => known.has(i) && (!hiring || known.get(i)!.status === "active"));
 }
 
 /** Skills that fit a role well (names as authored; matched loosely against slug and name). */

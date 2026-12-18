@@ -15,11 +15,12 @@ export const skillApi = {
   fetch: (url: string) => post<FetchResult>("/fetch", { url }),
   addFetched: (token: string, paths: string[]) =>
     post<ImportResult>(`/fetch/${encodeURIComponent(token)}/add`, { paths }),
-  approve: (id: number) => post<Skill>(`/${id}/approve`),
+  /** `reviewed`: the content hash the owner read (a different version is refused with 409). */
+  approve: (id: number, reviewed: string) => post<Skill>(`/${id}/approve`, { content_hash: reviewed }),
   disable: (id: number) => post<Skill>(`/${id}/disable`),
   enable: (id: number) => post<Skill>(`/${id}/enable`),
   checkUpdate: (id: number) => post<UpdateCheck>(`/${id}/check-update`),
-  acceptUpdate: (id: number) => post<Skill>(`/${id}/accept-update`),
+  acceptUpdate: (id: number, reviewed: string) => post<Skill>(`/${id}/accept-update`, { content_hash: reviewed }),
   discardUpdate: (id: number) => post<Skill>(`/${id}/discard-update`),
   remove: (id: number) => req<void>(`${base}/${id}`, { method: "DELETE" }),
 };

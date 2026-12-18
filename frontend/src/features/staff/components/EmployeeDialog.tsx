@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { SkillPicker } from "@/features/skill";
+import { SkillPicker, skillsToSend, useSkills } from "@/features/skill";
 import { Modal } from "@/shared/ui";
 import { staffApi } from "../api";
 import { HAIR_STYLES, HAIRS, MODELS, PERMISSIONS, ROLE_PRESETS, SHIRTS, SKINS, randomLook } from "../model/presets";
@@ -49,7 +49,6 @@ export function EmployeeDialog({
           routine: ROLE_PRESETS[0].routine,
           model: "sonnet",
           permission_mode: "acceptEdits" as PermissionMode,
-          skills: [] as number[],
           ...randomLook(),
         },
   );
@@ -59,6 +58,29 @@ export function EmployeeDialog({
   // Remember what was removed, not the whole list: a rule added meanwhile (📌 in another tab) must survive a save.
   const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set());
   const allowed = (employee?.allowed_tools ?? []).filter((r) => !removed.has(r));
+  // 🧰 skills: kept as changes and applied to the employee's latest list on save (like "항상 허용" above)
+  const [skillAdded, setSkillAdded] = useState<ReadonlySet<number>>(() => new Set());
+  const [skillRemoved, setSkillRemoved] = useState<ReadonlySet<number>>(() => new Set());
+  const { skills: library } = useSkills();
+  const skillIds = skillsToSend(employee?.skills ?? [], skillAdded, skillRemoved, null, false);
+  function pickSkills(next: number[]) {
+    const add = new Set(skillAdded);
+    const rem = new Set(skillRemoved);
+    for (const id of next) {
+      if (!skillIds.includes(id)) {
+        rem.delete(id);
+        add.add(id);
+      }
+    }
+    for (const id of skillIds) {
+      if (!next.includes(id)) {
+        add.delete(id);
+        rem.add(id);
+      }
+    }
+    setSkillAdded(add);
+    setSkillRemoved(rem);
+  }
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
 
   // Switching role swaps in that role's texts, but never overwrites (or refills) text the user edited themselves.
@@ -92,7 +114,9 @@ export function EmployeeDialog({
       hair: form.hair,
       hair_style: form.hair_style,
       shirt: form.shirt,
-      skills: form.skills,
+      ...(!employee || skillAdded.size > 0 || skillRemoved.size > 0
+        ? { skills: skillsToSend(employee?.skills ?? [], skillAdded, skillRemoved, library, !employee) }
+        : {}),
       ...(employee && removed.size > 0 ? { allowed_tools: employee.allowed_tools.filter((r) => !removed.has(r)) } : {}),
     };
     try {
@@ -202,7 +226,7 @@ export function EmployeeDialog({
           {perm && <p className="-mt-2 text-xs text-ink-soft">{perm.hint}</p>}
           <div>
             <span className="label">🧰 스킬</span>
-            <SkillPicker value={form.skills} onChange={(ids) => set("skills", ids)} role={form.role} />
+            <SkillPicker value={skillIds} onChange={pickSkills} role={form.role} />
           </div>
           {employee && employee.allowed_tools.length > 0 && (
             <div>

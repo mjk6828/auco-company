@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { Skill } from "../types";
 import {
   MAX_SKILLS_PER_EMPLOYEE,
+  revealHidden,
+  skillsToSend,
   applySkill,
   formatSize,
   mergeSnapshot,
@@ -77,4 +79,31 @@ it("formats sizes", () => {
   expect(formatSize(10)).toBe("10B");
   expect(formatSize(2048)).toBe("2.0KB");
   expect(formatSize(3 * 1024 * 1024)).toBe("3.0MB");
+});
+
+describe("revealHidden", () => {
+  it("shows invisible and direction characters", () => {
+    const r = revealHidden("a\u200Bb\u202Ec\u{E0041}");
+    expect(r.hidden).toBe(3);
+    expect(r.text).toBe("a⟦U+200B⟧b⟦U+202E⟧c⟦U+E0041⟧");
+    expect(revealHidden("평범한 글").hidden).toBe(0);
+  });
+});
+
+describe("skillsToSend", () => {
+  const lib = [skill(1), skill(2), skill(3, { status: "disabled" })];
+  it("applies the form's changes to the latest list", () => {
+    // another tab took 2 off meanwhile: renaming must not put it back
+    expect(skillsToSend([1], new Set([3]), new Set(), lib, false)).toEqual([1, 3]);
+    expect(skillsToSend([1, 2], new Set(), new Set([1]), lib, false)).toEqual([2]);
+  });
+  it("drops deleted skills, and off ones for a new hire", () => {
+    expect(skillsToSend([], new Set([1, 3, 9]), new Set(), lib, true)).toEqual([1]);
+    expect(skillsToSend([3, 9], new Set(), new Set(), lib, false)).toEqual([3]);
+    expect(skillsToSend([9], new Set(), new Set(), null, false)).toEqual([9]);
+  });
+});
+
+it("marks unreadable settings as a warning", () => {
+  expect(splitStripped(["(알 수 없는 설정)"]).risky).toHaveLength(1);
 });

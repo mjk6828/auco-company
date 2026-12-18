@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 from urllib.parse import unquote
 
-from ...shared.domain import DomainError, Invalid, NotFound, iso
+from ...shared.domain import Conflict, DomainError, Invalid, NotFound, iso
 from ...shared.events import EventBus
 from ..domain.bundle import SKILL_FILE, Bundle
 from ..domain.events import SkillChanged, SkillRemoved
@@ -460,9 +460,11 @@ class AcceptSkillUpdate:
     def __init__(self, repo: SkillRepository, store: SkillStore, bus: EventBus, locks: SkillLocks) -> None:
         self.repo, self.store, self.bus, self.locks = repo, store, bus, locks
 
-    async def __call__(self, skill_id: int) -> SkillView:
+    async def __call__(self, skill_id: int, reviewed: Optional[str] = None) -> SkillView:
         async with self.locks(skill_id):
             skill = _get(self.repo, skill_id)
+            if reviewed is not None and (skill.pending is None or skill.pending.content_hash != reviewed):
+                raise Conflict(CHANGED_WHILE_REVIEWING)  # a newer check replaced what the owner read
             if skill.pending is not None and not self.store.verify(skill_id, skill.pending.content_hash):
                 raise Invalid("받아 둔 새 버전 파일이 바뀌었어요. 버리고 다시 확인해 주세요.")
             old = skill.accept_update()
@@ -547,6 +549,9 @@ class PrepareSkills:
 # ---------- review states ----------
 
 
+CHANGED_WHILE_REVIEWING = "검토하는 동안 스킬이 바뀌었어요. 다시 읽어 보고 눌러 주세요."
+
+
 class _Transition:
     def __init__(self, repo: SkillRepository, bus: EventBus) -> None:
         self.repo, self.bus = repo, bus
@@ -565,6 +570,13 @@ class _Transition:
 class ApproveSkill(_Transition):
     def _apply(self, skill: Skill) -> None:
         skill.approve()
+
+    async def __call__(self, skill_id: int, reviewed: Optional[str] = None) -> SkillView:  # type: ignore[override]
+        """`reviewed`: the content hash the owner read. Approving something else is refused."""
+        skill = _get(self.repo, skill_id)
+        if reviewed is not None and reviewed != skill.content_hash:
+            raise Conflict(CHANGED_WHILE_REVIEWING)
+        return await super().__call__(skill_id)
 
 
 class DisableSkill(_Transition):

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { skillApi } from "../api";
 import { useSkillDetail } from "../hooks/useSkillDetail";
-import { SOURCE_LABEL, STATUS_LABEL, formatSize, shortHash, splitStripped } from "../model/library";
+import { SOURCE_LABEL, STATUS_LABEL, formatSize, revealHidden, shortHash, splitStripped } from "../model/library";
 import type { Skill, SkillFile } from "../types";
 
 function Risks({ keys, hasScripts }: { keys: string[]; hasScripts: boolean }) {
@@ -18,7 +18,8 @@ function Risks({ keys, hasScripts }: { keys: string[]; hasScripts: boolean }) {
       ))}
       {hasScripts && (
         <p className="rounded-xl bg-[#fff4d6] px-3 py-1.5 text-xs text-[#8a6400]">
-          📜 실행할 수 있는 파일(스크립트)이 들어 있어요. 직원이 실행할 때는 권한 설정대로 승인을 물어요. 아래 파일을 꼭 읽어 보세요.
+          📜 실행할 수 있는 파일(⚙️, 스크립트)이 들어 있어요. 직원이 실행할 때는 권한 설정대로 승인을 물어요. 원래 폴더에서 내용을
+          읽어 본 뒤 사용해 주세요.
         </p>
       )}
       {other.length > 0 && (
@@ -48,13 +49,19 @@ function Files({ files }: { files: SkillFile[] }) {
 }
 
 /** SKILL.md as plain text: it was written by someone else, so it is never rendered as markup. */
-function SkillMd({ text, cut }: { text: string; cut: boolean }) {
+function SkillMd({ text: raw, cut }: { text: string; cut: boolean }) {
+  const { text, hidden } = revealHidden(raw);
   return (
     <div>
+      {hidden > 0 && (
+        <p className="mb-1 rounded-xl bg-[#ffeaea] px-3 py-1.5 text-xs text-[#b33c3c]">
+          ⚠️ 눈에 안 보이는 글자 {hidden}개가 있어요(⟦U+…⟧로 표시). 사람에게는 안 보이지만 모델은 읽어요.
+        </p>
+      )}
       <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-xl border-2 border-line bg-white p-3 font-mono text-xs leading-relaxed">
         {text}
       </pre>
-      {cut && <p className="mt-1 text-xs text-ink-soft">앞부분만 보여줘요. 나머지는 보관함 폴더에서 확인할 수 있어요.</p>}
+      {cut && <p className="mt-1 text-xs text-ink-soft">길어서 앞부분만 보여줘요. 나머지는 원래 폴더에서 확인해 주세요.</p>}
     </div>
   );
 }
@@ -64,18 +71,22 @@ export function SkillReview({
   skill,
   onChanged,
   onRemoved,
+  onAct,
 }: {
   skill: Skill;
   onChanged: (s: Skill) => void;
   onRemoved: (id: number) => void;
+  /** an action starts: the library keeps this card selected whatever the list does meanwhile */
+  onAct: () => void;
 }) {
-  const { detail, error: loadError } = useSkillDetail(skill);
+  const { detail, error: loadError, loading } = useSkillDetail(skill);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
 
   async function act(name: string, run: () => Promise<Skill | void>, done?: string) {
+    onAct();
     setBusy(name);
     setError(null);
     setNote(null);
@@ -91,6 +102,7 @@ export function SkillReview({
   }
 
   async function check() {
+    onAct();
     setBusy("check");
     setError(null);
     setNote(null);
@@ -106,7 +118,7 @@ export function SkillReview({
   }
 
   async function remove() {
-    if (!confirmRemove) return setConfirmRemove(true);
+    onAct();
     setBusy("remove");
     setError(null);
     try {
@@ -147,7 +159,12 @@ export function SkillReview({
 
       <div className="flex flex-wrap gap-2">
         {skill.status === "pending" && (
-          <button className="btn btn-primary" disabled={!!busy} onClick={() => act("approve", () => skillApi.approve(skill.id))}>
+          <button
+            className="btn btn-primary"
+            disabled={!!busy || loading || !detail}
+            title={!detail ? "SKILL.md를 불러온 뒤에 누를 수 있어요" : undefined}
+            onClick={() => act("approve", () => skillApi.approve(skill.id, skill.content_hash))}
+          >
             ✅ 검토 완료, 사용하기
           </button>
         )}
@@ -168,14 +185,17 @@ export function SkillReview({
         <button className="btn btn-ghost" disabled={!!busy} onClick={check} title="원래 있던 곳에서 다시 받아 비교해요">
           {busy === "check" ? "확인 중…" : "🔄 새 버전 확인"}
         </button>
-        <button
-          className={`btn ml-auto ${confirmRemove ? "btn-danger" : "btn-ghost"}`}
-          disabled={!!busy}
-          onClick={remove}
-          onMouseLeave={() => setConfirmRemove(false)}
-        >
-          {confirmRemove ? "정말 지울까요? (직원에게서도 빠져요)" : "🗑 지우기"}
-        </button>
+        {confirmRemove ? (
+          <span className="ml-auto flex items-center gap-1.5">
+            <span className="text-sm text-[#b33c3c]">정말 지울까요? 붙여 둔 직원에게서도 빠져요.</span>
+            <button className="btn btn-danger" disabled={!!busy} onClick={remove}>지우기</button>
+            <button className="btn btn-ghost" disabled={!!busy} onClick={() => setConfirmRemove(false)}>취소</button>
+          </span>
+        ) : (
+          <button className="btn btn-ghost ml-auto" disabled={!!busy} onClick={() => setConfirmRemove(true)}>
+            🗑 지우기
+          </button>
+        )}
       </div>
       {note && <p className="rounded-xl bg-[#eef8f1] px-3 py-2 text-sm text-[#2f7a52]">{note}</p>}
       {(error || loadError) && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-600">{error ?? loadError}</p>}
@@ -204,7 +224,13 @@ export function SkillReview({
             </>
           )}
           <div className="flex gap-2">
-            <button className="btn btn-primary" disabled={!!busy} onClick={() => act("accept", () => skillApi.acceptUpdate(skill.id), "✅ 새 버전으로 바꿨어요.")}>
+            <button
+              className="btn btn-primary"
+              disabled={!!busy || loading || !detail?.update}
+              onClick={() =>
+                act("accept", () => skillApi.acceptUpdate(skill.id, update.content_hash), "✅ 새 버전으로 바꿨어요.")
+              }
+            >
               ✅ 새 버전 받아들이기
             </button>
             <button className="btn btn-ghost" disabled={!!busy} onClick={() => act("discard", () => skillApi.discardUpdate(skill.id))}>

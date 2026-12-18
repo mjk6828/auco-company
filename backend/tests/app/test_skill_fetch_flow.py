@@ -231,3 +231,21 @@ def test_a_missing_waiting_version_does_not_hide_the_skill(api, fetcher, data_di
     shutil.rmtree(folder)
     detail = api.call("GET", f"/api/skills/{sid}")
     assert detail["update"] is None and "Write it." in detail["skill_md"]
+
+
+def test_approve_and_accept_only_what_was_read(api, fetcher):
+    fetcher.archives[REPO] = archive()
+    got = api.call("POST", "/api/skills/fetch", json={"url": REPO})
+    s = api.call("POST", f"/api/skills/fetch/{got['token']}/add", json={"paths": ["skills/prd"]})["added"][0]
+    api.call("POST", f"/api/skills/{s['id']}/approve", 409, json={"content_hash": "other"})
+    api.call("POST", f"/api/skills/{s['id']}/approve", json={"content_hash": s["content_hash"]})
+    fetcher.archives[REPO] = archive(md=MD.replace(b"Write it.", b"v2"), ref="c" * 40)
+    b = api.call("POST", f"/api/skills/{s['id']}/check-update")["skill"]["update"]
+    fetcher.archives[REPO] = archive(md=MD.replace(b"Write it.", b"v3"), ref="d" * 40)
+    api.call("POST", f"/api/skills/{s['id']}/check-update")  # replaced while the owner read v2
+    api.call("POST", f"/api/skills/{s['id']}/accept-update", 409, json={"content_hash": b["content_hash"]})
+    c = api.call("GET", f"/api/skills/{s['id']}")["skill"]["update"]
+    assert (
+        api.call("POST", f"/api/skills/{s['id']}/accept-update", json={"content_hash": c["content_hash"]})["update"]
+        is None
+    )

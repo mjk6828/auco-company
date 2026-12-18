@@ -6,7 +6,7 @@ import { shortHash, splitStripped } from "../model/library";
 import type { FetchResult, ImportResult, Skill } from "../types";
 
 /** Download a GitHub repository (or folder) or a .zip once, then pick which skill folders go to the library. */
-export function FetchFromUrl({ onAdded }: { onAdded: (added: Skill[]) => void }) {
+export function FetchFromUrl({ onAdded, onShow }: { onAdded: (added: Skill[]) => void; onShow: (id: number) => void }) {
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState<"fetch" | "add" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -67,6 +67,7 @@ export function FetchFromUrl({ onAdded }: { onAdded: (added: Skill[]) => void })
       <form onSubmit={fetchIt} className="flex gap-2">
         <input
           className="input flex-1 font-mono text-sm"
+          aria-label="스킬 주소"
           placeholder="https://github.com/<계정>/<저장소>  또는  https://…/skills.zip"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
@@ -127,7 +128,9 @@ export function FetchFromUrl({ onAdded }: { onAdded: (added: Skill[]) => void })
       )}
       {result && (
         <div className="rounded-xl bg-[#f6f4fa] px-3 py-2 text-sm">
-          {result.added.length > 0 && <p>📥 {result.added.length}개를 넣었어요. 보관함 탭에서 검토해 주세요.</p>}
+          {result.added.length > 0 && <p>📥 {result.added.length}개를 넣었어요. 검토한 뒤에 쓸 수 있어요.{" "}
+              <button type="button" className="underline" onClick={() => onShow(result.added[0].id)}>🧰 보관함에서 검토하기</button>
+            </p>}
           {result.skipped.map((k) => (
             <p key={k.key} className="text-xs text-[#b33c3c]">
               {k.key || "(맨 위 폴더)"}: {k.reason}

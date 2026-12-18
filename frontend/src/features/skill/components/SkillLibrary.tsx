@@ -27,12 +27,15 @@ export function SkillLibrary({ onClose }: { onClose: () => void }) {
   const current = list.find((s) => s.id === selected) ?? list.find((s) => s.status === "pending") ?? list[0] ?? null;
   const waiting = list.filter((s) => s.status === "pending" || s.update).length;
 
+  // the result stays on its tab (skipped reasons, the fetched list); this just has the new skills ready
   function added(new_: Skill[]) {
     new_.forEach(changed);
-    if (new_.length > 0) {
-      setSelected(new_[0].id);
-      setTab("library");
-    }
+    if (new_.length > 0) setSelected(new_[0].id);
+  }
+
+  function show(id: number) {
+    setSelected(id);
+    setTab("library");
   }
 
   return (
@@ -43,6 +46,7 @@ export function SkillLibrary({ onClose }: { onClose: () => void }) {
             key={t.key}
             type="button"
             onClick={() => setTab(t.key)}
+            aria-pressed={tab === t.key}
             className={`rounded-full border-2 px-3 py-1 text-sm ${tab === t.key ? "border-brand bg-[#fff1ec]" : "border-line bg-white"}`}
           >
             {t.label}
@@ -53,8 +57,13 @@ export function SkillLibrary({ onClose }: { onClose: () => void }) {
         ))}
       </div>
 
-      {tab === "local" && <LocalImport onAdded={added} />}
-      {tab === "url" && <FetchFromUrl onAdded={added} />}
+      {/* kept mounted, so a fetched list or a result survives a look at the library */}
+      <div hidden={tab !== "local"}>
+        <LocalImport onAdded={added} onShow={show} />
+      </div>
+      <div hidden={tab !== "url"}>
+        <FetchFromUrl onAdded={added} onShow={show} />
+      </div>
       {tab === "library" &&
         (error && !skills ? (
           <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-600">{error}</p>
@@ -81,6 +90,7 @@ export function SkillLibrary({ onClose }: { onClose: () => void }) {
                     <button
                       type="button"
                       onClick={() => setSelected(s.id)}
+                      aria-current={current?.id === s.id}
                       className={`w-full rounded-xl border-2 px-3 py-2 text-left ${current?.id === s.id ? "border-brand bg-[#fff1ec]" : "border-line bg-white hover:bg-[#fffaf2]"}`}
                     >
                       <span className="block truncate font-display">{s.name}</span>
@@ -95,7 +105,13 @@ export function SkillLibrary({ onClose }: { onClose: () => void }) {
               })}
             </ul>
             <div className="min-w-0">
-              {current && <SkillReview key={current.id} skill={current} onChanged={changed} onRemoved={removed} />}
+              {current && <SkillReview
+                  key={current.id}
+                  skill={current}
+                  onChanged={changed}
+                  onRemoved={removed}
+                  onAct={() => setSelected(current.id)}
+                />}
             </div>
           </div>
         ))}

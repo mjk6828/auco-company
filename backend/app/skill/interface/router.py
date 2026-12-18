@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import Any, Optional
 
 from fastapi import APIRouter
 from pydantic import BaseModel
@@ -33,6 +33,10 @@ class FetchIn(BaseModel):
 
 class AddFetchedIn(BaseModel):
     paths: list[str]
+
+
+class ReviewedIn(BaseModel):
+    content_hash: Optional[str] = None  # the version the owner read; a different one is refused (409)
 
 
 @dataclass(frozen=True)
@@ -84,16 +88,16 @@ def build_router(u: SkillUses) -> APIRouter:
         return asdict(await u.check_update(skill_id))
 
     @r.post("/{skill_id}/accept-update")
-    async def accept_update(skill_id: int) -> dict[str, Any]:
-        return asdict(await u.accept_update(skill_id))
+    async def accept_update(skill_id: int, body: Optional[ReviewedIn] = None) -> dict[str, Any]:
+        return asdict(await u.accept_update(skill_id, body.content_hash if body else None))
 
     @r.post("/{skill_id}/discard-update")
     async def discard_update(skill_id: int) -> dict[str, Any]:
         return asdict(await u.discard_update(skill_id))
 
     @r.post("/{skill_id}/approve")
-    async def approve_(skill_id: int) -> dict[str, Any]:
-        return asdict(await u.approve(skill_id))
+    async def approve_(skill_id: int, body: Optional[ReviewedIn] = None) -> dict[str, Any]:
+        return asdict(await u.approve(skill_id, body.content_hash if body else None))
 
     @r.post("/{skill_id}/disable")
     async def disable_(skill_id: int) -> dict[str, Any]:

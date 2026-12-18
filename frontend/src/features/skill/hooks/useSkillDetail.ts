@@ -29,5 +29,6 @@ export function useSkillDetail(skill: Skill) {
   }, [skill.id, version]);
 
   const loading = state.version !== version;
-  return { detail: state.detail, error: state.error, loading };
+  // never show the previous version while the new one loads: the owner would approve what they did not read
+  return { detail: loading ? null : state.detail, error: loading ? null : state.error, loading };
 }
