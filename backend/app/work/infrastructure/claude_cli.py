@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import shutil
+import tempfile
 from collections.abc import Awaitable, Callable
 from typing import Any, Optional
 
@@ -72,9 +74,21 @@ def _outputs(msg: dict[str, Any]) -> list[AgentOutput]:
     return out
 
 
+PROMPT_TOOL = "mcp__auco__approve"  # the `approve` tool of the "auco" server in the run's MCP config
+
+
+def mcp_config(url: str, token: str) -> str:
+    """The --mcp-config file content. Holds the run token, so it goes in a private file, never in argv."""
+    server = {"type": "http", "url": url, "headers": {"Authorization": f"Bearer {token}"}}
+    return json.dumps({"mcpServers": {"auco": server}})
+
+
 class ClaudeCliRunner:
-    def __init__(self, binary: str = "claude") -> None:
-        self.binary = binary
+    def __init__(self, binary: str = "claude", mcp_url: str = "", approval_wait_s: float = 600.0) -> None:
+        self.binary, self.mcp_url = binary, mcp_url
+        # claude gives up on an MCP call after ~60s by default; wait longer than our own expiry so the
+        # backend always answers first (with a clear refusal) instead of the CLI timing out and retrying
+        self.mcp_timeout_ms = int((approval_wait_s + 60) * 1000)
         self._procs: dict[int, asyncio.subprocess.Process] = {}
 
     def _path(self) -> Optional[str]:
@@ -122,11 +136,35 @@ class ClaudeCliRunner:
         ]  # fmt: skip
         if request.resume_session:
             args += ["--resume", request.resume_session]
+        env = {k: v for k, v in os.environ.items() if k not in _STRIP_ENV}
+        config_path: Optional[str] = None
+        if request.approval_token and self.mcp_url:
+            fd, config_path = tempfile.mkstemp(prefix="auco-mcp-", suffix=".json")  # 0600, only we can read it
+            with os.fdopen(fd, "w") as f:
+                f.write(mcp_config(self.mcp_url, request.approval_token))
+            args += ["--mcp-config", config_path, "--permission-prompt-tool", PROMPT_TOOL]
+            env["MCP_TOOL_TIMEOUT"] = str(self.mcp_timeout_ms)
+        if request.allowed_tools:
+            args += ["--allowedTools", *request.allowed_tools]
+        try:
+            return await self._spawn_and_read(args, env, request, on_output, on_session)
+        finally:
+            if config_path:
+                with contextlib.suppress(OSError):
+                    os.unlink(config_path)
 
+    async def _spawn_and_read(
+        self,
+        args: list[str],
+        env: dict[str, str],
+        request: AgentRequest,
+        on_output: Callable[[AgentOutput], Awaitable[None]],
+        on_session: Callable[[str], Awaitable[None]],
+    ) -> AgentOutcome:
         proc = await asyncio.create_subprocess_exec(
             *args,
             cwd=request.workdir,
-            env={k: v for k, v in os.environ.items() if k not in _STRIP_ENV},
+            env=env,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,

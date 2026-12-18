@@ -21,6 +21,11 @@ def main():
         return 0
     prompt = sys.stdin.read()
     record = os.environ.get("FAKE_CLAUDE_RECORD")
+    mcp = None
+    if "--mcp-config" in sys.argv:  # what the real CLI would read: the file and who may read it
+        path = sys.argv[sys.argv.index("--mcp-config") + 1]
+        with open(path) as f:
+            mcp = {"path": path, "mode": oct(os.stat(path).st_mode & 0o777), "config": json.load(f)}
     if record:
         with open(record, "w") as f:
             json.dump(
@@ -30,8 +35,15 @@ def main():
                     "stdin": prompt,
                     "env": {
                         k: os.environ.get(k)
-                        for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "KEEP_ME")
+                        for k in (
+                            "CLAUDECODE",
+                            "CLAUDE_CODE_ENTRYPOINT",
+                            "CLAUDE_CODE_SSE_PORT",
+                            "KEEP_ME",
+                            "MCP_TOOL_TIMEOUT",
+                        )
                     },
+                    "mcp": mcp,
                     "pid": os.getpid(),
                 },
                 f,

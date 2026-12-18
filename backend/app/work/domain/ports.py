@@ -107,6 +107,14 @@ class ToolAllowlist(Protocol):
     async def allow(self, employee_id: int, rule: str) -> None: ...
 
 
+class RunTokens(Protocol):
+    """One secret per running task, so only that claude process can ask approvals in that task's name."""
+
+    def issue(self, task_id: int) -> str: ...
+    def task_of(self, token: str) -> Optional[int]: ...
+    def revoke(self, token: str) -> None: ...
+
+
 class TaskQueue(Protocol):
     """Per-employee FIFO: one employee works on one task at a time."""
 
@@ -126,7 +134,8 @@ class AgentRequest:
     permission_mode: str
     system_prompt: str
     resume_session: Optional[str]
-    allowed_tools: tuple[str, ...] = ()
+    allowed_tools: tuple[str, ...] = ()  # "항상 허용" rules (--allowedTools)
+    approval_token: Optional[str] = None  # set: unknown permissions are asked to the owner with this one-time token
 
 
 @dataclass(frozen=True)

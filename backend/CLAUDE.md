@@ -69,6 +69,8 @@ migrations/                    Alembic env.py와 versions/000N_*.py
 
 - claude 호출: `claude -p --output-format stream-json --verbose --model --permission-mode --append-system-prompt [--resume]`
   - 프롬프트는 stdin으로 넘기고, `cwd`는 사무실 폴더다.
+  - 승인: `bypassPermissions`가 아니면 업무마다 일회용 토큰(`RunTokens`)을 발급해 `--mcp-config <0600 임시 파일> --permission-prompt-tool mcp__auco__approve`를 붙이고, 실행이 끝나면 파일을 지우고 토큰을 폐기한다. 토큰은 argv·로그에 넣지 않는다. `MCP_TOOL_TIMEOUT`은 우리 만료보다 길게. "항상 허용" 규칙은 `--allowedTools`로 넘긴다.
+  - `/mcp`(`work/interface/mcp.py`)는 유효한 실행 토큰이 없으면 401. 승인을 묻는 업무는 토큰으로만 정하고 에이전트가 보낸 값으로 정하지 않는다. 도구는 `structured_output=False`(claude가 structuredContent를 거부). MCP 세션 매니저는 앱 lifespan 안에서 돈다.
   - 부모가 Claude Code 안에서 떠 있을 때를 대비해 `CLAUDECODE` 등 env를 지운다(`work/infrastructure/claude_cli.py`의 `_STRIP_ENV`).
   - stream-json 원문 해석은 이 파일 안에서만 한다. 밖으로는 `AgentOutput`/`AgentOutcome`만 나간다.
   - 에이전트 출력은 모양을 믿지 않는다. 예상과 다른 메시지·블록은 건너뛴다(`_blocks`). 읽다가 오류가 나거나 취소되면 `finally`에서 claude 프로세스를 반드시 끝낸다(고아 프로세스 금지).

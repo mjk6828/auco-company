@@ -8,6 +8,7 @@ from pathlib import Path
 
 DEFAULT_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DEFAULT_CORS = r"http://(localhost|127\.0\.0\.1)(:\d+)?"  # local-only app: any localhost port
+DEFAULT_MCP_URL = "http://127.0.0.1:8000/mcp"  # where employee claude processes reach this backend to ask
 
 
 @dataclass(frozen=True)
@@ -16,6 +17,7 @@ class Settings:
     claude_bin: str = "claude"
     cors_regex: str = DEFAULT_CORS
     approval_wait_s: float = 600.0  # how long an approval request waits for the owner before it expires
+    mcp_url: str = DEFAULT_MCP_URL
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -23,4 +25,5 @@ class Settings:
             data_dir=Path(os.environ.get("AUTOCO_DATA_DIR", DEFAULT_DATA_DIR)),
             claude_bin=os.environ.get("AUTOCO_CLAUDE_BIN", "claude"),
             cors_regex=os.environ.get("AUTOCO_CORS_REGEX", DEFAULT_CORS),
+            mcp_url=os.environ.get("AUTOCO_MCP_URL", DEFAULT_MCP_URL),
         )

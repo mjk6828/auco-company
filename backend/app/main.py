@@ -45,6 +45,9 @@ from .work.infrastructure.directories import (
 from .work.infrastructure.live import publish_work_to_live
 from .work.infrastructure.queue import AsyncioTaskQueue
 from .work.infrastructure.repository import SqlTaskRepository
+from .work.infrastructure.tokens import InMemoryRunTokens
+from .work.interface.mcp import PATH as MCP_PATH
+from .work.interface.mcp import build_mcp
 from .work.interface.router import build_router as work_router
 
 
@@ -55,7 +58,11 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
 
     # ---------- repositories and adapters ----------
     office_repo, employee_repo, task_repo = SqlOfficeRepository(db), SqlEmployeeRepository(db), SqlTaskRepository(db)
-    runner = runner if runner is not None else ClaudeCliRunner(settings.claude_bin)
+    runner = (
+        runner
+        if runner is not None
+        else ClaudeCliRunner(settings.claude_bin, settings.mcp_url, settings.approval_wait_s)
+    )
 
     # ---------- staff ----------
     get_office = office.GetOffice(office_repo)
@@ -79,7 +86,8 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
 
     # ---------- work ----------
     members, workplaces = MemberDirectoryAdapter(get_employee, list_employees), WorkplaceDirectoryAdapter(get_office)
-    run_task = work.RunTask(task_repo, members, workplaces, runner, bus)
+    tokens = InMemoryRunTokens()
+    run_task = work.RunTask(task_repo, members, workplaces, runner, bus, tokens)
     queue = AsyncioTaskQueue(run_task)
     assign = work.AssignTask(task_repo, members, queue, bus)
     assign_routine = work.AssignRoutine(task_repo, members, queue, bus)
@@ -97,6 +105,7 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
     decide_approval = work.DecideApproval(approval_repo, task_repo, ToolAllowlistAdapter(allow_tool), waiter, bus)
     list_approvals = work.ListApprovals(approval_repo)
     close_task_approvals = work.CloseTaskApprovals(approval_repo, waiter, bus)
+    mcp_server, mcp_app = build_mcp(request_approval, tokens)
     recover_work = work.RecoverWork(task_repo, queue, approval_repo)
     clear_employee_work = work.ClearEmployeeWork(task_repo, queue, approval_repo)
 
@@ -132,12 +141,13 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
             upgrade_db(db.engine)
             recover_work()  # before the staff reset, so recovery does not flag anyone as failed
             reset_staff()
-            yield
-            try:
-                await close_task_approvals.all()
-                await queue.shutdown()
-            finally:
-                await runner.shutdown()  # never leave claude processes behind
+            async with mcp_server.session_manager.run():
+                yield
+                try:
+                    await close_task_approvals.all()  # release callers still waiting before /mcp stops
+                    await queue.shutdown()
+                finally:
+                    await runner.shutdown()  # never leave claude processes behind
         finally:
             db.dispose()
 
@@ -167,7 +177,8 @@ def create_app(settings: Optional[Settings] = None, runner: Optional[AgentRunner
         )
     )
     app.include_router(live_router(hub))
-    app.state.request_approval = request_approval  # the /mcp endpoint (next step) answers through this
+    app.router.add_route(MCP_PATH, mcp_app, methods=["GET", "POST", "DELETE"], include_in_schema=False)
+    app.state.request_approval = request_approval  # tests ask approvals directly through this
     return app
 
 

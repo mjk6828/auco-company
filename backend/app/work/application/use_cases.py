@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Optional
@@ -30,6 +31,7 @@ from ..domain.ports import (
     ApprovalWaiter,
     Member,
     MemberDirectory,
+    RunTokens,
     TaskQueue,
     TaskRepository,
     ToolAllowlist,
@@ -210,8 +212,10 @@ class RunTask:
         workplaces: WorkplaceDirectory,
         runner: AgentRunner,
         bus: EventBus,
+        tokens: RunTokens,
     ) -> None:
         self.repo, self.members, self.workplaces, self.runner, self.bus = repo, members, workplaces, runner, bus
+        self.tokens = tokens
 
     async def __call__(self, task_id: int, fresh_session: bool = False) -> None:
         task = self.repo.get(task_id)
@@ -269,6 +273,24 @@ class RunTask:
         await self._log(
             task, LogKind.SYSTEM, "이전 대화에 이어서 업무를 시작했어요." if resume else "업무를 시작했어요."
         )
+        # bypassPermissions never asks; everything else asks the owner through /mcp with a one-time token
+        token = None if member.permission_mode == "bypassPermissions" else self.tokens.issue(task.id)  # type: ignore[arg-type]
+        try:
+            return await self._run_agent(task, member, place, resume, token, on_output, on_session), last_text
+        finally:
+            if token:
+                self.tokens.revoke(token)
+
+    async def _run_agent(  # noqa: PLR0913
+        self,
+        task: Task,
+        member: Member,
+        place: Workplace,
+        resume: Optional[str],
+        token: Optional[str],
+        on_output: Callable[[AgentOutput], Awaitable[None]],
+        on_session: Callable[[str], Awaitable[None]],
+    ) -> AgentOutcome:
         request = AgentRequest(
             task_id=task.id,  # type: ignore[arg-type]
             prompt=task.prompt,
@@ -278,9 +300,9 @@ class RunTask:
             system_prompt=system_prompt(member, place),
             resume_session=resume,
             allowed_tools=member.allowed_tools,
+            approval_token=token,
         )
-        outcome = await self.runner.run(request, on_output, on_session)
-        return outcome, last_text
+        return await self.runner.run(request, on_output, on_session)
 
     async def _conclude(self, task: Task, outcome: AgentOutcome, last_text: str) -> None:
         if outcome.session_id:
@@ -435,7 +457,9 @@ async def _diary(tasks: TaskRepository, bus: EventBus, a: ApprovalRequest, text:
 
 
 class RequestApproval:
-    """Called (through MCP) by a running claude that needs permission. Waits for the owner, then answers."""
+    """Called (through MCP) by a running claude that needs permission. Waits for the owner, then answers.
+
+    `task_id` comes from the run's one-time token, never from what the agent sends."""
 
     def __init__(
         self,
