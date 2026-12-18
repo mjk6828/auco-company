@@ -1,0 +1,92 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-body), system-ui, sans-serif;
+  --font-display: var(--font-jua), var(--font-body), sans-serif;
+  --color-cream: #fffaf2;
+  --color-ink: #3d3a4b;
+  --color-ink-soft: #7a7690;
+  --color-line: #ece4d6;
+  --color-brand: #ff8f70;
+  --color-brand-dark: #e9714f;
+  --color-mint: #3faf7e;
+}
+
+body {
+  background: #f6efe3;
+  color: var(--color-ink);
+}
+
+/* chunky "game UI" surfaces */
+.card {
+  background: #fff;
+  border: 2px solid var(--color-line);
+  border-radius: 20px;
+  box-shadow: 0 4px 0 #e6dcc9;
+}
+.btn {
+  @apply inline-flex items-center justify-center gap-1.5 rounded-2xl px-4 py-2 font-display text-[15px] transition active:translate-y-[2px] disabled:opacity-50 disabled:pointer-events-none;
+}
+.btn-primary {
+  background: var(--color-brand);
+  color: #fff;
+  box-shadow: 0 3px 0 var(--color-brand-dark);
+}
+.btn-primary:hover { filter: brightness(1.05); }
+.btn-ghost {
+  background: #fff;
+  border: 2px solid var(--color-line);
+  box-shadow: 0 3px 0 #e6dcc9;
+}
+.btn-ghost:hover { background: #fffaf2; }
+.btn-danger {
+  background: #fff0f0;
+  color: #d9534f;
+  border: 2px solid #f5c6c6;
+}
+.input {
+  @apply w-full rounded-xl border-2 bg-white px-3 py-2 outline-none transition;
+  border-color: var(--color-line);
+}
+.input:focus { border-color: var(--color-brand); }
+.label {
+  @apply mb-1 block font-display text-sm text-ink-soft;
+}
+
+/* ---------- avatar animation ---------- */
+.avatar-body { transform-origin: 24px 60px; }
+.avatar-idle .avatar-body { animation: breathe 2.6s ease-in-out infinite; }
+.avatar-walking .avatar-body { animation: hop 0.36s ease-in-out infinite; }
+.avatar-walking .leg-l { animation: leg 0.36s ease-in-out infinite; }
+.avatar-walking .leg-r { animation: leg 0.36s ease-in-out infinite reverse; }
+.avatar-typing .arm-l { animation: type 0.28s ease-in-out infinite; }
+.avatar-typing .arm-r { animation: type 0.28s ease-in-out infinite 0.14s; }
+.avatar-eyes { animation: blink 4.5s infinite; transform-origin: 24px 27px; }
+
+@keyframes breathe { 50% { transform: scaleY(0.975); } }
+@keyframes hop { 50% { transform: translateY(-2.5px); } }
+@keyframes leg { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2.5px); } }
+@keyframes type { 50% { transform: translateY(-2px); } }
+@keyframes blink { 0%, 94%, 100% { transform: scaleY(1); } 96% { transform: scaleY(0.1); } }
+
+/* ---------- office map bits ---------- */
+.bubble {
+  animation: pop 0.25s ease-out;
+}
+@keyframes pop {
+  from { transform: translate(-50%, 6px) scale(0.85); opacity: 0; }
+  to { transform: translate(-50%, 0) scale(1); opacity: 1; }
+}
+.screen-on { animation: screen 1.2s steps(2) infinite; }
+@keyframes screen { 50% { opacity: 0.75; } }
+.float { animation: float 2.4s ease-in-out infinite; }
+@keyframes float { 50% { transform: translateY(-4px); } }
+.steam { animation: steam 2.2s ease-out infinite; }
+@keyframes steam {
+  from { transform: translateY(0); opacity: 0.6; }
+  to { transform: translateY(-10px); opacity: 0; }
+}
+.drawer-in { animation: drawer 0.22s ease-out; }
+@keyframes drawer { from { transform: translateX(24px); opacity: 0; } }
+.fade-in { animation: fade 0.18s ease-out; }
+@keyframes fade { from { opacity: 0; } }

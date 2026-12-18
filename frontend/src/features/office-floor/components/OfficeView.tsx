@@ -1,0 +1,121 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import { theme } from "@/features/office";
+import { Avatar, EmployeeDialog, roleEmoji } from "@/features/staff";
+import { useBubbles } from "../hooks/useBubbles";
+import { useOfficeRoster } from "../hooks/useOfficeRoster";
+import { DESK_COUNT } from "../model/layout";
+import { EmployeePanel } from "./EmployeePanel";
+import { OfficeMap } from "./OfficeMap";
+
+/** The office screen: header, floor map, roster chips, employee drawer and dialogs. */
+export function OfficeView({ officeId }: { officeId: number }) {
+  const [selected, setSelected] = useState<number | null>(null);
+  const [dialog, setDialog] = useState<"hire" | "edit" | null>(null);
+  const { office, employees, setEmployees, error, online } = useOfficeRoster(officeId, (id) =>
+    setSelected((s) => (s === id ? null : s)),
+  );
+  const { bubbles, say } = useBubbles(officeId);
+
+  if (error)
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-3">
+        <p className="text-ink-soft">{error}</p>
+        <Link href="/" className="btn btn-ghost">로비로</Link>
+      </div>
+    );
+  if (!office) return <div className="flex flex-1 items-center justify-center text-ink-soft">사무실 문 여는 중… 🔑</div>;
+
+  const t = theme(office.theme);
+  const current = employees.find((e) => e.id === selected) ?? null;
+  const working = employees.filter((e) => e.status === "working").length;
+
+  return (
+    <div className="mx-auto flex w-full max-w-[1500px] flex-1 flex-col gap-4 p-4 md:p-6">
+      <header className="flex flex-wrap items-center gap-3">
+        <Link href="/" className="btn btn-ghost !px-3" aria-label="로비로">←</Link>
+        <div className="min-w-0 flex-1">
+          <h1 className="font-display text-2xl" style={{ color: t.accent }}>{office.name}</h1>
+          <p className="truncate font-mono text-xs text-ink-soft" title={office.workdir}>📁 {office.workdir}</p>
+        </div>
+        <div className="flex items-center gap-2 text-sm">
+          <span className="rounded-full bg-white px-3 py-1 shadow-sm">👥 {employees.length}명</span>
+          <span className="rounded-full bg-white px-3 py-1 shadow-sm">⌨️ {working}명 일하는 중</span>
+          <span className="flex items-center gap-1 rounded-full bg-white px-3 py-1 shadow-sm">
+            <span className={`h-2 w-2 rounded-full ${online ? "bg-[#3faf7e]" : "bg-[#d9534f]"}`} />
+            {online ? "실시간" : "연결 끊김"}
+          </span>
+        </div>
+        <button className="btn btn-primary" onClick={() => setDialog("hire")} disabled={employees.length >= DESK_COUNT}>
+          🙋 직원 채용
+        </button>
+      </header>
+
+      <div className={`grid flex-1 gap-4 ${current ? "lg:grid-cols-[1fr_400px]" : ""}`}>
+        <div className="min-w-0 space-y-4">
+          <OfficeMap
+            name={office.name}
+            themeKey={office.theme}
+            employees={employees}
+            bubbles={bubbles}
+            selectedId={selected}
+            onSelect={setSelected}
+          />
+          {employees.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {employees.map((e) => (
+                <button
+                  key={e.id}
+                  onClick={() => setSelected(e.id)}
+                  className={`flex items-center gap-2 rounded-2xl border-2 bg-white py-1 pl-1 pr-3 text-left transition hover:-translate-y-0.5 ${
+                    selected === e.id ? "border-brand" : "border-line"
+                  }`}
+                >
+                  <Avatar {...e} size={28} sad={e.status === "error"} />
+                  <span className="text-sm">
+                    <span className="font-display">{e.name}</span>{" "}
+                    <span className="text-ink-soft">{roleEmoji(e.role)}</span>
+                  </span>
+                  <span
+                    className={`h-2 w-2 rounded-full ${e.status === "working" ? "animate-pulse bg-[#3d8fd6]" : e.status === "error" ? "bg-[#d9534f]" : "bg-[#b9e4c9]"}`}
+                  />
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        {current && (
+          <div className="h-[calc(100vh-140px)] min-h-[520px] lg:sticky lg:top-4">
+            <EmployeePanel key={current.id} employee={current} onClose={() => setSelected(null)} onEdit={() => setDialog("edit")} />
+          </div>
+        )}
+      </div>
+
+      {dialog === "hire" && (
+        <EmployeeDialog
+          officeId={officeId}
+          onClose={() => setDialog(null)}
+          onSaved={(e) => {
+            setEmployees((es) => (es.some((x) => x.id === e.id) ? es : [...es, e]));
+            setDialog(null);
+            setSelected(e.id);
+            say(e.id, { text: "👋 안녕하세요! 잘 부탁드려요", tone: "done" }, 5000);
+          }}
+        />
+      )}
+      {dialog === "edit" && current && (
+        <EmployeeDialog
+          officeId={officeId}
+          employee={current}
+          onClose={() => setDialog(null)}
+          onSaved={(e) => {
+            setEmployees((es) => es.map((x) => (x.id === e.id ? e : x)));
+            setDialog(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}

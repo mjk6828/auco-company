@@ -1,0 +1,107 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Optional
+
+from sqlmodel import Field, SQLModel, col, delete, select
+
+from ...shared.domain import utcnow
+from ...shared.infrastructure.db import session
+from ..domain.task import LogEntry, LogKind, Task, TaskStatus
+
+
+class TaskRow(SQLModel, table=True):
+    __tablename__ = "task"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    office_id: int = Field(index=True)
+    employee_id: int = Field(index=True)
+    prompt: str
+    status: str = "queued"
+    result: Optional[str] = None
+    cost_usd: Optional[float] = None
+    created_at: datetime = Field(default_factory=utcnow)
+    started_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
+
+
+class TaskEventRow(SQLModel, table=True):
+    __tablename__ = "taskevent"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    task_id: int = Field(index=True)
+    kind: str
+    summary: str
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+def _task(r: TaskRow) -> Task:
+    return Task(
+        id=r.id,
+        office_id=r.office_id,
+        employee_id=r.employee_id,
+        prompt=r.prompt,
+        status=TaskStatus(r.status),
+        result=r.result,
+        cost_usd=r.cost_usd,
+        created_at=r.created_at,
+        started_at=r.started_at,
+        finished_at=r.finished_at,
+    )
+
+
+def _entry(r: TaskEventRow) -> LogEntry:
+    return LogEntry(id=r.id, task_id=r.task_id, kind=LogKind(r.kind), summary=r.summary, created_at=r.created_at)
+
+
+class SqlTaskRepository:
+    def get(self, task_id: int) -> Optional[Task]:
+        with session() as s:
+            r = s.get(TaskRow, task_id)
+            return _task(r) if r else None
+
+    def add(self, task: Task) -> Task:
+        with session() as s:
+            r = TaskRow(office_id=task.office_id, employee_id=task.employee_id, prompt=task.prompt, created_at=task.created_at)
+            s.add(r)
+            s.commit()
+            task.id = r.id
+            return task
+
+    def save(self, task: Task) -> list[LogEntry]:
+        with session() as s:
+            r = s.get(TaskRow, task.id)
+            if r is None:
+                return []
+            r.status, r.result, r.cost_usd = task.status.value, task.result, task.cost_usd
+            r.started_at, r.finished_at = task.started_at, task.finished_at
+            s.add(r)
+            entries = task.pull_new_logs()
+            rows = [TaskEventRow(task_id=r.id, kind=e.kind.value, summary=e.summary, created_at=e.created_at) for e in entries]  # type: ignore[arg-type]
+            s.add_all(rows)
+            s.commit()
+            for e, row in zip(entries, rows):
+                e.id, e.task_id = row.id, row.task_id
+            return entries
+
+    def list_by_employee(self, employee_id: int, limit: int) -> list[Task]:
+        with session() as s:
+            q = select(TaskRow).where(TaskRow.employee_id == employee_id).order_by(col(TaskRow.id).desc()).limit(limit)
+            return [_task(r) for r in s.exec(q).all()]
+
+    def list_by_status(self, status: TaskStatus) -> list[Task]:
+        with session() as s:
+            return [_task(r) for r in s.exec(select(TaskRow).where(TaskRow.status == status.value)).all()]
+
+    def logs(self, task_id: int) -> list[LogEntry]:
+        with session() as s:
+            q = select(TaskEventRow).where(TaskEventRow.task_id == task_id).order_by(col(TaskEventRow.id))
+            return [_entry(r) for r in s.exec(q).all()]
+
+    def delete_by_employee(self, employee_id: int) -> None:
+        with session() as s:
+            ids = list(s.exec(select(TaskRow.id).where(TaskRow.employee_id == employee_id)).all())
+            if ids:
+                s.exec(delete(TaskEventRow).where(col(TaskEventRow.task_id).in_(ids)))  # type: ignore[call-overload]
+                s.exec(delete(TaskRow).where(col(TaskRow.id).in_(ids)))  # type: ignore[call-overload]
+            s.commit()

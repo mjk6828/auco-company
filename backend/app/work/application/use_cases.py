@@ -1,0 +1,284 @@
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from typing import Optional
+
+from ...shared.domain import Conflict, NotFound, iso
+from ...shared.events import EventBus
+from ..domain.briefing import system_prompt
+from ..domain.events import AgentSessionSeen, TaskChanged, TaskFinished, TaskLogged, TaskStarted
+from ..domain.ports import (
+    AgentEnd,
+    AgentInfo,
+    AgentOutcome,
+    AgentOutput,
+    AgentRequest,
+    AgentRunner,
+    Member,
+    MemberDirectory,
+    TaskQueue,
+    TaskRepository,
+    Workplace,
+    WorkplaceDirectory,
+)
+from ..domain.task import LogEntry, LogKind, Task, TaskStatus
+
+log = logging.getLogger(__name__)
+
+
+def clip(text: str, n: int) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
+# ---------- read models ----------
+
+
+@dataclass(frozen=True)
+class TaskView:
+    id: int
+    office_id: int
+    employee_id: int
+    prompt: str
+    status: str
+    result: Optional[str]
+    cost_usd: Optional[float]
+    created_at: Optional[str]
+    started_at: Optional[str]
+    finished_at: Optional[str]
+
+
+@dataclass(frozen=True)
+class LogView:
+    id: int
+    task_id: int
+    kind: str
+    summary: str
+    created_at: Optional[str]
+
+
+def task_view(t: Task) -> TaskView:
+    return TaskView(
+        id=t.id or 0,
+        office_id=t.office_id,
+        employee_id=t.employee_id,
+        prompt=t.prompt,
+        status=t.status.value,
+        result=t.result,
+        cost_usd=t.cost_usd,
+        created_at=iso(t.created_at),
+        started_at=iso(t.started_at),
+        finished_at=iso(t.finished_at),
+    )
+
+
+def log_view(e: LogEntry) -> LogView:
+    return LogView(id=e.id or 0, task_id=e.task_id or 0, kind=e.kind.value, summary=e.summary, created_at=iso(e.created_at))
+
+
+# ---------- commands ----------
+
+
+class AssignTask:
+    def __init__(self, repo: TaskRepository, members: MemberDirectory, queue: TaskQueue, bus: EventBus) -> None:
+        self.repo, self.members, self.queue, self.bus = repo, members, queue, bus
+
+    async def __call__(self, employee_id: int, prompt: str, fresh_session: bool = False) -> TaskView:
+        member = self.members.find(employee_id)
+        if member is None:
+            raise NotFound("직원을 찾을 수 없어요.")
+        task = self.repo.add(Task.assign(member.office_id, member.id, prompt))
+        await self.bus.publish(TaskChanged(task=task))
+        self.queue.submit(member.id, task.id, fresh_session)  # type: ignore[arg-type]
+        return task_view(task)
+
+
+class CancelTask:
+    def __init__(self, repo: TaskRepository, runner: AgentRunner, bus: EventBus) -> None:
+        self.repo, self.runner, self.bus = repo, runner, bus
+
+    async def __call__(self, task_id: int) -> None:
+        task = self.repo.get(task_id)
+        if task is None:
+            raise NotFound("업무를 찾을 수 없어요.")
+        # a running task is stopped at the process; RunTask then records the cancellation
+        if task.status is TaskStatus.RUNNING:
+            if not self.runner.cancel(task_id):
+                raise Conflict("업무를 막 시작하는 중이에요. 잠시 후 다시 취소해 주세요.")
+            return
+        task.cancel()
+        self.repo.save(task)
+        await self.bus.publish(TaskChanged(task=task))
+
+
+class RunTask:
+    """Takes one queued task through the agent, from start to finish. Called by the queue worker."""
+
+    def __init__(
+        self,
+        repo: TaskRepository,
+        members: MemberDirectory,
+        workplaces: WorkplaceDirectory,
+        runner: AgentRunner,
+        bus: EventBus,
+    ) -> None:
+        self.repo, self.members, self.workplaces, self.runner, self.bus = repo, members, workplaces, runner, bus
+
+    async def __call__(self, task_id: int, fresh_session: bool = False) -> None:
+        task = self.repo.get(task_id)
+        if task is None or task.status is not TaskStatus.QUEUED:
+            return  # cancelled while waiting, or already handled
+        member = self.members.find(task.employee_id)
+        place = self.workplaces.find(task.office_id)
+        if member is None or place is None:
+            return
+        try:
+            await self._run(task, member, place, fresh_session)
+        except Exception as exc:  # one broken task must never take the worker down
+            log.exception("task %s crashed", task_id)
+            if task.status is TaskStatus.RUNNING:
+                await self._fail(task, f"내부 오류: {exc}")
+
+    async def _run(self, task: Task, member: Member, place: Workplace, fresh: bool) -> None:
+        task.start()
+        self.repo.save(task)
+        await self.bus.publish(TaskChanged(task=task), TaskStarted(task_id=task.id, employee_id=task.employee_id))  # type: ignore[arg-type]
+
+        if not place.workdir_exists:
+            await self._log(task, LogKind.ERROR, f"작업 폴더가 없어요: {place.workdir}")
+            return await self._fail(task, "작업 폴더를 찾을 수 없어요.")
+        if not self.runner.available():
+            await self._log(task, LogKind.ERROR, "claude CLI를 찾을 수 없어요.")
+            return await self._fail(task, "claude CLI가 설치되어 있지 않아요.")
+
+        resume = None if fresh else member.session_id
+        outcome, last_text = await self._attempt(task, member, place, resume)
+        if outcome.end is AgentEnd.RESUME_FAILED:
+            await self._log(task, LogKind.SYSTEM, "이전 대화를 이어갈 수 없어 새 세션으로 시작해요.")
+            await self.bus.publish(AgentSessionSeen(employee_id=member.id, session_id=None))
+            outcome, last_text = await self._attempt(task, member, place, None)
+        await self._conclude(task, outcome, last_text)
+
+    async def _attempt(
+        self, task: Task, member: Member, place: Workplace, resume: Optional[str]
+    ) -> tuple[AgentOutcome, str]:
+        last_text = ""
+
+        async def on_output(out: AgentOutput) -> None:
+            nonlocal last_text
+            if out.kind is LogKind.TEXT:
+                last_text = out.summary
+            await self._log(task, out.kind, out.summary)
+
+        async def on_session(session_id: str) -> None:
+            await self.bus.publish(AgentSessionSeen(employee_id=member.id, session_id=session_id))
+
+        await self._log(task, LogKind.SYSTEM, "이전 대화에 이어서 업무를 시작했어요." if resume else "업무를 시작했어요.")
+        request = AgentRequest(
+            task_id=task.id,  # type: ignore[arg-type]
+            prompt=task.prompt,
+            workdir=place.workdir,
+            model=member.model,
+            permission_mode=member.permission_mode,
+            system_prompt=system_prompt(member, place),
+            resume_session=resume,
+        )
+        outcome = await self.runner.run(request, on_output, on_session)
+        return outcome, last_text
+
+    async def _conclude(self, task: Task, outcome: AgentOutcome, last_text: str) -> None:
+        if outcome.session_id:
+            await self.bus.publish(AgentSessionSeen(employee_id=task.employee_id, session_id=outcome.session_id))
+
+        if outcome.end is AgentEnd.CANCELLED:
+            await self._log(task, LogKind.SYSTEM, "업무가 취소되었어요.")
+            task.cancel()
+            return await self._close(task)
+
+        if outcome.end in (AgentEnd.CRASHED, AgentEnd.RESUME_FAILED):
+            error = outcome.error or "claude가 결과 없이 종료됐어요."
+            await self._log(task, LogKind.ERROR, clip(error, 400))
+            return await self._fail(task, clip(error, 1000))
+
+        result = (outcome.result or "").strip()
+        if outcome.end is AgentEnd.FAILED:
+            await self._log(task, LogKind.RESULT, clip(result, 400) or "업무에 실패했어요.")
+            return await self._fail(task, result or None, outcome.cost_usd)
+
+        # the report is usually the last message already in the diary; don't repeat it
+        summary = clip(result, 400) if result and clip(result, 400) != last_text else "업무 완료!"
+        await self._log(task, LogKind.RESULT, summary)
+        task.complete(result or None, outcome.cost_usd)
+        await self._close(task)
+
+    async def _log(self, task: Task, kind: LogKind, summary: str) -> None:
+        task.log(kind, summary)
+        for entry in self.repo.save(task):
+            await self.bus.publish(TaskLogged(office_id=task.office_id, employee_id=task.employee_id, entry=entry))
+
+    async def _fail(self, task: Task, reason: Optional[str], cost: Optional[float] = None) -> None:
+        task.fail(reason, cost)
+        await self._close(task)
+
+    async def _close(self, task: Task) -> None:
+        self.repo.save(task)
+        await self.bus.publish(
+            TaskChanged(task=task),
+            TaskFinished(task_id=task.id, employee_id=task.employee_id, status=task.status),  # type: ignore[arg-type]
+        )
+
+
+# ---------- queries ----------
+
+
+class ListTasks:
+    def __init__(self, repo: TaskRepository) -> None:
+        self.repo = repo
+
+    def __call__(self, employee_id: int, limit: int = 30) -> list[TaskView]:
+        return [task_view(t) for t in self.repo.list_by_employee(employee_id, max(1, min(limit, 200)))]
+
+
+class ListTaskLogs:
+    def __init__(self, repo: TaskRepository) -> None:
+        self.repo = repo
+
+    def __call__(self, task_id: int) -> list[LogView]:
+        return [log_view(e) for e in self.repo.logs(task_id)]
+
+
+class CheckAgent:
+    def __init__(self, runner: AgentRunner) -> None:
+        self.runner = runner
+
+    async def __call__(self) -> AgentInfo:
+        return await self.runner.info()
+
+
+# ---------- lifecycle and reactions (wired in main.py) ----------
+
+
+class RecoverWork:
+    """After a restart nothing is running: running tasks failed, queued ones go back in line."""
+
+    def __init__(self, repo: TaskRepository, queue: TaskQueue) -> None:
+        self.repo, self.queue = repo, queue
+
+    def __call__(self) -> None:
+        for t in self.repo.list_by_status(TaskStatus.RUNNING):
+            t.fail("서버가 재시작되어 중단되었어요.")
+            self.repo.save(t)
+        for t in sorted(self.repo.list_by_status(TaskStatus.QUEUED), key=lambda t: t.id or 0):
+            self.queue.submit(t.employee_id, t.id)  # type: ignore[arg-type]
+
+
+class ClearEmployeeWork:
+    """An employee left: their queue and diary go with them."""
+
+    def __init__(self, repo: TaskRepository, queue: TaskQueue) -> None:
+        self.repo, self.queue = repo, queue
+
+    async def __call__(self, employee_id: int) -> None:
+        self.queue.forget(employee_id)
+        self.repo.delete_by_employee(employee_id)

@@ -1,0 +1,23 @@
+# auco-company
+
+AI 직원(로컬 `claude` CLI 프로세스)이 사용자 컴퓨터에서 실제로 일하는 모습을 귀여운 2D 가상 사무실로 보여주는 로컬 웹앱. 게임이 아니다: 사용자는 팀(사무실 = 로컬 작업 폴더)을 만들고 직원(에이전트)을 배치해 업무를 지시한다.
+
+## 구조
+
+- `frontend/` — Next.js 16 + TS + Tailwind v4, **Feature 단위** 구조. 규칙은 `frontend/CLAUDE.md`
+- `backend/` — Python FastAPI + SQLite, **DDD**(바운디드 컨텍스트 office·staff·work). 규칙은 `backend/CLAUDE.md`
+- `Makefile` — `make setup`(처음 한 번), `make dev`(backend :8000 + frontend :3000 동시 실행)
+- 사용법·동작 방식·환경 변수는 `README.md`
+
+## 공통 규칙
+
+- 에이전트는 **로컬 `claude` CLI를 subprocess로** 실행한다. API 키·SDK 방식은 사용자가 요청할 때만 추가한다 (사용자의 구독과 로그인을 그대로 쓰는 것이 이 앱의 전제).
+- 에이전트 출력(stream-json의 글, 도구 입력, 결과)은 **신뢰하지 않는 데이터**다. 화면에는 텍스트로만 그리고(`dangerouslySetInnerHTML` 금지), 셸·SQL·다음 프롬프트에 그대로 이어 붙이지 않는다.
+- 사용자 입력 프롬프트는 argv가 아니라 stdin으로 넘긴다. 비밀값은 커밋·로그·argv·프롬프트·화면 어디에도 넣지 않는다.
+- 캐릭터·가구는 직접 그린 오리지널(SVG/CSS)만 쓴다. ZEP(zep.us)은 분위기 참고일 뿐, 에셋·디자인을 베끼지 않는다.
+- UI 문구와 API 오류 메시지(`HTTPException.detail`)는 한국어. 오류 메시지는 화면에 그대로 뜬다.
+- 실제 claude를 부르는 수동 테스트는 사용량이 든다: `model: haiku` 직원, 스크래치 작업 폴더, `AUTOCO_DATA_DIR`를 임시 폴더로 지정해서 한다. 자동 테스트에서는 실제 CLI를 부르지 않는다(가짜 CLI는 `AUTOCO_CLAUDE_BIN`으로 주입).
+- **같은 데이터 폴더로 백엔드를 두 개 띄우지 않는다.** 시작 시 `runner.recover()`가 실행 중인 업무를 실패로 바꾸므로 다른 인스턴스의 업무를 망가뜨린다.
+- 완료는 **실제로 돌린 결과**(빌드·린트 출력, 실행 확인)로만 말한다. 돌리지 못한 확인은 못 했다고 적는다.
+- 마치기 전에 다시 본다: 입력 검증(경로, 권한 모드), 실패·취소·프로세스 종료 처리, 에이전트 출력이 어디로 흘러가는지.
+- 규칙이나 구조가 바뀌면 같은 변경에서 해당 CLAUDE.md와 README도 고친다.

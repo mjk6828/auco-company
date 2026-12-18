@@ -1,0 +1,28 @@
+export type EmployeeStatus = "idle" | "working" | "error";
+export type PermissionMode = "default" | "acceptEdits" | "bypassPermissions" | "plan";
+
+export interface AvatarLook {
+  skin: string;
+  hair: string;
+  hair_style: number;
+  shirt: string;
+}
+
+export interface Employee extends AvatarLook {
+  id: number;
+  office_id: number;
+  name: string;
+  role: string;
+  persona: string;
+  model: string;
+  permission_mode: PermissionMode;
+  desk: number;
+  status: EmployeeStatus;
+  session_id: string | null;
+  created_at: string;
+}
+
+/** Live messages owned by staff (see backend hub). */
+export type StaffLiveMessage =
+  | { type: "employee"; employee: Employee }
+  | { type: "employee_removed"; employee_id: number; office_id: number };

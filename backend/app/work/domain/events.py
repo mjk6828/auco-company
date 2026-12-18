@@ -1,0 +1,42 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Optional
+
+from ...shared.domain import DomainEvent
+from .task import LogEntry, Task, TaskStatus
+
+
+@dataclass(frozen=True, kw_only=True)
+class TaskChanged(DomainEvent):
+    """Created or changed status. Carries a snapshot for live views."""
+
+    task: Task
+
+
+@dataclass(frozen=True, kw_only=True)
+class TaskStarted(DomainEvent):
+    task_id: int
+    employee_id: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class TaskFinished(DomainEvent):
+    task_id: int
+    employee_id: int
+    status: TaskStatus
+
+
+@dataclass(frozen=True, kw_only=True)
+class TaskLogged(DomainEvent):
+    office_id: int
+    employee_id: int
+    entry: LogEntry
+
+
+@dataclass(frozen=True, kw_only=True)
+class AgentSessionSeen(DomainEvent):
+    """The agent is now on this claude session (None = forget it and start fresh next time)."""
+
+    employee_id: int
+    session_id: Optional[str]

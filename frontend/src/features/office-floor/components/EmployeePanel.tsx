@@ -1,0 +1,110 @@
+"use client";
+
+import { useState } from "react";
+import { Avatar, MODELS, PERMISSIONS, roleEmoji, staffApi, type Employee } from "@/features/staff";
+import { TaskCard, useEmployeeTasks, workApi } from "@/features/work";
+
+/** Side drawer for one employee: profile, work order form, work log. Mount keyed by employee id. */
+export function EmployeePanel({ employee, onClose, onEdit }: { employee: Employee; onClose: () => void; onEdit: () => void }) {
+  const { tasks, openId, setOpenId, liveEvents } = useEmployeeTasks(employee.id);
+  const [prompt, setPrompt] = useState("");
+  const [fresh, setFresh] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmFire, setConfirmFire] = useState(false);
+
+  async function submit(e?: React.FormEvent) {
+    e?.preventDefault();
+    if (!prompt.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const t = await workApi.assign(employee.id, prompt, fresh);
+      setPrompt("");
+      setFresh(false);
+      setOpenId(t.id);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function fire() {
+    try {
+      await staffApi.fire(employee.id);
+      onClose();
+    } catch (err) {
+      setError((err as Error).message);
+      setConfirmFire(false);
+    }
+  }
+
+  const statusText = { idle: "🌿 쉬는 중", working: "⌨️ 일하는 중", error: "😵 문제가 생겼어요" }[employee.status];
+  const model = MODELS.find((m) => m.value === employee.model)?.label ?? employee.model;
+  const perm = PERMISSIONS.find((p) => p.value === employee.permission_mode)?.label ?? employee.permission_mode;
+
+  return (
+    <aside className="drawer-in card flex h-full flex-col overflow-hidden">
+      {/* profile */}
+      <div className="relative flex items-center gap-3 bg-gradient-to-b from-[#fff4e4] to-white p-4">
+        <div className="rounded-2xl bg-white/70 p-1">
+          <Avatar {...employee} size={56} sad={employee.status === "error"} typing={employee.status === "working"} />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="font-display text-xl">{employee.name}</div>
+          <div className="text-sm text-ink-soft">{roleEmoji(employee.role)} {employee.role} · {statusText}</div>
+          <div className="mt-1 flex flex-wrap gap-1 text-[11px]">
+            <span className="rounded-full bg-[#f0eef5] px-2 py-0.5">🧠 {model}</span>
+            <span className="rounded-full bg-[#f0eef5] px-2 py-0.5">🔑 {perm}</span>
+          </div>
+        </div>
+        <button className="absolute right-3 top-2 text-2xl text-ink-soft hover:text-ink" onClick={onClose} aria-label="닫기">×</button>
+      </div>
+
+      {/* order form */}
+      <form onSubmit={submit} className="border-y-2 border-line p-4">
+        <label className="label" htmlFor="order">📮 업무 지시</label>
+        <textarea
+          id="order"
+          className="input min-h-20 text-sm"
+          placeholder={`${employee.name}에게 맡길 일을 적어주세요. (⌘+Enter로 보내기)`}
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
+          }}
+        />
+        <div className="mt-2 flex items-center justify-between">
+          <label className="flex items-center gap-1.5 text-xs text-ink-soft" title="이전 업무의 대화 맥락을 잊고 새로 시작해요">
+            <input type="checkbox" checked={fresh} onChange={(e) => setFresh(e.target.checked)} />
+            새 대화로 시작
+          </label>
+          <button className="btn btn-primary !py-1.5" disabled={busy || !prompt.trim()}>
+            {employee.status === "working" ? "대기열에 추가" : "지시하기"}
+          </button>
+        </div>
+        {error && <p className="mt-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-600">{error}</p>}
+      </form>
+
+      {/* history */}
+      <div className="flex-1 space-y-2 overflow-y-auto bg-cream p-4">
+        <div className="font-display text-sm text-ink-soft">📒 업무 일지</div>
+        {tasks.length === 0 && <p className="text-sm text-ink-soft">아직 맡긴 일이 없어요.</p>}
+        {tasks.map((t) => (
+          <TaskCard key={t.id} task={t} open={openId === t.id} onToggle={() => setOpenId(openId === t.id ? null : t.id)} liveEvents={liveEvents[t.id] ?? []} />
+        ))}
+      </div>
+
+      {/* footer */}
+      <div className="flex gap-2 border-t-2 border-line p-3">
+        <button className="btn btn-ghost flex-1 !text-sm" onClick={onEdit}>✏️ 정보 수정</button>
+        {confirmFire ? (
+          <button className="btn btn-danger flex-1 !text-sm" onClick={fire}>정말 내보낼까요?</button>
+        ) : (
+          <button className="btn btn-ghost flex-1 !text-sm" onClick={() => setConfirmFire(true)}>👋 내보내기</button>
+        )}
+      </div>
+    </aside>
+  );
+}

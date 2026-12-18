@@ -1,0 +1,125 @@
+"""Composition root: builds every context, wires cross-context reactions, mounts the routers."""
+
+from __future__ import annotations
+
+import os
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from .office.application import use_cases as office
+from .office.domain.events import OfficeClosed
+from .office.infrastructure.repository import SqlOfficeRepository
+from .office.infrastructure.staff_directory import StaffDirectoryAdapter
+from .office.interface.router import build_router as office_router
+from .shared.events import EventBus
+from .shared.infrastructure.db import init_db
+from .shared.infrastructure.live import hub
+from .shared.interface.http import register_error_handlers
+from .shared.interface.live import router as live_router
+from .staff.application import use_cases as staff
+from .staff.domain.events import EmployeeRemoved
+from .staff.infrastructure.live import publish_staff_to_live
+from .staff.infrastructure.office_directory import OfficeDirectoryAdapter
+from .staff.infrastructure.repository import SqlEmployeeRepository
+from .staff.interface.router import build_router as staff_router
+from .work.application import use_cases as work
+from .work.domain.events import AgentSessionSeen, TaskFinished, TaskStarted
+from .work.domain.task import TaskStatus
+from .work.infrastructure.claude_cli import ClaudeCliRunner
+from .work.infrastructure.directories import MemberDirectoryAdapter, WorkplaceDirectoryAdapter
+from .work.infrastructure.live import publish_work_to_live
+from .work.infrastructure.queue import AsyncioTaskQueue
+from .work.infrastructure.repository import SqlTaskRepository
+from .work.interface.router import build_router as work_router
+
+bus = EventBus()
+
+# ---------- repositories and adapters ----------
+office_repo, employee_repo, task_repo = SqlOfficeRepository(), SqlEmployeeRepository(), SqlTaskRepository()
+runner = ClaudeCliRunner()
+
+# ---------- staff ----------
+get_office = office.GetOffice(office_repo)
+list_employees = staff.ListEmployees(employee_repo)
+get_employee = staff.GetEmployee(employee_repo)
+hire = staff.HireEmployee(employee_repo, OfficeDirectoryAdapter(get_office), bus)
+update_employee = staff.UpdateEmployee(employee_repo, bus)
+fire = staff.FireEmployee(employee_repo, bus)
+track_work = staff.TrackWork(employee_repo, bus)
+dismiss_office_staff = staff.DismissOfficeStaff(fire, employee_repo)
+reset_staff = staff.ResetStaffAfterRestart(employee_repo)
+
+# ---------- office ----------
+staff_directory = StaffDirectoryAdapter(list_employees)
+open_office = office.OpenOffice(office_repo)
+list_offices = office.ListOffices(office_repo, staff_directory)
+update_office = office.UpdateOffice(office_repo)
+close_office = office.CloseOffice(office_repo, staff_directory, bus)
+
+# ---------- work ----------
+members, workplaces = MemberDirectoryAdapter(get_employee), WorkplaceDirectoryAdapter(get_office)
+run_task = work.RunTask(task_repo, members, workplaces, runner, bus)
+queue = AsyncioTaskQueue(run_task)
+assign = work.AssignTask(task_repo, members, queue, bus)
+cancel = work.CancelTask(task_repo, runner, bus)
+list_tasks, list_logs, check_agent = work.ListTasks(task_repo), work.ListTaskLogs(task_repo), work.CheckAgent(runner)
+recover_work = work.RecoverWork(task_repo, queue)
+clear_employee_work = work.ClearEmployeeWork(task_repo, queue)
+
+
+# ---------- cross-context reactions ----------
+async def _office_closed(ev: OfficeClosed) -> None:
+    await dismiss_office_staff(ev.office_id)
+
+
+async def _employee_removed(ev: EmployeeRemoved) -> None:
+    await clear_employee_work(ev.employee_id)
+
+
+async def _task_started(ev: TaskStarted) -> None:
+    await track_work.started(ev.employee_id)
+
+
+async def _task_finished(ev: TaskFinished) -> None:
+    await track_work.finished(ev.employee_id, succeeded=ev.status is not TaskStatus.FAILED)
+
+
+async def _session_seen(ev: AgentSessionSeen) -> None:
+    await track_work.session_seen(ev.employee_id, ev.session_id)
+
+
+bus.subscribe(OfficeClosed, _office_closed)
+bus.subscribe(EmployeeRemoved, _employee_removed)
+bus.subscribe(TaskStarted, _task_started)
+bus.subscribe(TaskFinished, _task_finished)
+bus.subscribe(AgentSessionSeen, _session_seen)
+publish_staff_to_live(bus, hub)
+publish_work_to_live(bus, hub)
+
+
+# ---------- app ----------
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    recover_work()  # before the staff reset, so recovery does not flag anyone as failed
+    reset_staff()
+    yield
+    await queue.shutdown()
+    await runner.shutdown()
+
+
+app = FastAPI(title="auco-company", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    # local-only app: accept the frontend from any localhost port
+    allow_origin_regex=os.environ.get("AUTOCO_CORS_REGEX", r"http://(localhost|127\.0\.0\.1)(:\d+)?"),
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+register_error_handlers(app)
+app.include_router(office_router(open_office, get_office, list_offices, update_office, close_office))
+app.include_router(staff_router(hire, update_employee, fire, list_employees))
+app.include_router(work_router(assign, cancel, list_tasks, list_logs, check_agent))
+app.include_router(live_router)

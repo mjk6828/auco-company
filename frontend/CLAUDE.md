@@ -1,0 +1,62 @@
+@AGENTS.md
+
+# frontend (Next.js 16 · Feature 단위)
+
+## 명령 (이 폴더에서)
+
+- 개발: `pnpm dev --port 3000`. 3000번이 차 있으면 다른 포트를 쓴다. 백엔드 CORS는 localhost 전 포트를 허용한다.
+- 검사: `pnpm exec tsc --noEmit` → `pnpm lint` → `pnpm build`. 셋 다 통과해야 완료다.
+- `PageProps`나 `LayoutProps` 타입이 없다고 나오면 `pnpm exec next typegen`을 먼저 돌린다.
+- 백엔드 주소: `NEXT_PUBLIC_API_URL` (기본값 `http://localhost:8000`)
+
+## 폴더 구조
+
+```
+src/
+├─ app/                        라우트만. 페이지는 feature의 공개 컴포넌트를 조립하는 얇은 껍데기
+├─ features/
+│  ├─ office/                  로비(Lobby), 사무실 만들기/닫기, 바닥 테마, 헬스 체크
+│  ├─ office-floor/            사무실 화면(OfficeView): 맵·캐릭터 이동·말풍선, 직원 패널(EmployeePanel)
+│  │                           — office·staff·work를 조립하는 유일한 feature
+│  ├─ staff/                   직원 타입, 채용/수정 다이얼로그, 아바타(Avatar), 직무·외모·모델·권한 프리셋
+│  └─ work/                    업무 타입, 업무 일지 카드(TaskCard), 업무 훅, 이벤트→말풍선 변환
+└─ shared/
+   ├─ api/                     HTTP 클라이언트 기반(fetch 래퍼, ApiError, API_URL)
+   ├─ live/                    앱 전체에서 하나인 WebSocket과 useLive/useLiveStatus (메시지 봉투 타입만)
+   └─ ui/                      Modal 등 도메인을 모르는 공용 UI
+```
+
+feature 하나의 내부 구조는 다음과 같다. 필요한 것만 만든다.
+
+```
+features/<name>/
+├─ index.ts        공개 API. 밖에서는 이 파일만 import한다
+├─ api.ts          이 feature의 엔드포인트 호출 (shared/api 사용)
+├─ types.ts        이 feature의 도메인 타입 (백엔드 응답과 맞춤)
+├─ model/          순수 로직: 변환·계산·상수 (React 없음, 테스트 대상)
+├─ hooks/          데이터 불러오기와 실시간 구독 (useXxx)
+└─ components/     화면 컴포넌트 (PascalCase.tsx)
+```
+
+## Feature 규칙
+
+- **다른 feature는 `@/features/<name>`(index.ts)로만 import한다.** 내부 경로를 직접 import하지 않는다(예: `@/features/staff/components/Avatar` 금지). 필요한 것이 공개되어 있지 않으면 index.ts에서 내보낸다.
+- **의존 방향:**
+  - `app → features → shared`. `shared`는 `features`를 import하지 않는다.
+  - feature 사이에 순환 의존을 만들지 않는다. 지금 그래프는 `staff`·`work` → (없음), `office` → `staff`, `office-floor` → `office`·`staff`·`work`다. 이 방향을 거꾸로 만들지 않는다.
+- **실시간 메시지 타입은 그 메시지를 소유한 feature에 둔다.** 예: `StaffLiveMessage`(employee, employee_removed), `WorkLiveMessage`(task, task_event). 구독할 때는 `useLive<StaffLiveMessage>(...)`처럼 필요한 유니언을 지정한다. 새 메시지를 추가하면 백엔드 hub와 소유 feature의 타입을 같이 고친다.
+- 두 개 이상의 feature가 같은 코드를 쓰게 되면 `shared`로 옮긴다. 이때 도메인 지식은 빼고 옮긴다. 도메인 지식이 있는 코드라면 소유 feature 하나를 정하고 공개 API로 내보낸다.
+- **HTTP 호출은 feature의 `api.ts`에서만** 한다. 컴포넌트는 hooks를 통해 데이터를 받는다. 컴포넌트에서 `fetch`나 `WebSocket`을 직접 만들지 않는다. 실시간 데이터는 `shared/live`의 `useLive`/`useLiveStatus`로만 받는다.
+- 순수 로직(상태→말풍선, 좌표 계산, 프리셋)은 `model/`에 둔다. 컴포넌트 파일에 섞지 않는다.
+- `app/`의 페이지에는 로직을 두지 않는다. 요청 데이터(`params`, `useSearchParams`)는 `<Suspense>` 안에서 읽는다. Cache Components가 켜져 있기 때문이다. 모르는 API는 `node_modules/next/dist/docs/`에서 확인한다.
+
+## 코드 규칙
+
+- 에이전트가 만든 글(말풍선, 업무 일지, 보고서)은 텍스트로만 렌더링한다. HTML이나, 마크다운을 HTML로 바꾼 결과를 넣지 않는다.
+- `any`를 쓰지 않는다. 바깥에서 온 값은 `unknown`으로 받아 좁힌다.
+- lint의 `react-hooks/set-state-in-effect`를 지킨다. 대상이 바뀔 때 상태를 초기화하려면 effect 대신 `key`로 컴포넌트를 다시 만든다(`office-floor`의 `EmployeePanel`, `work`의 `useEmployeeTasks` 참고).
+- 맵 좌표(타일 48px, 18×11, 책상·라운지 위치)는 `office-floor/model/layout.ts`에 상수로만 둔다. 책상 수 `DESK_COUNT`(8)는 백엔드 `MAX_DESKS`와 맞춘다.
+- 스타일:
+  - 공통 클래스(`.card`, `.btn-*`, `.input`, `.label`)와 애니메이션은 `app/globals.css`에 둔다.
+  - 제목은 `font-display`(Jua)를 쓴다.
+  - 파스텔 톤, 둥근 모서리, 아래 그림자로 "눌리는" 버튼 느낌을 유지한다.
