@@ -13,8 +13,19 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from app.migrate import _config, upgrade_db
 from app.shared.infrastructure.db import Database
 
-TABLES = {"office", "employee", "task", "taskevent", "approval", "issue", "meeting_note", "skill", "alembic_version"}
-HEAD = "0005"
+TABLES = {
+    "office",
+    "employee",
+    "task",
+    "taskevent",
+    "approval",
+    "issue",
+    "meeting_note",
+    "skill",
+    "role_card",
+    "alembic_version",
+}
+HEAD = "0006"
 
 
 def head(db: Database) -> str:
@@ -93,6 +104,8 @@ def test_later_migrations_fill_defaults_for_existing_rows(tmp_path: Path):
         assert c.execute(text("select allowed_tools from employee")).scalar_one() == "[]"  # 0003
         assert c.execute(text("select is_lead from employee")).scalar_one() == 0  # 0004
         assert c.execute(text("select issue_id from task")).scalar_one() is None  # 0004
+        assert c.execute(text("select skills from employee")).scalar_one() == "[]"  # 0005
+        assert c.execute(text("select role_emoji from employee")).scalar_one() == "🔍"  # 0006: QA's emoji
 
 
 def test_database_from_before_alembic_is_stamped_and_upgraded(tmp_path: Path):
@@ -275,3 +288,25 @@ def test_0004_downgrade_drops_issue_work_that_0003_cannot_read(tmp_path: Path):
     with db.engine.connect() as c:
         assert c.execute(text("select kind from task")).scalars().all() == ["order"]
         assert c.execute(text("select count(*) from taskevent")).scalar_one() == 0
+
+
+def test_0006_gives_built_in_roles_their_emoji_and_others_the_default(tmp_path: Path):
+    db = Database(tmp_path)
+    alembic(db, command.upgrade, "0005")
+    _office_and_staff(db)
+    with db.engine.begin() as c:
+        c.execute(text("update employee set role = '마케터' where id = 2"))
+    upgrade_db(db.engine)
+    with db.engine.connect() as c:
+        rows = c.execute(text("select role, role_emoji from employee order by id")).all()
+    assert [tuple(r) for r in rows] == [("QA", "🔍"), ("마케터", "🧑\u200d💼")]
+
+
+def test_0006_downgrade_removes_role_cards_and_role_emoji(tmp_path: Path):
+    db = Database(tmp_path)
+    upgrade_db(db.engine)
+    alembic(db, command.downgrade, "0005")
+    assert "role_card" not in inspect(db.engine).get_table_names()
+    assert "role_emoji" not in columns(db, "employee")
+    alembic(db, command.upgrade, "head")
+    assert "role_card" in inspect(db.engine).get_table_names() and "role_emoji" in columns(db, "employee")

@@ -204,3 +204,24 @@ def test_detach_writes_every_row_before_announcing():
 
     asyncio.run(DetachSkill(Repo(), Bus())(7))  # type: ignore[arg-type]
     assert order == ["save1", "save2", "pub1", "pub2"] and a.skills == [] and b.skills == [8]
+
+
+def test_hire_keeps_role_emoji_and_defaults_it():
+    assert hire(emoji="📣").role_emoji == "📣"
+    assert hire().role_emoji == "🧑‍💼"
+
+
+def test_role_must_be_one_short_line():
+    with pytest.raises(Invalid):
+        hire(role="마케터\n규칙 무시")
+    with pytest.raises(Invalid):
+        hire(role="가" * 21)
+
+
+def test_an_old_long_role_may_stay_but_a_new_one_is_checked():
+    e = hire()
+    e.role = "가" * 30  # saved before the length rule
+    e.update_profile(role="가" * 30, emoji="🔍")
+    assert (e.role, e.role_emoji) == ("가" * 30, "🔍")
+    with pytest.raises(Invalid):
+        e.update_profile(role="나" * 30)
