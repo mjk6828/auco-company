@@ -11,8 +11,8 @@ import { useOfficeRoster } from "../hooks/useOfficeRoster";
 export function WorkflowScreen({ officeId }: { officeId: number }) {
   const { office, employees, error, online } = useOfficeRoster(officeId);
   const [lessMotion] = useLessMotion();
-  const { approvals } = useApprovals(officeId);
-  useApprovalAlerts(approvals, (id) => employees.find((e) => e.id === id)?.name ?? "직원");
+  const { approvals, loaded: approvalsLoaded } = useApprovals(officeId);
+  useApprovalAlerts(approvals, approvalsLoaded, (id) => employees.find((e) => e.id === id)?.name ?? "직원");
 
   if (error)
     return (

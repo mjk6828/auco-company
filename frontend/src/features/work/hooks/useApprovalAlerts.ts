@@ -51,7 +51,7 @@ export function useNotifySetting(): [NotifyState, () => void] {
     if (state === "on") return save(false);
     if (!supported() || Notification.permission === "denied") return;
     if (Notification.permission === "granted") return save(true);
-    Notification.requestPermission().then(
+    Promise.resolve(Notification.requestPermission()).then(
       (p) => save(p === "granted"),
       () => save(false),
     );
@@ -63,7 +63,7 @@ export function useNotifySetting(): [NotifyState, () => void] {
  * While mounted: the tab title shows how many approvals wait (🙋N), and with 🔔 on a new request raises a
  * browser notification when this tab is not being looked at. Requests already waiting on arrival only count.
  */
-export function useApprovalAlerts(approvals: Approval[], nameOf: (employeeId: number) => string) {
+export function useApprovalAlerts(approvals: Approval[], loaded: boolean, nameOf: (employeeId: number) => string) {
   const [notify] = useNotifySetting();
   const base = useRef<string | null>(null);
   const seen = useRef<Set<number> | null>(null);
@@ -81,6 +81,7 @@ export function useApprovalAlerts(approvals: Approval[], nameOf: (employeeId: nu
   );
 
   useEffect(() => {
+    if (!loaded) return; // the list is not known yet
     if (seen.current === null) {
       seen.current = new Set(approvals.map((a) => a.id)); // already waiting when the page opened
       return;
@@ -97,5 +98,5 @@ export function useApprovalAlerts(approvals: Approval[], nameOf: (employeeId: nu
         };
       } catch {} // some browsers only allow notifications from a service worker
     }
-  }, [approvals, notify, nameOf]);
+  }, [approvals, loaded, notify, nameOf]);
 }

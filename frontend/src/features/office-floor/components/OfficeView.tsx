@@ -31,8 +31,8 @@ export function OfficeView({ officeId }: { officeId: number }) {
     setSelected((s) => (s === id ? null : s)),
   );
   const { bubbles, say } = useBubbles(officeId);
-  const { approvals, resolved } = useApprovals(officeId);
-  useApprovalAlerts(approvals, (id) => employees.find((e) => e.id === id)?.name ?? "직원");
+  const { approvals, loaded: approvalsLoaded, resolved } = useApprovals(officeId);
+  useApprovalAlerts(approvals, approvalsLoaded, (id) => employees.find((e) => e.id === id)?.name ?? "직원");
   const [lessMotion, toggleMotion] = useLessMotion();
   const { issues, error: issuesError, changed: issueChanged } = useIssues(officeId);
   const { runs, changed: runChanged } = useRuns(officeId);

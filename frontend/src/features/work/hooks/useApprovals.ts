@@ -9,6 +9,8 @@ import type { Approval, WorkLiveMessage } from "../types";
 /** Approval requests still waiting in this office: first load, live updates, and a re-sync after reconnecting. */
 export function useApprovals(officeId: number) {
   const [approvals, setApprovals] = useState<Approval[]>([]);
+  // the first snapshot came in: until then an empty list means "not known yet", not "none waiting"
+  const [loaded, setLoaded] = useState(false);
   const online = useLiveStatus();
   // live updates that arrive while a GET is in flight, re-applied on top of its (older) snapshot
   const during = useRef<Approval[] | null>(null);
@@ -23,6 +25,7 @@ export function useApprovals(officeId: number) {
         const live = during.current ?? [];
         during.current = null;
         setApprovals(mergeSnapshot(snapshot, live));
+        setLoaded(true);
       },
       () => {
         if (!stale) during.current = null;
@@ -45,5 +48,5 @@ export function useApprovals(officeId: number) {
     setApprovals((list) => list.filter((a) => a.id !== id));
   }
 
-  return { approvals, resolved };
+  return { approvals, loaded, resolved };
 }
