@@ -3,7 +3,8 @@ import { OfficeView } from "@/features/office-floor";
 
 async function Office({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  return <OfficeView officeId={Number(id)} />;
+  // key: moving to another office (📍 switcher) starts fresh, no open drawer or dialog carried over
+  return <OfficeView key={id} officeId={Number(id)} />;
 }
 
 export default function Page({ params }: PageProps<"/office/[id]">) {
