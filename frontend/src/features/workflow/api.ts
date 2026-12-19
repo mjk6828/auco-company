@@ -1,0 +1,24 @@
+import { json, req } from "@/shared/api";
+import type { RunDetail, Workflow, WorkflowDraft, WorkflowRun } from "./types";
+
+export const workflowApi = {
+  list: (officeId: number) => req<Workflow[]>(`/api/offices/${officeId}/workflows`),
+  create: (officeId: number, draft: WorkflowDraft) =>
+    req<Workflow>(`/api/offices/${officeId}/workflows`, { method: "POST", body: json(draft) }),
+  /** 💾 저장: refused (409) if it changed since `version`. */
+  update: (id: number, version: number, draft: WorkflowDraft) =>
+    req<Workflow>(`/api/workflows/${id}`, { method: "PUT", body: json({ ...draft, version }) }),
+  remove: (id: number) => req<void>(`/api/workflows/${id}`, { method: "DELETE" }),
+  /** ▶ 실행: the first nodes are queued right away. */
+  start: (id: number, inputs: Record<string, string>) =>
+    req<WorkflowRun>(`/api/workflows/${id}/runs`, { method: "POST", body: json({ inputs }) }),
+  runs: (officeId: number) => req<WorkflowRun[]>(`/api/offices/${officeId}/runs`),
+  run: (id: number) => req<RunDetail>(`/api/runs/${id}`),
+  /** ▶ 넘기기 (after the owner looked at a ✋ node's result). */
+  handOff: (runId: number, nodeId: string) =>
+    req<WorkflowRun>(`/api/runs/${runId}/nodes/${encodeURIComponent(nodeId)}/hand-off`, { method: "POST" }),
+  /** 🔁 실패한 곳부터 다시. */
+  retry: (runId: number) => req<WorkflowRun>(`/api/runs/${runId}/retry`, { method: "POST" }),
+  /** ■ 그만하기. */
+  cancel: (runId: number) => req<WorkflowRun>(`/api/runs/${runId}/cancel`, { method: "POST" }),
+};
