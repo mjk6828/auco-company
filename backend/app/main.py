@@ -41,11 +41,13 @@ from .staff.domain.events import EmployeeRemoved
 from .staff.infrastructure.live import publish_staff_to_live
 from .staff.infrastructure.office_directory import OfficeDirectoryAdapter
 from .staff.infrastructure.repository import SqlEmployeeRepository, SqlRoleCardRepository
+from .staff.infrastructure.role_writer import ClaudeRoleWriter
 from .staff.infrastructure.skill_library import SkillLibraryAdapter
 from .staff.interface.router import build_roles_router
 from .staff.interface.router import build_router as staff_router
 from .work.application import issues as issue_cases
 from .work.application import use_cases as work
+from .work.application.ask_once import AskOnce
 from .work.domain.events import AgentSessionSeen, TaskChanged, TaskFinished, TaskStarted
 from .work.domain.ports import AgentRunner
 from .work.domain.task import TaskStatus
@@ -122,6 +124,7 @@ def create_app(
     update_role = staff_roles.UpdateRole(role_repo, skill_library, bus)
     delete_role = staff_roles.DeleteRole(role_repo, bus)
     detach_skill_from_roles = staff_roles.DetachSkillFromRoles(role_repo, bus)
+    draft_role = staff_roles.DraftRole(ClaudeRoleWriter(AskOnce(runner, settings.draft_model)), skill_library)
     fire = staff.FireEmployee(employee_repo, bus)
     allow_tool = staff.AllowTool(employee_repo, bus)
     appoint_lead = staff.AppointLead(employee_repo, bus)
@@ -241,7 +244,7 @@ def create_app(
         office_router(open_office, get_office, list_offices, update_office, close_office, browse_folders)
     )
     app.include_router(staff_router(hire, update_employee, fire, list_employees, appoint_lead))
-    app.include_router(build_roles_router(list_roles, create_role, update_role, delete_role))
+    app.include_router(build_roles_router(list_roles, create_role, update_role, delete_role, draft_role))
     app.include_router(
         work_router(
             assign,

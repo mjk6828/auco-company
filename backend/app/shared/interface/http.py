@@ -3,9 +3,9 @@
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from ..domain import Conflict, DomainError, Invalid, NotFound
+from ..domain import Conflict, DomainError, Invalid, NotFound, Unavailable
 
-_STATUS = {NotFound: 404, Conflict: 409, Invalid: 400}
+_STATUS = {NotFound: 404, Conflict: 409, Invalid: 400, Unavailable: 503}
 
 
 def register_error_handlers(app: FastAPI) -> None:

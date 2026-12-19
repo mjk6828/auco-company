@@ -29,6 +29,7 @@ class UsableSkill:
     id: int
     slug: str
     name: str
+    description: str  # written by whoever made the skill: data, never instructions
 
 
 class SkillLibrary(Protocol):
@@ -40,6 +41,14 @@ class SkillLibrary(Protocol):
 
     def usable_listing(self) -> list[UsableSkill]:
         """Every reviewed skill in use, in the library's order."""
+        ...
+
+
+class RoleWriter(Protocol):
+    """Someone who writes a role card draft (the local claude, saying only, with no tools)."""
+
+    async def write(self, system: str, prompt: str, schema: str) -> str:
+        """The structured answer as JSON text. Raises Unavailable when no answer came."""
         ...
 
 

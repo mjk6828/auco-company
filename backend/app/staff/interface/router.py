@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Awaitable
+from contextlib import suppress
 from dataclasses import asdict
-from typing import Any, Optional
+from typing import Any, Optional, TypeVar
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
-from ..application.roles import CreateRole, DeleteRole, ListRoles, RoleDraft, RolePatch, UpdateRole
+from ...shared.domain import Conflict
+from ..application.roles import CreateRole, DeleteRole, DraftRole, ListRoles, RoleDraft, RolePatch, UpdateRole
 from ..application.use_cases import (
     AppointLead,
     FireEmployee,
@@ -16,6 +20,8 @@ from ..application.use_cases import (
     ProfilePatch,
     UpdateEmployee,
 )
+
+T = TypeVar("T")
 
 
 class EmployeeIn(BaseModel):
@@ -62,6 +68,28 @@ class RoleIn(BaseModel):  # sizes a bit above the domain's limits: the domain gi
     skills: list[int] = Field(default=[], max_length=50)
 
 
+class DraftIn(BaseModel):
+    name: str = Field(max_length=200)
+    about: str = Field(default="", max_length=1000)
+
+
+async def _unless_disconnected(request: Request, work: Awaitable[T]) -> T:
+    """Run `work`, but stop it (and so its claude process) when the browser goes away: the draft is unwanted."""
+    job = asyncio.ensure_future(work)
+    try:
+        while True:
+            done, _ = await asyncio.wait({job}, timeout=0.5)
+            if done:
+                return job.result()
+            if await request.is_disconnected():
+                raise Conflict("초안 쓰기를 멈췄어요.")
+    finally:
+        if not job.done():
+            job.cancel()
+            with suppress(asyncio.CancelledError):
+                await job
+
+
 class RolePatchIn(BaseModel):
     name: Optional[str] = Field(default=None, max_length=200)
     emoji: Optional[str] = Field(default=None, max_length=64)
@@ -105,7 +133,9 @@ def build_router(
     return r
 
 
-def build_roles_router(list_roles: ListRoles, create: CreateRole, update: UpdateRole, delete: DeleteRole) -> APIRouter:
+def build_roles_router(
+    list_roles: ListRoles, create: CreateRole, update: UpdateRole, delete: DeleteRole, draft: DraftRole
+) -> APIRouter:
     """📇 직무 카드: built-in roles plus the owner's own."""
     r = APIRouter(prefix="/api/roles", tags=["staff"])
 
@@ -118,6 +148,11 @@ def build_roles_router(list_roles: ListRoles, create: CreateRole, update: Update
         data = body.model_dump()
         data["skills"] = tuple(data["skills"])
         return asdict(await create(RoleDraft(**data)))
+
+    @r.post("/draft")
+    async def draft_(body: DraftIn, request: Request) -> dict[str, Any]:
+        """✨ AI로 채우기: a draft for the card form. Nothing is saved."""
+        return asdict(await _unless_disconnected(request, draft(body.name, body.about)))
 
     @r.patch("/{role_id}")
     async def patch(role_id: int, body: RolePatchIn) -> dict[str, Any]:

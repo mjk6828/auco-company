@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import Optional
 
-from ...shared.domain import NotFound, iso
+from ...shared.domain import Conflict, NotFound, iso
 from ...shared.events import EventBus
+from ..domain import role_draft
 from ..domain.events import RoleCardChanged, RoleCardRemoved
-from ..domain.ports import RoleCardRepository, SkillLibrary
-from ..domain.role_card import BUILTIN_ROLES, RoleCard, recommend_by_names
+from ..domain.ports import RoleCardRepository, RoleWriter, SkillLibrary
+from ..domain.role_card import BUILTIN_ROLES, RoleCard, recommend_by_names, role_name
 
 
 @dataclass(frozen=True)
@@ -148,3 +150,31 @@ class DetachSkillFromRoles:
             fresh = self.repo.get(card.id)  # type: ignore[arg-type]  # an edit may have landed while we published
             if fresh is not None:
                 await self.bus.publish(RoleCardChanged(card=fresh))
+
+
+@dataclass(frozen=True)
+class DraftView:
+    emoji: str
+    persona: str
+    routine: str
+    skills: list[int]
+
+
+class DraftRole:
+    """✨ AI로 채우기: one draft at a time, never saved (the owner edits it and presses 저장)."""
+
+    def __init__(self, writer: RoleWriter, skills: SkillLibrary) -> None:
+        self.writer, self.skills = writer, skills
+        self._busy = asyncio.Lock()
+
+    async def __call__(self, name: str, about: str = "") -> DraftView:
+        checked_name, checked_about = role_name(name), role_draft.about_text(about)
+        if self._busy.locked():
+            raise Conflict("이미 초안을 쓰고 있어요. 끝나면 다시 눌러 주세요.")
+        async with self._busy:
+            listing = self.skills.usable_listing()
+            raw = await self.writer.write(
+                role_draft.SYSTEM, role_draft.prompt(checked_name, checked_about, listing), role_draft.SCHEMA
+            )
+            d = role_draft.read(raw, listing)
+            return DraftView(d.emoji, d.persona, d.routine, d.skills)

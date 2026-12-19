@@ -12,4 +12,4 @@ class SkillLibraryAdapter:
         return self.usable_skills(skill_ids)
 
     def usable_listing(self) -> list[UsableSkill]:
-        return [UsableSkill(i, slug, name) for i, slug, name in self.usable_skills.listing()]
+        return [UsableSkill(*row) for row in self.usable_skills.listing()]

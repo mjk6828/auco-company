@@ -20,6 +20,7 @@ class Settings:
     approval_wait_s: float = 600.0  # how long an approval request waits for the owner before it expires
     mcp_url: str = DEFAULT_MCP_URL
     claude_home: Path = DEFAULT_CLAUDE_HOME
+    draft_model: str = "sonnet"  # ✨ AI로 채우기 (role card drafts)
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -29,4 +30,5 @@ class Settings:
             cors_regex=os.environ.get("AUTOCO_CORS_REGEX", DEFAULT_CORS),
             mcp_url=os.environ.get("AUTOCO_MCP_URL", DEFAULT_MCP_URL),
             claude_home=Path(os.environ.get("AUTOCO_CLAUDE_HOME", DEFAULT_CLAUDE_HOME)).expanduser(),
+            draft_model=os.environ.get("AUTOCO_DRAFT_MODEL", "sonnet"),
         )

@@ -501,9 +501,9 @@ class UsableSkills:
         wanted = set(skill_ids)
         return {s.id for s in self.repo.list_all() if s.id in wanted and s.usable}  # type: ignore[misc]
 
-    def listing(self) -> list[tuple[int, str, str]]:
-        """Every usable skill as (id, slug, name), in the library's order."""
-        return [(s.id, s.slug, s.name) for s in self.repo.list_all() if s.usable]  # type: ignore[misc]
+    def listing(self) -> list[tuple[int, str, str, str]]:
+        """Every usable skill as (id, slug, name, description), in the library's order."""
+        return [(s.id, s.slug, s.name, s.description) for s in self.repo.list_all() if s.usable]  # type: ignore[misc]
 
 
 @dataclass(frozen=True)
