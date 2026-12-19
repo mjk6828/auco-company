@@ -56,13 +56,15 @@ export function WorkflowStudio({
   };
   function go(next: View) {
     if (dirty.current) return setLeaving(next);
-    setView(next);
+    leave(next);
   }
   function leave(next: View) {
-    dirty.current = false;
+    // a ✨ draft is unsaved from the start: leaving it asks first even before any change
+    dirty.current = next?.kind === "new" && next.start !== undefined;
     setLeaving(undefined);
     setView(next);
   }
+  const arriving = leaving?.kind === "new" && leaving.start !== undefined;
   const open = view?.kind === "workflow" ? (workflows.find((w) => w.id === view.id) ?? null) : null;
   const shown: View = view?.kind === "workflow" && !open && loaded ? null : view;
 
@@ -133,12 +135,14 @@ export function WorkflowStudio({
       <section className="flex min-h-0 min-w-0 flex-col gap-3">
         {leaving !== undefined && (
           <p className="flex flex-wrap items-center gap-2 rounded-2xl bg-[#fff3d6] px-3 py-2 text-sm" role="alert">
-            저장하지 않은 그림이 있어요. 버리고 이동할까요?
+            {arriving
+              ? "✨ 초안이 왔어요. 저장하지 않은 지금 그림을 버리고 초안을 열까요?"
+              : "저장하지 않은 그림이 있어요. 버리고 이동할까요?"}
             <button type="button" className="btn btn-danger !py-1" onClick={() => leave(leaving)}>
-              버리고 이동
+              {arriving ? "버리고 초안 열기" : "버리고 이동"}
             </button>
             <button type="button" className="btn btn-ghost !py-1" onClick={() => setLeaving(undefined)}>
-              계속 그리기
+              {arriving ? "초안 버리기" : "계속 그리기"}
             </button>
           </p>
         )}
