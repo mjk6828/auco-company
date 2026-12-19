@@ -1,11 +1,12 @@
 "use client";
 
 import { useRef, useState } from "react";
+import Link from "next/link";
 import type { Employee } from "@/features/staff";
-import { TASK_STATUS, type Task } from "@/features/work";
+import { type Approval, TASK_STATUS, type Task } from "@/features/work";
 import { workflowApi } from "../api";
 import { useRunDetail } from "../hooks/useRunDetail";
-import { RUN_STATUS, canCancel, canHandOff, finalReport, newer, nodeTasks } from "../model/run";
+import { RUN_STATUS, askingNodes, canCancel, canHandOff, finalReport, newer, nodeTasks } from "../model/run";
 import type { WorkflowRun } from "../types";
 import { STATE_LOOK, type Selection, WorkflowCanvas } from "./WorkflowCanvas";
 
@@ -16,6 +17,7 @@ export function RunView({
   employees,
   onChanged,
   onOpenWorkflow,
+  approvals = [],
 }: {
   runId: number;
   /** The run as the list knows it (live): whichever copy is newer wins. */
@@ -23,6 +25,8 @@ export function RunView({
   employees: Employee[];
   onChanged: (r: WorkflowRun) => void;
   onOpenWorkflow?: (workflowId: number) => void;
+  /** The office's waiting 🙋 approvals: nodes asking for one say so. */
+  approvals?: Approval[];
 }) {
   const { detail, error } = useRunDetail(runId);
   const run = newer(listed, detail?.run);
@@ -40,6 +44,7 @@ export function RunView({
   const last = tries[tries.length - 1];
   const nameOf = (id: number | null) => employees.find((e) => e.id === id)?.name ?? "떠난 직원";
   const waiting = run.nodes.filter((n) => canHandOff(run, n.id));
+  const asking = detail ? askingNodes(detail.tasks, approvals) : new Set<string>();
 
   async function act(work: () => Promise<WorkflowRun>) {
     if (sending.current) return;
@@ -108,6 +113,12 @@ export function RunView({
         </p>
       )}
       {note && <p className="text-sm text-[#d14b4b]">{note}</p>}
+      {asking.size > 0 && (
+        <p className="rounded-xl border-2 border-[#ffd36e] bg-[#fffaf0] px-3 py-2 text-sm" role="status">
+          🙋 {asking.size}곳에서 직원이 허락을 기다려요. 답할 때까지 그 노드는 멈춰 있어요.{" "}
+          <Link href={`/office/${run.office_id}`} className="underline">사무실에서 답하기</Link>
+        </p>
+      )}
       {run.status === "done" && detail && (
         <FinalReport
           report={finalReport(detail.tasks)}
@@ -125,6 +136,7 @@ export function RunView({
             selected={selected}
             onSelect={setSelected}
             states={run.states}
+            asking={asking}
           />
         </div>
         {node && (
@@ -133,6 +145,12 @@ export function RunView({
               <h3 className="font-display text-lg">{nameOf(node.employee_id)}</h3>
               <span className="text-sm">{STATE_LOOK[run.states[node.id]].label}</span>
             </div>
+            {asking.has(node.id) && (
+              <p className="rounded-xl bg-[#fffaf0] p-2 text-sm">
+                🙋 이 직원이 허락을 기다려요.{" "}
+                <Link href={`/office/${run.office_id}`} className="underline">사무실에서 답해 주세요</Link>
+              </p>
+            )}
             {canHandOff(run, node.id) && (
               <button
                 type="button"

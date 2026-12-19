@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Task } from "@/features/work";
 import type { WorkflowRun } from "../types";
-import { canCancel, canHandOff, finalReport, isRunning, needsOwner, newer, nodeTasks, progressOf, runPasses } from "./run";
+import { askingNodes, canCancel, canHandOff, finalReport, isRunning, needsOwner, newer, nodeTasks, progressOf, runPasses } from "./run";
 
 function run(states: Record<string, WorkflowRun["states"][string]>, status: WorkflowRun["status"] = "running", version = 1): WorkflowRun {
   const node = (id: string, who: number) => ({ id, employee_id: who, prompt: id, confirm: false, x: 0, y: 0 });
@@ -90,5 +90,12 @@ describe("run", () => {
     expect(progressOf(same).working).toEqual([2]);
     same.nodes[1] = { ...same.nodes[1], employee_id: null };
     expect(progressOf(same).working).toEqual([2]);
+  });
+
+  it("finds the nodes whose employee waits for an approval in this run", () => {
+    const t = (id: number, node: string | null) => ({ id, node_id: node }) as Task;
+    const tasks = [t(1, "a"), t(2, "b"), t(3, null)];
+    expect([...askingNodes(tasks, [{ task_id: 2 }, { task_id: 3 }, { task_id: 99 }])]).toEqual(["b"]);
+    expect(askingNodes(tasks, []).size).toBe(0);
   });
 });
