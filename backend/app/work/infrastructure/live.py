@@ -4,6 +4,7 @@ from ...shared.events import EventBus
 from ...shared.infrastructure.live import Hub
 from ..application import divisions as division_cases
 from ..application.issues import issue_view, note_view
+from ..application.publish import publication_view
 from ..application.schedules import schedule_view
 from ..application.use_cases import approval_view, log_view, task_view
 from ..application.workflows import run_view, workflow_view
@@ -13,6 +14,7 @@ from ..domain.events import (
     DivisionNoted,
     IssueChanged,
     MeetingNoted,
+    PublicationAdded,
     RunChanged,
     ScheduleRemoved,
     ScheduleSaved,
@@ -58,6 +60,11 @@ def publish_work_to_live(bus: EventBus, hub: Hub) -> None:
     bus.subscribe(WorkflowSaved, workflow)
     bus.subscribe(WorkflowRemoved, workflow_removed)
     bus.subscribe(RunChanged, run)
+
+    async def publication(ev: PublicationAdded) -> None:
+        await hub.publish({"type": "publication", "publication": asdict(publication_view(ev.publication))})
+
+    bus.subscribe(PublicationAdded, publication)
 
     async def schedule(ev: ScheduleSaved) -> None:
         await hub.publish({"type": "schedule", "schedule": asdict(schedule_view(ev.schedule))})

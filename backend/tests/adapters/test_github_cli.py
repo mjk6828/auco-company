@@ -281,3 +281,23 @@ async def test_pull_request_failures_are_said_plainly(gh, monkeypatch, tmp_path)
     scenario(monkeypatch, "odd_url")
     with pytest.raises(PublishUnsure):
         await gh.open_pull_request(str(work), "o/r", "auco/fix-login", "t", "b")
+
+
+@pytest.mark.anyio
+async def test_a_separate_push_address_is_refused_and_an_existing_pr_is_found(gh, monkeypatch, record, tmp_path):
+    work, _ = folder_with_branch(tmp_path)
+    git("-C", str(work), "remote", "set-url", "--push", "origin", str(tmp_path / "elsewhere.git"))
+    with pytest.raises(Unavailable) as e:
+        await gh.open_pull_request(str(work), "o/r", "auco/fix-login", "t", "b")
+    assert "push 주소" in e.value.message
+    git("-C", str(work), "remote", "set-url", "--delete", "--push", "origin", str(tmp_path / "elsewhere.git"))
+    scenario(monkeypatch, "pr_exists_found")  # an earlier late try made it: that one is the answer
+    assert await gh.open_pull_request(str(work), "o/r", "auco/fix-login", "t", "b") == "https://github.com/o/r/pull/7"
+    assert calls(record)[-1]["argv"] == ["api", "repos/o/r/pulls?state=open&head=o:auco/fix-login"]
+
+
+@pytest.mark.anyio
+async def test_an_empty_repository_has_no_default_branch(gh, monkeypatch):
+    scenario(monkeypatch, "no_default")
+    with pytest.raises(Unavailable):
+        await gh.default_branch("o/r")

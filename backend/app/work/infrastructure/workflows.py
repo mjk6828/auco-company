@@ -36,6 +36,7 @@ class WorkflowRow(SQLModel, table=True):
     publish_stage: str = Field(default="ready", sa_column_kwargs={"server_default": "ready"})
     publish_to: Optional[str] = None  # 📤 JSON {"kind", "branch_blank"}
     auto_off_reason: str = Field(default="", sa_column_kwargs={"server_default": ""})
+    auto_since: Optional[datetime] = None
 
 
 class WorkflowRunRow(SQLModel, table=True):
@@ -170,6 +171,7 @@ def _workflow(r: WorkflowRow) -> Workflow:
         publish_stage=stage,
         publish_to=target,
         auto_off_reason=r.auto_off_reason or "",
+        auto_since=r.auto_since if stage == "auto" else None,
         id=r.id,
         office_id=r.office_id,
         title=r.title,
@@ -257,7 +259,7 @@ def _write_workflow(r: WorkflowRow, w: Workflow) -> None:
     r.about, r.fields, r.deliverable, r.publish_stage = w.about, _fields_json(w.fields), w.deliverable, w.publish_stage
     t = w.publish_to
     r.publish_to = json.dumps({"kind": t.kind, "branch_blank": t.branch_blank}, ensure_ascii=False) if t else None
-    r.auto_off_reason = w.auto_off_reason
+    r.auto_off_reason, r.auto_since = w.auto_off_reason, w.auto_since
 
 
 def _write_run(r: WorkflowRunRow, x: WorkflowRun) -> None:

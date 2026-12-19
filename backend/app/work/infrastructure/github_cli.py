@@ -9,11 +9,13 @@ shown or logged (they may name accounts or hosts): the owner gets a Korean reaso
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
 import re
 import shutil
+import signal
 from typing import Any, Optional
 
 from ...shared.domain import Unavailable
@@ -133,6 +135,7 @@ class GitHubCliTracker:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env={**os.environ, **_QUIET},
+            start_new_session=True,  # no terminal to prompt on (ssh asks /dev/tty), and its helpers die with it
         )
         try:
             data = None if stdin is None else stdin.encode()
@@ -140,8 +143,9 @@ class GitHubCliTracker:
         except TimeoutError:
             raise late_error(late) from None
         finally:
-            if proc.returncode is None:  # timed out or cancelled: no orphan gh
-                proc.kill()
+            if proc.returncode is None:  # timed out or cancelled: no orphan gh, git or its ssh
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(proc.pid, signal.SIGKILL)
                 await proc.wait()
         if len(out) > MAX_OUTPUT:
             raise Unavailable(NO_ANSWER)
@@ -232,7 +236,8 @@ class GitHubCliTracker:
     async def default_branch(self, repo: str) -> str:
         GitHubLink(repo, 1)
         raw = await self._gh_json("repo", "view", repo, "--json", "defaultBranchRef")
-        name = raw.get("defaultBranchRef", {}).get("name") if isinstance(raw, dict) else None
+        ref = raw.get("defaultBranchRef") if isinstance(raw, dict) else None
+        name = ref.get("name") if isinstance(ref, dict) else None  # null for an empty repository
         if not isinstance(name, str) or not _BASE.fullmatch(name):
             raise Unavailable(NO_ANSWER)
         return name
@@ -240,18 +245,23 @@ class GitHubCliTracker:
     async def open_pull_request(self, workdir: str, repo: str, branch: str, title: str, body: str) -> str:
         GitHubLink(repo, 1)  # checked again right before they reach argv
         _check_branch(branch)
-        payload = json.dumps({"title": pr_title(title), "body": pr_body(body), "head": branch}, ensure_ascii=False)
+        data = {"title": pr_title(title), "body": pr_body(body), "head": branch}
         if not await self.has_branch(workdir, branch):
             raise Unavailable(NO_BRANCH)
-        base = await self.default_branch(repo)
+        if not await self._pushes_where_it_reads(workdir):  # repo came from origin's address: push goes there too
+            raise Unavailable("사무실 폴더의 push 주소가 origin 주소와 달라서 올리지 않았어요.")
+        data["base"] = await self.default_branch(repo)
         ref = f"refs/heads/{branch}"
-        try:  # never forced: a branch that moved on GitHub is not overwritten
+        try:  # never forced: a branch that moved on GitHub is not overwritten; the folder's git hooks don't run
             await self._run(
                 self.git_bin,
                 "-C",
                 workdir,
+                "-c",
+                "core.hooksPath=/dev/null",
                 "push",
                 "--porcelain",
+                "--no-verify",
                 "origin",
                 f"{ref}:{ref}",
                 wait_s=self.write_timeout_s,
@@ -260,8 +270,6 @@ class GitHubCliTracker:
         except _Failed as e:
             log.info("git push failed with exit code %s", e.code)  # not its message: may name accounts or hosts
             raise Unavailable(_push_reason(e.err)) from None
-        data = json.loads(payload)
-        data["base"] = base
         try:
             out = await self._run(
                 self.gh_bin,
@@ -278,6 +286,8 @@ class GitHubCliTracker:
             )
         except _Failed as e:
             log.info("gh api pulls failed with exit code %s", e.code)
+            if "already exists" in e.err.lower() and (found := await self._open_pr_of(repo, branch)):
+                return found  # it went up on an earlier try whose answer came too late: that is this run's PR
             raise Unavailable(_pr_reason(e.err)) from None
         try:
             said = json.loads(out).get("html_url", "")
@@ -287,6 +297,25 @@ class GitHubCliTracker:
         if url is None:
             raise PublishUnsure("PR을 만든 것 같지만 주소를 읽지 못했어요. GitHub에서 확인해 주세요.")
         return url
+
+    async def _pushes_where_it_reads(self, workdir: str) -> bool:
+        """No separate push address (`pushurl`, `pushInsteadOf`): the push goes where the PR's repo was read."""
+        try:
+            fetch = await self._run(self.git_bin, "-C", workdir, "remote", "get-url", "origin")
+            push = await self._run(self.git_bin, "-C", workdir, "remote", "get-url", "--push", "origin")
+        except _Failed:
+            return False
+        return fetch.strip() == push.strip()
+
+    async def _open_pr_of(self, repo: str, branch: str) -> Optional[str]:
+        owner = repo.split("/", 1)[0]
+        try:
+            raw = await self._gh_json("api", f"repos/{repo}/pulls?state=open&head={owner}:{branch}")
+        except Unavailable:
+            return None
+        first = raw[0] if isinstance(raw, list) and raw and isinstance(raw[0], dict) else {}
+        said = first.get("html_url")
+        return pr_url(repo, said) if isinstance(said, str) else None
 
 
 NO_BRANCH = "올릴 브랜치가 사무실 폴더에 없어요. 실행이 브랜치를 만들었는지 확인해 주세요."

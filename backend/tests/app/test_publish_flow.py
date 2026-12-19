@@ -163,3 +163,38 @@ def _body(wf: dict) -> dict:
         "nodes": [{k: n[k] for k in ("id", "employee_id", "prompt", "confirm", "x", "y")} for n in wf["nodes"]],
         "edges": wf["edges"],
     }
+
+
+def trusted(api: Api, tracker: FakeTracker, wf: dict, n: int = 5) -> list[dict]:
+    runs = []
+    for i in range(n):
+        done = finished(api, wf, name=f"fix-{i}")
+        api.call("POST", f"/api/runs/{done['id']}/publish", 201, json={"title": "t"})
+        api.call("PUT", f"/api/runs/{done['id']}/rating", json={"rating": "used"})
+        runs.append(done)
+    return runs
+
+
+def test_only_runs_started_after_auto_was_on_go_up_by_themselves(api: Api, tracker: FakeTracker):
+    tracker.branches = {f"auco/fix-{i}" for i in range(6)} | {"auco/old"}
+    _, wf = recipe(api)
+    old = finished(api, wf, name="old")  # finished, never published
+    trusted(api, tracker, wf)
+    api.call("PUT", f"/api/workflows/{wf['id']}/auto-publish", json={"on": True})
+    api.call("PUT", f"/api/runs/{old['id']}/rating", json={"rating": "edited"})  # announces the old run again
+    assert not api.c.app.state.auto_publish._jobs  # nothing was started for it
+    assert [p[2] for p in tracker.pulls if p[2] == "auco/old"] == []
+    assert api.call("GET", f"/api/workflows/{wf['id']}")["publish_stage"] == "auto"
+
+
+def test_changing_the_steps_turns_auto_off(api: Api, tracker: FakeTracker):
+    tracker.branches = {f"auco/fix-{i}" for i in range(5)}
+    _, wf = recipe(api)
+    trusted(api, tracker, wf)
+    wf = api.call("PUT", f"/api/workflows/{wf['id']}/auto-publish", json={"on": True})
+    same = api.call("PUT", f"/api/workflows/{wf['id']}", json={**_body(wf), "title": "새 제목"})
+    assert same["publish_stage"] == "auto"  # a new title is not a new way of working
+    body = _body(same)
+    body["nodes"][0]["prompt"] = "{이슈} 설계를 짧게"
+    changed = api.call("PUT", f"/api/workflows/{wf['id']}", json=body)
+    assert changed["publish_stage"] == "confirm" and "고쳐서" in changed["auto_off_reason"]

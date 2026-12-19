@@ -180,8 +180,11 @@ class PreviewPublish(_Publishing):
             kind = wf.publish_to.kind if wf and wf.publish_to else "github_pr"
             return PublishPreview(kind, None, None, title, body, e.message, done.url if done else None)
         problem = ALREADY if done else None
-        if problem is None and not await self.prs.has_branch(plan.workdir, plan.branch):
-            problem = f"올릴 브랜치({plan.branch})가 사무실 폴더에 없어요."
+        try:
+            if problem is None and not await self.prs.has_branch(plan.workdir, plan.branch):
+                problem = f"올릴 브랜치({plan.branch})가 사무실 폴더에 없어요."
+        except Unavailable as e:
+            problem = e.message
         kind = wf.publish_to.kind if wf and wf.publish_to else "github_pr"
         return PublishPreview(kind, plan.repo, plan.branch, title, body, problem, done.url if done else None)
 
@@ -225,6 +228,9 @@ class PublishRun(_Publishing):
                 record.status, record.reason = PublishStatus.UNSURE, e.message
             except Unavailable as e:
                 record.status, record.reason = PublishStatus.FAILED, e.message
+            except Exception:  # an unexpected failure is still a try: recorded, said in Korean
+                log.exception("publishing run %s failed unexpectedly", run_id)
+                record.status, record.reason = PublishStatus.FAILED, "알 수 없는 오류로 올리지 못했어요."
             saved = self.publications.add(record)
         finally:
             self._busy.discard(run_id)
@@ -240,7 +246,7 @@ class PublishRun(_Publishing):
 
 
 async def turn_auto_off(workflows: WorkflowRepository, bus: EventBus, workflow_id: int, reason: str) -> None:
-    for _ in range(3):  # the owner may be saving the recipe at the same moment
+    for _ in range(20):  # the owner may be saving the recipe at the same moment
         wf = workflows.get(workflow_id)
         if wf is None:
             return
@@ -323,6 +329,8 @@ class ReactToRuns:
         if run.rating is Rating.UNUSED:
             await turn_auto_off(self.workflows, self.bus, wf.id or 0, THUMBS_DOWN)
             return
+        if wf.auto_since is None or run.created_at < wf.auto_since:
+            return  # started before 🤖 was on (a rating announces old runs again): those wait for 📤 올리기
         if run.id in self._started or self.publish.publications.list_by_run(run.id):
             return
         self._started.add(run.id)
@@ -334,7 +342,10 @@ class ReactToRuns:
         try:
             look = await self.preview(run_id)
             await self.publish(run_id, look.title, look.body, auto=True)
-        except (Invalid, Unavailable, Conflict) as e:  # it could not even try: say why and stop being automatic
+        except Conflict as e:
+            if e.message not in (ALREADY, BUSY):  # the owner pressed 올리기 at the same moment: not a failure
+                await turn_auto_off(self.workflows, self.bus, workflow_id, AUTO_FAILED.format(reason=e.message))
+        except (Invalid, Unavailable) as e:  # it could not even try: say why and stop being automatic
             await turn_auto_off(self.workflows, self.bus, workflow_id, AUTO_FAILED.format(reason=e.message))
         except Exception:
             log.exception("automatic publish of run %s failed", run_id)

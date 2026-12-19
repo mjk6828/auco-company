@@ -28,7 +28,10 @@ MAX_ABOUT = 80  # 📋 the recipe card's one line
 MAX_HINT = 60  # 채울 칸: what to write
 MAX_EXAMPLE = 100  # 채울 칸: an example value
 PUBLISH_STAGES = ("ready", "confirm", "auto")  # 📤 발행 단계: 발행 직전까지 / 확인 후 올리기 / 자동으로 올리기
-PUBLISH_KINDS = ("github_pr",)  # 📤 where a recipe's result goes (one platform at a time)
+PUBLISH_KINDS = ("github_pr",)
+AUTO_OFF_EDITED = (
+    "레시피의 단계·지시를 고쳐서 확인 후 올리기로 바꿨어요."  # 📤 where a recipe's result goes (one platform at a time)
+)
 KEEP: Any = object()  # "leave it as it is" for a value where None means "none"
 
 _NODE_ID = re.compile(r"[A-Za-z0-9]{1,12}")
@@ -209,6 +212,7 @@ class Workflow:
     publish_stage: str = "ready"
     publish_to: Optional[PublishTarget] = None  # 📤 needed for confirm / auto
     auto_off_reason: str = ""  # 📤 why 자동으로 올리기 was turned off by the app (shown until the owner changes it)
+    auto_since: Optional[datetime] = None  # 📤 when 🤖 was turned on: only runs started after it go up by themselves
 
     @classmethod
     def create(cls, office_id: int, title: str, nodes: Iterable[Node], edges: Iterable[Edge]) -> Workflow:
@@ -229,7 +233,11 @@ class Workflow:
         except Invalid:
             self.nodes = old
             raise
+        picture = lambda ns: [(n.id, n.employee_id, n.prompt, n.confirm) for n in ns]  # noqa: E731 — not x, y
+        moved = picture(old) != picture(nodes) or set(self.edges) != set(edges)
         self.title, self.edges = title, edges
+        if moved:  # 🤖 trust was earned by the old steps
+            self.turn_auto_off(AUTO_OFF_EDITED)
         self._tidy()
         self._touch()
 
@@ -264,7 +272,7 @@ class Workflow:
             if publish_stage == "auto":
                 raise Invalid("자동으로 올리기는 앱이 제안한 뒤에 켤 수 있어요.")
             self.publish_stage = publish_stage
-            self.auto_off_reason = ""
+            self.auto_off_reason, self.auto_since = "", None
         self._tidy()
         if isinstance(publish_to, PublishTarget) and self.publish_to is None:
             raise Invalid(f"브랜치 이름을 받을 빈칸 {{{publish_to.branch_blank}}}이 지시에 없어요.")
@@ -278,13 +286,14 @@ class Workflow:
         if not suggested:
             raise Conflict("아직 자동으로 올릴 만큼 확인이 쌓이지 않았어요.")
         self.publish_stage, self.auto_off_reason = "auto", ""
+        self.auto_since = utcnow()
         self._touch()
 
     def turn_auto_off(self, reason: str) -> bool:
         """🤖 → 📤 confirm (an automatic publish failed, or a run got 👎). False if it was not automatic."""
         if self.publish_stage != "auto":
             return False
-        self.publish_stage, self.auto_off_reason = "confirm", reason
+        self.publish_stage, self.auto_off_reason, self.auto_since = "confirm", reason, None
         self._touch()
         return True
 
