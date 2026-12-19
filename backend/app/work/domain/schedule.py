@@ -22,10 +22,18 @@ MISSED_AFTER = timedelta(minutes=2)  # a time found later than this (asleep, off
 MAX_NOTE = 200
 DAY_NAMES = "월화수목금토일"  # 0 = Monday, as date.weekday()
 
-_AT = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
+_AT = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")  # ASCII digits only
 
 MISSED = "놓쳤어요. 그 시각에 앱이 꺼져 있었어요."
 BUSY = "앞 실행이 아직 안 끝났어요. 실패한 실행은 🔁 다시 하거나 ■ 그만해 주세요."
+
+
+def checked(days: Iterable[int], at: str) -> tuple[frozenset[int], str]:
+    """The same checks as the owner's input, for reading a stored row (raises ValueError when it's wrong)."""
+    try:
+        return _days(days), _at(at)
+    except Invalid as e:
+        raise ValueError(e.message) from e
 
 
 def _days(days: Iterable[int]) -> frozenset[int]:

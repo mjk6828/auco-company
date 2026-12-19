@@ -53,6 +53,10 @@ def test_days_time_and_blank_values_are_checked():
         make(at="24:00")
     with pytest.raises(Invalid):
         make(at="09:03")  # 5-minute steps
+    with pytest.raises(Invalid):
+        make(at="0٥:٠٠")  # ASCII digits only
+    with pytest.raises(Invalid):
+        make(days=(True,))
     with pytest.raises(Invalid, match="물어볼 사람이 없어요"):
         make(blanks=["주제"])
     s = make(blanks=["주제"], inputs={"주제": " 날씨\u202e ", "남는것": "x"})

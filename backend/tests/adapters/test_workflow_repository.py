@@ -166,6 +166,8 @@ def test_schedule_round_trip_due_list_and_version_check(db):
     assert not repo.save(second, expect=1)  # a second tick can't fire it again
     with db.session() as x:
         x.add(ScheduleRow(office_id=1, workflow_id=7, at="09:00", days="[9]"))
+        x.add(ScheduleRow(office_id=1, workflow_id=7, at="9am", days="[1]"))
+        x.add(ScheduleRow(office_id=1, workflow_id=7, at="09:00", days="[true]"))
         x.commit()
     assert len(repo.list_by_workflow(7)) == 1  # an unreadable row is skipped
     repo.delete_by_workflow(7)

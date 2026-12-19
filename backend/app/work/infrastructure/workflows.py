@@ -12,7 +12,7 @@ from sqlmodel import Field, SQLModel, col, delete, select, update
 
 from ...shared.domain import utcnow
 from ...shared.infrastructure.db import Database
-from ..domain.schedule import Schedule
+from ..domain.schedule import Schedule, checked
 from ..domain.workflow import Edge, Node, Workflow
 from ..domain.workflow_run import NodeState, RunStatus, WorkflowRun
 
@@ -154,18 +154,19 @@ def _run(r: WorkflowRunRow) -> WorkflowRun:
 
 
 def _schedule(r: ScheduleRow) -> Schedule:
-    days = json.loads(r.days)
+    raw = json.loads(r.days)
     inputs = json.loads(r.inputs)
-    if not isinstance(days, list) or not days or any(not isinstance(d, int) or not 0 <= d <= 6 for d in days):
+    if not isinstance(raw, list):
         raise ValueError("days")
+    days, at = checked(raw, r.at)  # an unusable time would be due on every tick
     if not isinstance(inputs, dict):
         raise ValueError("inputs")
     return Schedule(
         id=r.id,
         office_id=r.office_id,
         workflow_id=r.workflow_id,
-        days=frozenset(days),
-        at=r.at,
+        days=days,
+        at=at,
         inputs={str(k): str(v) for k, v in inputs.items()},
         enabled=r.enabled,
         next_at=r.next_at,
