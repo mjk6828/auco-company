@@ -28,10 +28,9 @@ MAX_ABOUT = 80  # 📋 the recipe card's one line
 MAX_HINT = 60  # 채울 칸: what to write
 MAX_EXAMPLE = 100  # 채울 칸: an example value
 PUBLISH_STAGES = ("ready", "confirm", "auto")  # 📤 발행 단계: 발행 직전까지 / 확인 후 올리기 / 자동으로 올리기
-PUBLISH_KINDS = ("github_pr",)
-AUTO_OFF_EDITED = (
-    "레시피의 단계·지시를 고쳐서 확인 후 올리기로 바꿨어요."  # 📤 where a recipe's result goes (one platform at a time)
-)
+PUBLISH_KINDS = ("github_pr",)  # 📤 where a recipe's result goes (one platform at a time)
+AUTO_OFF_EDITED = "레시피의 단계·지시를 고쳐서 확인 후 올리기로 바꿨어요."
+AUTO_OFF_TARGET = "올릴 곳을 바꿔서 확인 후 올리기로 바꿨어요."
 KEEP: Any = object()  # "leave it as it is" for a value where None means "none"
 
 _NODE_ID = re.compile(r"[A-Za-z0-9]{1,12}")
@@ -265,6 +264,8 @@ class Workflow:
         if publish_to is not KEEP:
             if publish_to is not None and not isinstance(publish_to, PublishTarget):
                 raise Invalid("올릴 곳이 올바르지 않아요.")
+            if publish_to != self.publish_to:  # 🤖 trust was earned on the old target
+                self.turn_auto_off(AUTO_OFF_TARGET)
             self.publish_to = publish_to
         if publish_stage is not None and publish_stage != self.publish_stage:
             if publish_stage not in PUBLISH_STAGES:

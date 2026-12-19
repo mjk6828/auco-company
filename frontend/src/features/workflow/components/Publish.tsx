@@ -56,13 +56,14 @@ function PublicationLine({ p, showTitle = false }: { p: Publication; showTitle?:
 
 /**
  * 📤 on a recipe card: the stage, "자동 올리기를 껐어요: …" when the app turned 🤖 off, the 🤖 suggestion with 켜기,
- * and the last few tries. Nothing for a recipe that goes nowhere.
+ * and the last few tries. Nothing at 발행 직전까지.
  */
-export function RecipePublishing({ workflow: w }: { workflow: Workflow }) {
-  const { record, error, reload } = usePublications(w);
+export function RecipePublishing({ workflow: w, onSaved }: { workflow: Workflow; onSaved?: (w: Workflow) => void }) {
+  const shown = w.publish_to !== null && w.publish_stage !== "ready";
+  const { record, error, reload } = usePublications(shown ? w.id : null, w.version);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
-  if (!w.publish_to) return null;
+  if (!shown || !w.publish_to) return null;
   const items = record?.items.slice(0, SHOWN_PUBLICATIONS) ?? [];
 
   async function turnOn() {
@@ -70,7 +71,7 @@ export function RecipePublishing({ workflow: w }: { workflow: Workflow }) {
     setBusy(true);
     setNote(null);
     try {
-      await workflowApi.autoPublish(w.id, true); // the recipe's live message brings the new stage
+      onSaved?.(await workflowApi.autoPublish(w.id, true)); // the recipe's live message says the same
     } catch (err) {
       setNote((err as Error).message);
       reload();
@@ -112,19 +113,21 @@ export function RecipePublishing({ workflow: w }: { workflow: Workflow }) {
 
 /** 📤 on a finished run's 결과물 card: this run's last try, and 📤 올리기 (a preview to check and edit first). */
 export function RunPublishing({ run, workflow }: { run: WorkflowRun; workflow: Workflow | null }) {
-  const { record, reload } = usePublications(workflow);
+  const offer = canOfferPublish(run, workflow);
+  const { record, reload } = usePublications(run.status === "done" && workflow ? workflow.id : null, workflow?.version);
   const [open, setOpen] = useState(false);
-  if (!canOfferPublish(run, workflow)) return null;
   const last = record ? runPublication(record.items, run.id) : undefined;
   const done = last?.status === "published";
+  // the run's last try stays shown, and an open dialog stays open, even if the recipe stopped going anywhere meanwhile
+  if (!offer && !last && !open) return null;
 
   return (
     <div className="mt-3 flex flex-col gap-1.5 rounded-xl bg-[#f7f9ff] px-3 py-2 text-sm">
       <div className="flex flex-wrap items-center gap-2">
         <span className="flex-1 text-ink-soft">
-          📤 {stageLabel(workflow!.publish_stage)} · GitHub PR
+          📤 {offer && workflow ? `${stageLabel(workflow.publish_stage)} · ` : ""}GitHub PR
         </span>
-        {!done && (
+        {offer && !done && (
           <button type="button" className="btn btn-primary !py-1 text-sm" onClick={() => setOpen(true)}>
             📤 올리기
           </button>
@@ -139,6 +142,7 @@ export function RunPublishing({ run, workflow }: { run: WorkflowRun; workflow: W
         <PublishDialog
           key={run.id}
           runId={run.id}
+          lastUnsure={last?.status === "unsure"}
           onPublished={reload}
           onClose={() => {
             setOpen(false);
@@ -152,7 +156,18 @@ export function RunPublishing({ run, workflow }: { run: WorkflowRun; workflow: W
 
 /** 📤 올리기 preview: where it goes, the title and body to check and change (plain text), then 올리기. Only × or 닫기
  * close it, so a half-edited text isn't lost by a stray click. */
-function PublishDialog({ runId, onPublished, onClose }: { runId: number; onPublished: () => void; onClose: () => void }) {
+function PublishDialog({
+  runId,
+  lastUnsure,
+  onPublished,
+  onClose,
+}: {
+  runId: number;
+  /** This run's latest try may have gone up: sending again asks twice. */
+  lastUnsure: boolean;
+  onPublished: () => void;
+  onClose: () => void;
+}) {
   const { preview, error } = usePublishPreview(runId);
   const sending = useRef(false);
   const close = () => {
@@ -164,6 +179,7 @@ function PublishDialog({ runId, onPublished, onClose }: { runId: number; onPubli
         <PublishForm
           preview={preview}
           runId={runId}
+          lastUnsure={lastUnsure}
           onBusy={(b) => {
             sending.current = b;
           }}
@@ -171,7 +187,9 @@ function PublishDialog({ runId, onPublished, onClose }: { runId: number; onPubli
           onClose={close}
         />
       ) : (
-        <p className={`text-sm ${error ? "text-[#d14b4b]" : "text-ink-soft"}`}>{error ?? "어디에 올릴지 확인하는 중…"}</p>
+        <p className={`text-sm ${error ? "text-[#d14b4b]" : "text-ink-soft"}`} role={error ? "alert" : "status"}>
+          {error ?? "어디에 올릴지 확인하는 중…"}
+        </p>
       )}
     </Modal>
   );
@@ -180,12 +198,14 @@ function PublishDialog({ runId, onPublished, onClose }: { runId: number; onPubli
 function PublishForm({
   preview,
   runId,
+  lastUnsure,
   onBusy,
   onPublished,
   onClose,
 }: {
   preview: PublishPreview;
   runId: number;
+  lastUnsure: boolean;
   /** While it is sending, the dialog doesn't close. */
   onBusy: (busy: boolean) => void;
   onPublished: () => void;
@@ -196,12 +216,17 @@ function PublishForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [made, setMade] = useState<Publication | null>(null);
+  // after a failed or unsure try it may already be up: the first press only arms "그래도 다시 올리기"
+  const [failed, setFailed] = useState(false);
+  const [armed, setArmed] = useState(false);
+  const careful = lastUnsure || failed;
   const sending = useRef(false);
   const already = preview.published;
   const blocked = preview.problem ?? (already ? "이 실행은 이미 올렸어요." : null);
 
   async function send() {
     if (sending.current || blocked) return;
+    if (careful && !armed) return setArmed(true);
     sending.current = true;
     onBusy(true);
     setBusy(true);
@@ -210,6 +235,8 @@ function PublishForm({
       setMade(await workflowApi.publish(runId, title, body));
     } catch (err) {
       setError((err as Error).message);
+      setFailed(true);
+      setArmed(false);
     } finally {
       sending.current = false;
       onBusy(false);
@@ -271,7 +298,16 @@ function PublishForm({
           onChange={(e) => setBody(e.target.value)}
         />
       </label>
-      {error && <p className="text-[#d14b4b]">{error}</p>}
+      {error && (
+        <p className="text-[#d14b4b]" role="alert">
+          {error}
+        </p>
+      )}
+      {careful && (
+        <p className="rounded-2xl bg-[#fff3d6] px-3 py-2" role="alert">
+          ⚠️ 앞선 시도가 올라갔을 수 있어요. GitHub에서 확인한 뒤 다시 올려 주세요.
+        </p>
+      )}
       <div className="flex justify-end gap-2">
         <button type="button" className="btn btn-ghost" disabled={busy} onClick={onClose}>
           취소
@@ -283,7 +319,7 @@ function PublishForm({
           title={blocked ?? undefined}
           onClick={send}
         >
-          {busy ? "올리는 중…" : "📤 올리기"}
+          {busy ? "올리는 중…" : careful && armed ? "그래도 다시 올리기" : careful ? "📤 다시 올리기" : "📤 올리기"}
         </button>
       </div>
     </div>
@@ -366,7 +402,7 @@ export function PublishSettings({
           ? "GitHub PR로 올리려면 지시에 브랜치 이름을 받을 칸(예: {이름})을 넣어 주세요."
           : `브랜치는 ${BRANCH_PREFIX}<그 칸에 적은 값>, 영문 소문자·숫자·-로 적어요. 저장소는 사무실 폴더의 GitHub origin이에요.`}
       </p>
-      {stage === "auto" && <p className="text-xs text-[#b58300]">단계를 고치면 확인 후 올리기로 돌아가요.</p>}
+      {stage === "auto" && <p className="text-xs text-[#b58300]">순서·지시·올릴 곳을 고치면 확인 후 올리기로 돌아가요.</p>}
       {offReason && <p className="rounded-lg bg-[#fff3d6] px-2 py-1 text-xs">자동 올리기를 껐어요: {offReason}</p>}
       {lost && target && (
         <p className="text-xs text-[#c24a4a]">

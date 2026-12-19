@@ -72,3 +72,13 @@ def test_a_stage_beyond_ready_needs_a_target_and_auto_needs_the_suggestion():
     assert not w.turn_auto_off("또")
     with pytest.raises(Invalid):
         PublishTarget.of("naver_blog", "이름")
+
+
+def test_changing_the_target_of_an_automatic_recipe_turns_it_off():
+    w = Workflow(office_id=1, title="t", nodes=[Node.of("a", 1, "{이름} {다른} 구현", False, 0, 0)], edges=[])
+    w.present(None, None, "", "confirm", PublishTarget.of("github_pr", "이름"))
+    w.turn_auto_on(True)
+    w.present(None, None, "", None, PublishTarget.of("github_pr", "이름"))  # the same target: still 🤖
+    assert w.publish_stage == "auto"
+    w.present(None, None, "", None, PublishTarget.of("github_pr", "다른"))
+    assert w.publish_stage == "confirm" and "올릴 곳" in w.auto_off_reason
