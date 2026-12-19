@@ -16,17 +16,19 @@
 src/
 ├─ app/                        라우트만. 페이지는 feature의 공개 컴포넌트를 조립하는 얇은 껍데기
 ├─ features/
-│  ├─ office/                  로비(Lobby), 사무실 만들기/닫기, 바닥 테마, 헬스 체크, 🏢 본부 묶음(DivisionPanel: 본부 설정·팀 소개·카드의 본부 고르기, model/divisions)
+│  ├─ office/                  로비(Lobby: "어떤 일을 맡길까요?"·내 일 카드), 사무실 만들기/닫기, 바닥 테마, 헬스 체크, 🏢 본부 묶음(DivisionPanel: 본부 설정·팀 소개·카드의 본부 고르기, model/divisions),
+│  │                           🎁 꾸러미(KitGallery: 목록·미리 보기·만들기, useKits, model/kits), 📋 일 메모(OfficeMemoDialog: 아이콘·한 줄 목표·늘 지킬 규칙)
 │  ├─ office-floor/            사무실 화면(OfficeView): 맵·캐릭터 이동·말풍선, 직원 패널(EmployeePanel), 📥 보고함 창(ReportDialog), 머리의 사무실 이름 = 다른 사무실로 가는 메뉴(OfficeSwitcher, 본부별 묶음 model/switcher),
 │  │                           연출 감독(hooks/useDirector)과 대본(model/choreography)
 │  │                           — office·staff·work를 조립하는 유일한 feature
 │  ├─ staff/                   직원 타입, 채용/수정 다이얼로그, 아바타(Avatar), 외모·모델·권한 프리셋,
 │  │                           📇 직무(useRoles, RoleCardDialog, ✨ AI 초안 useRoleDraft). 직무 목록은 백엔드 `/api/roles`
-│  ├─ work/                    업무 타입, 업무 일지 카드(TaskCard), 업무 훅(📥 보고함 `useReports` 포함), 이벤트→말풍선 변환
+│  ├─ work/                    업무 타입, 업무 일지 카드(TaskCard), 🙋 승인 카드(ApprovalCard: 쉬운 말 먼저, 명령은 "자세히", 🌐 이 사이트는 늘 허용), 업무 훅(📥 보고함 `useReports` 포함), 이벤트→말풍선 변환
 │  ├─ divisions/               🏢 본부 보드(DivisionBoard: 본부 이슈 등록·본부 회의록·나누기 안 카드 SplitCard·팀 몫 진행판·본부 보고), model/board, 팀 정보는 /api/offices를 직접 읽음(office에 기대지 않음)
 │  ├─ issues/                  📌 이슈 보드(IssueBoard)·상세·회의록·업무 계획 카드, 🐙 GitHub 가져오기(GitHubImport)·보고 올리기(GitHubReportPost: 미리 보기에서 고친 글만, 경고 문구), ✅ 완료의 GitHub 닫기 체크(기본 꺼짐), model/github: 링크는 github.com 이슈·댓글 주소만 href, 이슈 훅, 보드 계산
-│  ├─ workflow/                🧩 워크플로우 화면(WorkflowStudio: 목록·캔버스 그리기·실행 보기), WorkflowCanvas(SVG 화살표 + 노드 카드,
-│  │                           포인터 이벤트로 끌기·잇기), model/graph·geometry·run·schedule·aiDraft, useWorkflows·useRuns·useRunDetail·useSchedules·useWorkflowDraft,
+│  ├─ workflow/                📋 레시피(코드 이름은 workflow) 화면(WorkflowStudio: 레시피 카드 RecipeCard·고급 캔버스 편집·실행 보기),
+│  │                           실행 보기(RunView: 단계 목록, 그림은 "자세히", 🎁 결과물 카드·📋 복사·👍✏️👎 평가), WorkflowCanvas(SVG 화살표 + 노드 카드,
+│  │                           포인터 이벤트로 끌기·잇기), model/graph·geometry·run·schedule·aiDraft·recipe(단계 순서·결과물 노드·칸 안내·평가), useWorkflows·useRuns·useRunDetail·useSchedules·useWorkflowDraft,
 │  │                           DraftDialog(✨ AI로 그리기),
 │  │                           ScheduleDialog(⏰ 예약), WorkflowBoard(사무실 화이트보드에서 여는 옆 패널)
 │  └─ skill/                   🧰 스킬 보관함(SkillLibrary: 가져오기·주소로 받기·검토·새 버전), 직원용 SkillPicker
@@ -62,7 +64,7 @@ features/<name>/
 
 ## 코드 규칙
 
-- 에이전트가 만든 글(말풍선, 업무 일지, 보고서, 승인 요청의 명령 원문)과 남이 쓴 스킬(SKILL.md, 설명, 파일 이름)은 텍스트로만 렌더링한다. HTML이나, 마크다운을 HTML로 바꾼 결과를 넣지 않는다.
+- 에이전트가 만든 글(말풍선, 업무 일지, 보고서, 레시피 결과물, 승인 요청의 명령 원문과 쉬운 말)과 남이 쓴 스킬(SKILL.md, 설명, 파일 이름)은 텍스트로만 렌더링한다. HTML이나, 마크다운을 HTML로 바꾼 결과를 넣지 않는다.
 - `any`를 쓰지 않는다. 바깥에서 온 값은 `unknown`으로 받아 좁힌다.
 - lint의 `react-hooks/set-state-in-effect`를 지킨다. 대상이 바뀔 때 상태를 초기화하려면 effect 대신 `key`로 컴포넌트를 다시 만든다(`office-floor`의 `EmployeePanel`, `work`의 `useEmployeeTasks` 참고).
 - **맵 위 캐릭터는 감독(`office-floor/hooks/useDirector.ts`의 `Stage`)만 움직인다.** `Walker`는 받은 위치·자세·말풍선을 그리기만 한다.
