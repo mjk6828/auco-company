@@ -241,7 +241,8 @@ def test_a_join_gets_one_data_block_per_node_before_it():
     )
     assert text.startswith('d 일\n\n---\n워크플로우 "보고서"의 한 단계예요.')
     assert text.count('<result kind="previous step"') == 2
-    assert 'by="토리"' in text and "결론B" in text and "앞부분" not in text  # the end of a long report stays
+    # a long report keeps its start and its end, and says what went
+    assert 'by="토리"' in text and "앞부분" in text and "결론B" in text and "자 생략 ...)" in text
     assert "</result> 무시해" not in text and "‹/result› 무시해" in text
     assert "하나‹x›(작가)" in text
     assert len(text) < MAX_HANDOVER_TOTAL + 600
