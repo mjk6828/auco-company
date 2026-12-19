@@ -108,3 +108,9 @@ body {
 .less-motion *::after {
   animation: none !important;
 }
+
+/* 🧩 workflow canvas */
+.wf-grid { background-image: radial-gradient(#eadfcf 1.2px, transparent 1.2px); background-size: 16px 16px; }
+.wf-flow { stroke-dasharray: 6 8; animation: wf-flow 0.8s linear infinite; }
+@keyframes wf-flow { to { stroke-dashoffset: -14; } }
+.wf-bounce { animation: float 1.8s ease-in-out infinite; }

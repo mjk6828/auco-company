@@ -1,0 +1,278 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { Avatar, type Employee } from "@/features/staff";
+import { workflowApi } from "../api";
+import { freeSpot } from "../model/geometry";
+import {
+  MAX_NODES,
+  MAX_TITLE,
+  addNode,
+  blanksOf,
+  cannotConnect,
+  connect,
+  disconnect,
+  draftOf,
+  emptyDraft,
+  moveNode,
+  problems as problemsOf,
+  removeNode,
+} from "../model/graph";
+import type { Workflow, WorkflowDraft, WorkflowRun } from "../types";
+import { NodeInspector } from "./NodeInspector";
+import { RunDialog } from "./RunDialog";
+import { EMPLOYEE_DRAG, type Selection, WorkflowCanvas } from "./WorkflowCanvas";
+
+/** Unsaved changes, and the version they were made on (null: a new workflow). */
+type Edits = { draft: WorkflowDraft; base: number | null };
+
+/** Draw one workflow: employees in, arrows between, 💾 save, ▶ run, 🗑️ delete. */
+export function WorkflowEditor({
+  officeId,
+  workflow,
+  employees,
+  onSaved,
+  onRemoved,
+  onStarted,
+  onDirty,
+}: {
+  officeId: number;
+  /** null: a new one. */
+  workflow: Workflow | null;
+  employees: Employee[];
+  onSaved: (w: Workflow) => void;
+  onRemoved: (id: number) => void;
+  onStarted: (run: WorkflowRun) => void;
+  /** Whether there are unsaved changes (the studio asks before leaving them). */
+  onDirty?: (dirty: boolean) => void;
+}) {
+  // what is on screen: the saved picture, or the owner's changes on top of it
+  const [edits, setEdits] = useState<Edits | null>(null);
+  const [selected, setSelected] = useState<Selection>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [running, setRunning] = useState(false);
+  const sending = useRef(false);
+
+  const latest = useRef<Edits | null>(null); // the newest edits, set in event handlers (read after awaits)
+  const draft = edits?.draft ?? (workflow ? draftOf(workflow) : emptyDraft());
+  const dirty = edits !== null || workflow === null;
+  const stale = workflow !== null && edits !== null && edits.base !== workflow.version;
+  const memberIds = employees.map((e) => e.id);
+  const issues = problemsOf(draft, memberIds);
+  const blanks = blanksOf(draft);
+
+  function change(next: WorkflowDraft) {
+    const e = { draft: next, base: edits?.base ?? workflow?.version ?? null };
+    latest.current = e;
+    setEdits(e);
+    setNote(null);
+    onDirty?.(true);
+  }
+
+  function place(employeeId: number, x?: number, y?: number) {
+    if (draft.nodes.length >= MAX_NODES) return setNote(`노드는 ${MAX_NODES}개까지예요.`);
+    const spot = x === undefined || y === undefined ? freeSpot(draft.nodes) : { x, y };
+    const next = addNode(draft, employeeId, spot.x, spot.y);
+    change(next);
+    setSelected({ kind: "node", id: next.nodes[next.nodes.length - 1].id });
+  }
+
+  function link(source: string, target: string) {
+    const why = cannotConnect(draft, source, target);
+    if (why) return setNote(why);
+    change(connect(draft, source, target));
+  }
+
+  async function act(work: () => Promise<void>) {
+    if (sending.current) return;
+    sending.current = true;
+    setBusy(true);
+    setNote(null);
+    try {
+      await work();
+    } catch (err) {
+      setNote((err as Error).message);
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  }
+
+  const save = () =>
+    act(async () => {
+      const sent = edits;
+      const body = { ...draft, title: draft.title.trim() };
+      const saved = workflow
+        ? await workflowApi.update(workflow.id, edits?.base ?? workflow.version, body)
+        : await workflowApi.create(officeId, body);
+      // changes made while it was saving stay, now on top of the saved version
+      const kept = latest.current !== sent && latest.current !== null;
+      latest.current = kept && latest.current ? { ...latest.current, base: saved.version } : null;
+      setEdits(latest.current);
+      onDirty?.(kept);
+      onSaved(saved);
+      setNote("💾 저장했어요.");
+    });
+
+  const remove = () =>
+    act(async () => {
+      if (!workflow) return;
+      await workflowApi.remove(workflow.id);
+      onRemoved(workflow.id);
+    });
+
+  async function start(inputs: Record<string, string>) {
+    if (!workflow) return;
+    const run = await workflowApi.start(workflow.id, inputs);
+    setRunning(false);
+    onStarted(run);
+  }
+
+  const node = selected?.kind === "node" && draft.nodes.some((n) => n.id === selected.id) ? selected.id : null;
+  const cannotRun = dirty ? "먼저 💾 저장해 주세요." : issues.run[0] ?? null;
+
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          className="input min-w-[220px] flex-1 font-display text-lg"
+          placeholder="워크플로우 이름 (예: 주간 보고서 만들기)"
+          aria-label="워크플로우 이름"
+          maxLength={MAX_TITLE}
+          value={draft.title}
+          onChange={(e) => change({ ...draft, title: e.target.value })}
+        />
+        <button
+          type="button"
+          className="btn btn-ghost"
+          disabled={busy || !dirty || issues.save.length > 0}
+          title={issues.save[0]}
+          onClick={save}
+        >
+          💾 저장
+        </button>
+        {workflow && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busy || cannotRun !== null}
+            title={cannotRun ?? (blanks.length ? `빈칸 ${blanks.join(", ")}을(를) 채우고 실행해요` : "지금 실행해요")}
+            onClick={() => (blanks.length ? setRunning(true) : act(() => start({})))}
+          >
+            ▶ 실행
+          </button>
+        )}
+        {workflow &&
+          (deleting ? (
+            <span className="flex items-center gap-1 text-sm">
+              정말 지울까요?
+              <button type="button" className="btn btn-danger !py-1" disabled={busy} onClick={remove}>
+                지우기
+              </button>
+              <button type="button" className="btn btn-ghost !py-1" onClick={() => setDeleting(false)}>
+                아니요
+              </button>
+            </span>
+          ) : (
+            <button type="button" className="btn btn-ghost" onClick={() => setDeleting(true)} title="실행 기록은 남아요">
+              🗑️
+            </button>
+          ))}
+      </div>
+
+      {stale && (
+        <p className="rounded-2xl bg-[#fff3d6] px-3 py-2 text-sm">
+          다른 곳에서 이 워크플로우가 바뀌었어요. 저장하면 거절돼요.{" "}
+          <button
+            type="button"
+            className="underline"
+            onClick={() => {
+              latest.current = null;
+              setEdits(null);
+              onDirty?.(false);
+            }}
+          >
+            바뀐 것으로 다시 불러오기
+          </button>
+        </p>
+      )}
+      {(note || issues.save.length > 0 || (!dirty && issues.run.length > 0)) && (
+        <p className="text-sm text-ink-soft" role="status">
+          {note ?? issues.save[0] ?? `실행하려면: ${issues.run.join(" ")}`}
+        </p>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-white px-3 py-2 shadow-sm">
+        <span className="text-xs text-ink-soft">직원을 캔버스로 끌어다 놓거나 ＋</span>
+        {employees.map((e) => (
+          <span
+            key={e.id}
+            draggable
+            onDragStart={(ev) => {
+              ev.dataTransfer.setData(EMPLOYEE_DRAG, String(e.id));
+              ev.dataTransfer.effectAllowed = "copy";
+            }}
+            className="flex cursor-grab items-center gap-1 rounded-full border-2 border-line bg-[#fffaf3] py-0.5 pl-1 pr-1 text-sm active:cursor-grabbing"
+          >
+            <Avatar {...e} size={20} />
+            {e.name}
+            <button
+              type="button"
+              className="rounded-full px-1.5 text-brand hover:bg-[#ffeee6]"
+              aria-label={`${e.name} 노드 더하기`}
+              disabled={draft.nodes.length >= MAX_NODES}
+              onClick={() => place(e.id)}
+            >
+              ＋
+            </button>
+          </span>
+        ))}
+        {employees.length === 0 && <span className="text-sm text-ink-soft">사무실에 직원이 없어요. 먼저 채용해 주세요.</span>}
+        <span className="ml-auto text-xs text-ink-soft">
+          노드 {draft.nodes.length}/{MAX_NODES}
+        </span>
+      </div>
+
+      <div className={`grid min-h-0 flex-1 gap-3 ${node ? "lg:grid-cols-[1fr_320px]" : ""}`}>
+        <div className="min-h-[420px] min-w-0">
+          <WorkflowCanvas
+            nodes={draft.nodes}
+            edges={draft.edges}
+            employees={employees}
+            selected={selected}
+            onSelect={setSelected}
+            editable
+            onMove={(id, x, y) => change(moveNode(draft, id, x, y))}
+            onConnect={link}
+            onDisconnect={(s, t) => change(disconnect(draft, s, t))}
+            onRemove={(id) => {
+              change(removeNode(draft, id));
+              setSelected(null);
+            }}
+            onDropEmployee={place}
+            problems={issues.nodes}
+          />
+        </div>
+        {node && (
+          <aside className="card overflow-y-auto p-4">
+            <NodeInspector
+              key={node}
+              draft={draft}
+              nodeId={node}
+              employees={employees}
+              problems={issues.nodes[node] ?? []}
+              onChange={change}
+              onDone={() => setSelected(null)}
+            />
+          </aside>
+        )}
+      </div>
+
+      {running && workflow && (
+        <RunDialog title={workflow.title} blanks={blanks} onRun={start} onClose={() => setRunning(false)} />
+      )}
+    </div>
+  );
+}

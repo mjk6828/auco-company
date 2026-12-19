@@ -4,14 +4,14 @@ import { parseServerTime } from "./display";
 /** How many reports the 📥 보고함 keeps (the server's default page). */
 export const REPORT_LIMIT = 30;
 
-/** 📥 보고함 takes the lead's final reports (an issue's or a relay's end) that ended. Same rule as the server's. */
+/** 📥 보고함 takes the lead's final reports (an issue's or a workflow run's end) that ended. Same rule as the server's. */
 export function isReport(t: Task): boolean {
   return t.kind === "report" && (t.status === "done" || t.status === "failed");
 }
 
 /** Where a final report comes from. */
 export function reportSource(t: Task): string {
-  return t.relay_id != null ? "🔗 이어 달리기" : t.issue_id != null ? "📋 이슈" : "📝 보고";
+  return t.run_id != null ? "🧩 워크플로우" : t.issue_id != null ? "📋 이슈" : "📝 보고";
 }
 
 /** The list's title: the report's first line ("[완료] 무엇을 — 핵심 결과"), null when there is none. */

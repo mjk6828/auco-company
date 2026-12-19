@@ -14,8 +14,8 @@ const task = (id: number, over: Partial<Task> = {}): Task => ({
   created_at: "2026-12-19T01:00:00Z",
   started_at: null,
   finished_at: null,
-  relay_id: null,
-  relay_step: null,
+  run_id: null,
+  node_id: null,
   issue_id: 9,
   ...over,
 });
@@ -25,7 +25,7 @@ describe("isReport", () => {
     expect(isReport(task(1))).toBe(true);
     expect(isReport(task(1, { status: "failed" }))).toBe(true);
     expect(isReport(task(1, { kind: "order" }))).toBe(false);
-    expect(isReport(task(1, { kind: "relay" }))).toBe(false);
+    expect(isReport(task(1, { kind: "workflow" }))).toBe(false);
     expect(isReport(task(1, { kind: "meeting_opinion" }))).toBe(false);
     expect(isReport(task(1, { status: "running" }))).toBe(false);
     expect(isReport(task(1, { status: "cancelled" }))).toBe(false);
@@ -45,7 +45,7 @@ describe("applyReport", () => {
     const list = [task(5)];
     expect(applyReport(list, task(7, { office_id: 2 }), 1)).toBe(list);
     expect(applyReport(list, task(7, { status: "running" }), 1)).toBe(list);
-    expect(applyReport(list, task(7, { kind: "relay" }), 1)).toBe(list);
+    expect(applyReport(list, task(7, { kind: "workflow" }), 1)).toBe(list);
   });
 
   it("keeps at most the page size", () => {
@@ -84,7 +84,7 @@ describe("report title, source and to-dos", () => {
 
   it("names where the report comes from", () => {
     expect(reportSource(task(1))).toBe("📋 이슈");
-    expect(reportSource(task(1, { issue_id: null, relay_id: 3 }))).toBe("🔗 이어 달리기");
+    expect(reportSource(task(1, { issue_id: null, run_id: 3 }))).toBe("🧩 워크플로우");
   });
 });
 
