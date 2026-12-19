@@ -2,15 +2,17 @@
 
 import { useRef, useState } from "react";
 import Link from "next/link";
-import type { Employee } from "@/features/staff";
+import { Avatar, type Employee } from "@/features/staff";
 import { type Approval, TASK_STATUS, type Task } from "@/features/work";
 import { workflowApi } from "../api";
 import { useRunDetail } from "../hooks/useRunDetail";
+import { RATINGS, STEP_STATE, type StepRow, deliverableText, nextRating, stepRows } from "../model/recipe";
 import { RUN_STATUS, askingNodes, canCancel, canHandOff, finalReport, newer, nodeTasks } from "../model/run";
-import type { WorkflowRun } from "../types";
+import type { RunDetail, WorkflowRun } from "../types";
 import { STATE_LOOK, type Selection, WorkflowCanvas } from "./WorkflowCanvas";
 
-/** One run on the canvas: node states live, the picked node's result, ▶ 넘기기 · 🔁 다시 · ■ 그만하기. */
+/** One run: its steps in order (the canvas under 자세히), the picked step's result, ▶ 넘기기 · 🔁 다시 · ■ 그만하기,
+ * and once done the 결과물 card (📋 복사, 👍/✏️/👎). */
 export function RunView({
   runId,
   listed,
@@ -34,6 +36,7 @@ export function RunView({
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [graph, setGraph] = useState(false);
   const sending = useRef(false);
 
   if (!run) return <div className="card flex flex-1 items-center justify-center text-ink-soft">{error ?? "불러오는 중…"}</div>;
@@ -63,9 +66,9 @@ export function RunView({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3">
+    <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="min-w-0 truncate font-display text-xl">🧩 {run.title}</h2>
+        <h2 className="min-w-0 truncate font-display text-xl">📋 {run.title}</h2>
         <span className={`rounded-full px-2.5 py-0.5 text-sm ${status.cls}`}>{status.label}</span>
         {run.schedule_id !== null && (
           <span className="rounded-full bg-[#eef6ff] px-2.5 py-0.5 text-sm" title="예약으로 시작한 실행이에요">
@@ -74,7 +77,7 @@ export function RunView({
         )}
         {run.workflow_id !== null && onOpenWorkflow && (
           <button type="button" className="text-sm text-ink-soft underline" onClick={() => onOpenWorkflow(run.workflow_id!)}>
-            그림 열기
+            고급: 순서 고치기
           </button>
         )}
         <span className="ml-auto" />
@@ -104,21 +107,22 @@ export function RunView({
       {run.failure && <p className="rounded-2xl bg-[#ffecec] px-3 py-2 text-sm text-[#c24a4a]">😵 {run.failure}</p>}
       {waiting.length > 0 && (
         <p className="rounded-2xl bg-[#ffe6ee] px-3 py-2 text-sm" role="status">
-          ✋ {waiting.map((n) => nameOf(n.employee_id)).join(", ")}의 결과를 확인하고 넘겨 주세요. 노드를 누르면 결과가 보여요.
+          ✋ {waiting.map((n) => nameOf(n.employee_id)).join(", ")}의 결과를 확인하고 넘겨 주세요. 단계를 누르면 결과가 보여요.
         </p>
       )}
       {Object.keys(run.inputs).length > 0 && (
         <p className="truncate text-xs text-ink-soft">
-          빈칸: {Object.entries(run.inputs).map(([k, v]) => `{${k}} = ${v}`).join(" · ")}
+          채운 칸: {Object.entries(run.inputs).map(([k, v]) => `${k} = ${v}`).join(" · ")}
         </p>
       )}
       {note && <p className="text-sm text-[#d14b4b]">{note}</p>}
       {asking.size > 0 && (
         <p className="rounded-xl border-2 border-[#ffd36e] bg-[#fffaf0] px-3 py-2 text-sm" role="status">
-          🙋 {asking.size}곳에서 직원이 허락을 기다려요. 답할 때까지 그 노드는 멈춰 있어요.{" "}
+          🙋 {asking.size}곳에서 직원이 허락을 기다려요. 답할 때까지 그 단계는 멈춰 있어요.{" "}
           <Link href={`/office/${run.office_id}`} className="underline">사무실에서 답하기</Link>
         </p>
       )}
+      {run.status === "done" && detail && <DeliverableCard run={run} detail={detail} onChanged={onChanged} />}
       {run.status === "done" && detail && (
         <FinalReport
           report={finalReport(detail.tasks)}
@@ -127,20 +131,33 @@ export function RunView({
         />
       )}
 
-      <div className={`grid min-h-0 flex-1 gap-3 ${node ? "lg:grid-cols-[1fr_360px]" : ""}`}>
-        <div className="min-h-[420px] min-w-0">
-          <WorkflowCanvas
-            nodes={run.nodes}
-            edges={run.edges}
+      <div className={`grid gap-3 ${node ? "lg:grid-cols-[1fr_360px]" : ""}`}>
+        <div className="flex min-w-0 flex-col gap-2">
+          <StepList
+            rows={stepRows(run, asking)}
             employees={employees}
-            selected={selected}
-            onSelect={setSelected}
-            states={run.states}
-            asking={asking}
+            selected={node?.id ?? null}
+            onPick={(id) => setSelected(node?.id === id ? null : { kind: "node", id })}
           />
+          <button type="button" className="self-start text-sm text-ink-soft underline" onClick={() => setGraph((v) => !v)} aria-expanded={graph}>
+            {graph ? "▾ 그림 접기" : "▸ 자세히: 그림으로 보기"}
+          </button>
+          {graph && (
+            <div className="h-[420px] min-w-0">
+              <WorkflowCanvas
+                nodes={run.nodes}
+                edges={run.edges}
+                employees={employees}
+                selected={selected}
+                onSelect={setSelected}
+                states={run.states}
+                asking={asking}
+              />
+            </div>
+          )}
         </div>
         {node && (
-          <aside className="card flex flex-col gap-3 overflow-y-auto p-4">
+          <aside className="card flex max-h-[80vh] flex-col gap-3 overflow-y-auto p-4 lg:sticky lg:top-0">
             <div className="flex items-center justify-between">
               <h3 className="font-display text-lg">{nameOf(node.employee_id)}</h3>
               <span className="text-sm">{STATE_LOOK[run.states[node.id]].label}</span>
@@ -182,6 +199,114 @@ export function RunView({
         )}
       </div>
     </div>
+  );
+}
+
+/** The run's steps in arrow order: "1. 도토리 — 🏃 하는 중". Picking one shows its result. */
+function StepList({
+  rows,
+  employees,
+  selected,
+  onPick,
+}: {
+  rows: StepRow[];
+  employees: Employee[];
+  selected: string | null;
+  onPick: (nodeId: string) => void;
+}) {
+  return (
+    <ol className="flex flex-col gap-1.5" aria-label="단계">
+      {rows.map((r) => {
+        const who = employees.find((e) => e.id === r.employeeId);
+        const look = STEP_STATE[r.state];
+        return (
+          <li key={r.nodeId}>
+            <button
+              type="button"
+              onClick={() => onPick(r.nodeId)}
+              aria-pressed={selected === r.nodeId}
+              className={`flex w-full items-center gap-2 rounded-2xl border-2 bg-white px-3 py-2 text-left text-sm transition hover:bg-[#fff8ef] ${
+                selected === r.nodeId ? "border-brand" : "border-line"
+              }`}
+            >
+              <span className="w-5 shrink-0 text-right font-display text-ink-soft">{r.n}.</span>
+              {who ? <Avatar {...who} size={24} typing={r.state === "running"} raising={r.state === "asking"} /> : <span aria-hidden>👤</span>}
+              <span className="min-w-0 flex-1 truncate font-display">{who?.name ?? "떠난 직원"}</span>
+              {r.deliverable && <span className="rounded-full bg-[#fff1d6] px-2 text-[11px]" title="이 단계의 결과가 결과물이에요">🎁 결과물</span>}
+              <span className={`shrink-0 text-xs ${look.cls}`}>{look.label}</span>
+            </button>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** 🎁 결과물: the 결과물 step's result (agent output: plain text, markdown left as it is), 📋 복사, and how it was used. */
+function DeliverableCard({ run, detail, onChanged }: { run: WorkflowRun; detail: RunDetail; onChanged: (r: WorkflowRun) => void }) {
+  const text = deliverableText(run, detail.tasks);
+  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function copy() {
+    if (!text) return;
+    navigator.clipboard.writeText(text).then(
+      () => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      },
+      () => setError("복사하지 못했어요. 글을 직접 골라 복사해 주세요."),
+    );
+  }
+
+  async function rate(key: (typeof RATINGS)[number]["key"]) {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      onChanged(await workflowApi.rate(run.id, nextRating(run.rating, key)));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="rounded-2xl border-2 border-[#ffd59a] bg-white p-4 shadow-[0_3px_0_#f5d48a]" aria-label="결과물">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <h3 className="flex-1 font-display text-lg">🎁 결과물</h3>
+        <button type="button" className="btn btn-ghost !py-1 text-sm" disabled={!text} onClick={copy}>
+          {copied ? "✓ 복사했어요" : "📋 복사"}
+        </button>
+      </div>
+      {text ? (
+        <pre className="max-h-[50vh] overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-[#fffaf3] p-3 font-sans text-sm leading-relaxed">
+          {text}
+        </pre>
+      ) : (
+        <p className="rounded-xl bg-cream px-3 py-2 text-sm text-ink-soft">결과물 단계의 글이 비어 있어요. 단계를 눌러 각자의 결과를 볼 수 있어요.</p>
+      )}
+      <div className="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label="결과물 평가">
+        <span className="text-sm text-ink-soft">이 결과물, 어땠어요?</span>
+        {RATINGS.map((r) => (
+          <button
+            key={r.key}
+            type="button"
+            disabled={busy}
+            aria-pressed={run.rating === r.key}
+            onClick={() => rate(r.key)}
+            className={`rounded-full border-2 px-3 py-1 text-sm transition hover:-translate-y-0.5 ${
+              run.rating === r.key ? "border-brand bg-[#fff1ec] font-display" : "border-line bg-white"
+            }`}
+          >
+            {r.emoji} {r.label}
+          </button>
+        ))}
+      </div>
+      {error && <p className="mt-2 text-sm text-[#d14b4b]">{error}</p>}
+    </section>
   );
 }
 

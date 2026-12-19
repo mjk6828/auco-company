@@ -85,8 +85,8 @@ describe("report title, source and to-dos", () => {
   });
 
   it("names where the report comes from", () => {
-    expect(reportSource(task(1))).toBe("📋 이슈");
-    expect(reportSource(task(1, { issue_id: null, run_id: 3 }))).toBe("🧩 워크플로우");
+    expect(reportSource(task(1))).toBe("📌 이슈");
+    expect(reportSource(task(1, { issue_id: null, run_id: 3 }))).toBe("📋 레시피");
   });
 });
 

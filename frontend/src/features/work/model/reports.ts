@@ -12,7 +12,7 @@ export function isReport(t: Task): boolean {
 /** Where a final report comes from. */
 export function reportSource(t: Task): string {
   if (t.division_issue_id != null) return "🏢 본부";
-  return t.run_id != null ? "🧩 워크플로우" : t.issue_id != null ? "📋 이슈" : "📝 보고";
+  return t.run_id != null ? "📋 레시피" : t.issue_id != null ? "📌 이슈" : "📝 보고";
 }
 
 /** The list's title: the report's first line ("[완료] 무엇을 — 핵심 결과"), null when there is none. */

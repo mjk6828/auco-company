@@ -8,10 +8,12 @@ import { useRuns } from "../hooks/useRuns";
 import { useSchedules } from "../hooks/useSchedules";
 import { useWorkflows } from "../hooks/useWorkflows";
 import { pictureOf } from "../model/aiDraft";
+import { lastRunOf, ratingEmoji } from "../model/recipe";
 import { RUN_STATUS } from "../model/run";
 import { schedulesOf } from "../model/schedule";
 import type { WorkflowDraft } from "../types";
 import { DraftDialog } from "./DraftDialog";
+import { RecipeCard } from "./RecipeCard";
 import { RunView } from "./RunView";
 import { WorkflowEditor } from "./WorkflowEditor";
 
@@ -33,7 +35,7 @@ function viewFrom(params: URLSearchParams): View {
   return null;
 }
 
-/** 🧩 워크플로우 screen: saved workflows on the left, the canvas in the middle. */
+/** 📋 레시피 screen: recipe cards first (▶ 돌리기 · ⏰ · ⋯ 고급), a run's steps and 결과물, the canvas editor as 고급. */
 export function WorkflowStudio({
   officeId,
   employees,
@@ -75,8 +77,15 @@ export function WorkflowStudio({
   return (
     <div className={`grid min-h-0 flex-1 gap-4 lg:grid-cols-[240px_1fr] ${lessMotion ? "less-motion" : ""}`}>
       <aside className="card flex min-h-0 flex-col gap-3 overflow-y-auto p-3">
-        <button type="button" className="btn btn-primary" onClick={() => go({ kind: "new" })}>
-          ＋ 새 워크플로우
+        <button
+          type="button"
+          className={`btn ${shown === null ? "btn-primary" : "btn-ghost"}`}
+          onClick={() => go(null)}
+        >
+          📋 레시피 목록
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={() => go({ kind: "new" })} title="고급: 캔버스에 직원을 놓고 화살표로 순서를 그려요">
+          ＋ 새 레시피
         </button>
         <button
           type="button"
@@ -86,29 +95,7 @@ export function WorkflowStudio({
         >
           ✨ AI로 그리기
         </button>
-        <h2 className="px-1 font-display text-sm text-ink-soft">저장한 워크플로우</h2>
         {error && <p className="text-sm text-[#d14b4b]">{error}</p>}
-        {loaded && workflows.length === 0 && <p className="px-1 text-sm text-ink-soft">아직 없어요.</p>}
-        <ul className="flex flex-col gap-1">
-          {workflows.map((w) => (
-            <li key={w.id}>
-              <button
-                type="button"
-                className={`w-full rounded-2xl px-3 py-2 text-left text-sm hover:bg-[#fff4ea] ${
-                  shown?.kind === "workflow" && shown.id === w.id ? "bg-[#ffeee3] font-display" : ""
-                }`}
-                onClick={() => go({ kind: "workflow", id: w.id })}
-              >
-                🧩 {w.title}
-                <span className="block text-[11px] text-ink-soft">
-                  노드 {w.nodes.length}개{w.blanks.length > 0 && ` · 빈칸 ${w.blanks.join(", ")}`}
-                  {schedulesOf(sched.schedules, w.id).some((s) => s.enabled) && " · ⏰"}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-
         <h2 className="mt-2 px-1 font-display text-sm text-ink-soft">최근 실행</h2>
         {runsError && <p className="text-sm text-[#d14b4b]">{runsError}</p>}
         {runs.length === 0 && !runsError && <p className="px-1 text-sm text-ink-soft">아직 없어요.</p>}
@@ -129,6 +116,7 @@ export function WorkflowStudio({
                 <span className="ml-1 text-[11px] text-ink-soft">
                   #{r.id}
                   {r.schedule_id !== null && " ⏰"}
+                  {r.rating && ` ${ratingEmoji(r.rating)}`}
                 </span>
               </button>
             </li>
@@ -204,11 +192,31 @@ export function WorkflowStudio({
             approvals={approvals}
           />
         )}
-        {!shown && (
+        {!shown && loaded && workflows.length === 0 && (
           <div className="card flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center text-ink-soft">
-            <p className="text-4xl">🧩</p>
-            <p>직원 노드를 화살표로 이어 워크플로우를 그려요.</p>
-            <p className="text-sm">한 사람이 끝나면 둘이 동시에, 둘 다 끝나면 한 사람이 두 결과를 받아 마무리할 수 있어요.</p>
+            <p className="text-4xl">📋</p>
+            <p>아직 레시피가 없어요.</p>
+            <p className="text-sm">✨ AI로 그리기에 하고 싶은 일을 한 줄로 적거나, ＋ 새 레시피로 직원과 순서를 직접 그려요.</p>
+          </div>
+        )}
+        {!shown && workflows.length > 0 && (
+          <div className="grid content-start gap-3 overflow-y-auto md:grid-cols-2 xl:grid-cols-3">
+            {workflows.map((w) => (
+              <RecipeCard
+                key={w.id}
+                workflow={w}
+                employees={employees}
+                last={lastRunOf(runs, w)}
+                schedules={schedulesOf(sched.schedules, w.id)}
+                edit={() => go({ kind: "workflow", id: w.id })}
+                schedule={() => go({ kind: "workflow", id: w.id, schedules: true })}
+                openRun={(id) => () => go({ kind: "run", id })}
+                onStarted={(r) => {
+                  changed(r);
+                  go({ kind: "run", id: r.id });
+                }}
+              />
+            ))}
           </div>
         )}
       </section>
