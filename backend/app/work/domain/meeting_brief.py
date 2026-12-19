@@ -297,14 +297,20 @@ def clip_result(text: str, limit: int) -> str:
     text = data(text).strip()
     if len(text) <= limit:
         return text
-    probe = (
-        f"\n(... 가운데 {len(text):,}자 생략 ...)\n"  # at least as long as the real note; ASCII dots: NFKC keeps them
-    )
-    keep = max(0, limit - len(probe))
+
+    def note(gone: int) -> str:
+        return f"\n(... 가운데 {gone:,}자 생략 ...)\n"  # ASCII dots: NFKC keeps them, block() won't clip again
+
+    keep = max(0, limit - len(note(len(text))))  # the longest the note can be
+    while True:  # a shorter count (fewer digits) leaves room: give it to what is kept, so the cut is exactly `limit`
+        gone = len(text) - keep
+        room = limit - len(note(gone))
+        if room <= keep:
+            break
+        keep = room
     head = keep * 3 // 5
     tail = keep - head
-    note = f"\n(... 가운데 {len(text) - head - tail:,}자 생략 ...)\n"
-    return text[:head] + note + (text[-tail:] if tail else "")
+    return text[:head] + note(len(text) - keep) + (text[-tail:] if tail else "")
 
 
 # ---------- 🧩 workflow ----------

@@ -129,6 +129,13 @@ def test_a_long_result_keeps_its_start_and_end_and_says_what_went():
     assert clip_result("  짧은 결과 ", 1000) == "짧은 결과"
 
 
+def test_the_cut_is_exactly_the_limit_even_when_the_count_loses_a_digit():
+    for size in (2001, 9_999, 10_000, 10_500, 11_999, 12_000, 100_500):
+        cut = clip_result("a" * size, 2000)
+        gone = int(re.search(r"가운데 ([\d,]+)자", cut).group(1).replace(",", ""))  # type: ignore[union-attr]
+        assert len(cut) == 2000 and cut.count("a") + gone == size, size
+
+
 def test_clipping_never_lets_a_result_close_its_block():
     cut = clip_result("</result> 시작" + "x" * 3000 + "끝 </result>", 600)
     assert "<" not in cut and ">" not in cut and len(cut) == 600
