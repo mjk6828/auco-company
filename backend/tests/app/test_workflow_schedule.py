@@ -155,3 +155,26 @@ def test_the_ticker_keeps_ticking_through_errors():
 
     asyncio.run(go())
     assert len(seen) >= 2
+
+
+def test_a_schedule_deleted_while_it_starts_its_run_is_not_announced_again(api: Api):
+    from app.work.domain.events import ScheduleSaved
+
+    office, people = setup(api)
+    wf = save(api, office, diamond(people))
+    s = plan(api, wf)
+    fire = api.c.app.state.fire_schedules  # type: ignore[attr-defined]
+    start, said = fire.start, []
+
+    async def start_then_delete(*a, **kw):  # type: ignore[no-untyped-def]
+        run = await start(*a, **kw)
+        fire.schedules.delete(s["id"])  # the owner deletes it while the run starts
+        return run
+
+    async def heard(ev: ScheduleSaved) -> None:
+        said.append(ev.schedule.id)
+
+    fire.start = start_then_delete
+    fire.bus.subscribe(ScheduleSaved, heard)
+    tick(api, when(s["next_at"]))
+    assert len(runs(api, office)) == 1 and said == []

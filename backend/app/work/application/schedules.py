@@ -168,11 +168,16 @@ class FireSchedules:
         _, missed = s.came_round(now, self.tz)
         if not self.schedules.save(s, expect=version):
             return  # changed or deleted meanwhile, or another tick has it
-        if not missed:
-            await self._run(s)
-        await self.bus.publish(ScheduleSaved(schedule=s))
+        if missed or await self._run(s):
+            await self.bus.publish(ScheduleSaved(schedule=s))
+            return
+        # the note lost a race while the run started (the owner changed or deleted it): say what is stored now
+        stored = self.schedules.get(s.id)  # type: ignore[arg-type]
+        if stored is not None:
+            await self.bus.publish(ScheduleSaved(schedule=stored))
 
-    async def _run(self, s: Schedule) -> None:
+    async def _run(self, s: Schedule) -> bool:
+        """Start its workflow (or note why not). False when the note couldn't be stored."""
         version = s.version
         if self.runs.unfinished(s.workflow_id):
             s.skipped(BUSY)
@@ -182,4 +187,4 @@ class FireSchedules:
                 s.ran(run.id)
             except DomainError as e:  # can't run now: nobody on a node, a blank without a value, …
                 s.skipped(e.message)
-        self.schedules.save(s, expect=version)  # a lost race only loses the note
+        return self.schedules.save(s, expect=version)  # a lost race only loses the note

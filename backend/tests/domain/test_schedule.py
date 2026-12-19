@@ -61,6 +61,7 @@ def test_days_time_and_blank_values_are_checked():
         make(blanks=["주제"])
     s = make(blanks=["주제"], inputs={"주제": " 날씨\u202e ", "남는것": "x"})
     assert s.inputs == {"주제": "날씨"}  # cleaned, only the picture's blanks
+    assert make(blanks=["주제"], enabled=False).inputs == {}  # a turned-off one may wait for its values
     assert make(at=" 07:05 ").at == "07:05"
 
 
