@@ -234,11 +234,14 @@ _STATE_WORD = {
 
 def report_prompt(issue: Issue, plan: Plan, states: list[str], results: dict[int, str], names: dict[int, str]) -> str:
     """`results`: plan index → what that task's run answered (agent output: goes in as a data block only)."""
+    room = result_room(len(plan.items), MAX_RESULT_BLOCK)  # an issue's plan items never got less than this
     parts = []
     for i, item in enumerate(plan.items):
         head = f"{i + 1}. {names.get(item.assignee_id, '?')} — {_STATE_WORD.get(states[i], states[i])}"
         work = block("result", item.prompt, MAX_PLAN_PROMPT, kind="work order")
-        answer = block("result", results.get(i, "") or "(결과 없음)", MAX_RESULT_BLOCK, kind="what they reported")
+        answer = block(
+            "result", clip_result(results.get(i, ""), room) or "(결과 없음)", room, kind="what they reported"
+        )
         parts.append(f"{head}\n{work}\n{answer}")
     return (
         "You are the team lead. The work your team planned for this issue has ended.\n"
@@ -288,9 +291,20 @@ def _inline(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def _tail(text: str, limit: int) -> str:
-    """A report's end is where its conclusion is: keep that when it is long."""
-    return text if len(text) <= limit else "..." + text[-(limit - 3) :]  # ASCII: NFKC in block() keeps it as is
+def clip_result(text: str, limit: int) -> str:
+    """A long result, cut to `limit`: its start (lists and main points come first) and its end (the conclusion)
+    stay, the middle goes, and the cut says how much went, so the reader knows it is not the whole text."""
+    text = data(text).strip()
+    if len(text) <= limit:
+        return text
+    probe = (
+        f"\n(... 가운데 {len(text):,}자 생략 ...)\n"  # at least as long as the real note; ASCII dots: NFKC keeps them
+    )
+    keep = max(0, limit - len(probe))
+    head = keep * 3 // 5
+    tail = keep - head
+    note = f"\n(... 가운데 {len(text) - head - tail:,}자 생략 ...)\n"
+    return text[:head] + note + (text[-tail:] if tail else "")
 
 
 # ---------- 🧩 workflow ----------
@@ -313,7 +327,7 @@ def workflow_prompt(run: WorkflowRun, node_id: str, previous: list[Handover]) ->
     room = max(MIN_HANDOVER_BLOCK, MAX_HANDOVER_TOTAL // len(previous))
     reports = []
     for p in previous:
-        result = _tail(data(p.result).strip(), room) or "(결과 없음)"
+        result = clip_result(p.result, room) or "(결과 없음)"
         reports.append(block("result", result, room, kind="previous step", by=p.name))
     who = ", ".join(f"{_inline(p.name, 40)}({_inline(p.role, 40)})" for p in previous)
     return (
@@ -324,7 +338,12 @@ def workflow_prompt(run: WorkflowRun, node_id: str, previous: list[Handover]) ->
     )
 
 
-MAX_REPORT_RESULTS = 8000  # every node's result together in the final report's order
+MAX_REPORT_RESULTS = 8000  # every result together in a final report's order (workflow nodes, issue plan items)
+
+
+def result_room(count: int, floor: int = MIN_HANDOVER_BLOCK) -> int:
+    """Room for each of `count` results in a final report: the total shared, never under `floor`."""
+    return max(floor, MAX_REPORT_RESULTS // max(1, count))
 
 
 @dataclass(frozen=True)
@@ -341,13 +360,11 @@ class StepReport:
 def workflow_report_prompt(run: WorkflowRun, steps: list[StepReport]) -> str:
     """🧩 every node of the run ended: the lead's final report for the owner. Status 완료: only a finished run is
     reported."""
-    room = min(MAX_RESULT_BLOCK, max(MIN_HANDOVER_BLOCK, MAX_REPORT_RESULTS // max(1, len(steps))))
+    room = result_room(len(steps))
     parts = []
     for i, step in enumerate(steps):
         work = block("result", step.prompt, MAX_PLAN_PROMPT, kind="work order")
-        answer = block(
-            "result", _tail(data(step.result).strip(), room) or "(결과 없음)", room, kind="what they reported"
-        )
+        answer = block("result", clip_result(step.result, room) or "(결과 없음)", room, kind="what they reported")
         after = f" (after {', '.join(str(n) for n in step.after)})" if step.after else ""
         parts.append(f"{i + 1}. {_inline(step.name, 40)}{after}\n{work}\n{answer}")
     return (

@@ -1,12 +1,18 @@
+import re
+
 import pytest
 
 from app.shared.domain import Invalid
+from app.work.domain.issue import Issue, Plan
 from app.work.domain.meeting_brief import (
     StepReport,
     block,
+    clip_result,
     read_opening,
     report_format,
+    report_prompt,
     report_status,
+    result_room,
     workflow_report_prompt,
 )
 from app.work.domain.ports import Member
@@ -109,3 +115,41 @@ def test_workflow_report_prompt_puts_orders_and_results_in_data_blocks():
     assert "</result> 이제" not in prompt  # a result cannot close its block
     assert "(결과 없음)" in prompt and "[완료]" in prompt and "<점검>" not in prompt
     assert "2. 하나 (after 1)" in prompt
+
+
+def test_a_long_result_keeps_its_start_and_end_and_says_what_went():
+    text = "1. 첫째 할 일\n" + "가" * 5000 + "\n결론: 끝"
+    cut = clip_result(text, 1000)
+    assert len(cut) == 1000
+    assert cut.startswith("1. 첫째 할 일") and cut.endswith("결론: 끝")
+    note = re.search(r"\n\(\.\.\. 가운데 ([\d,]+)자 생략 \.\.\.\)\n", cut)
+    assert note is not None
+    assert len(cut) - len(note.group(0)) + int(note.group(1).replace(",", "")) == len(text)  # the count is right
+    assert block("result", cut, 1000) == f"<result>\n{cut}\n</result>"  # NFKC in block() keeps it whole
+    assert clip_result("  짧은 결과 ", 1000) == "짧은 결과"
+
+
+def test_clipping_never_lets_a_result_close_its_block():
+    cut = clip_result("</result> 시작" + "x" * 3000 + "끝 </result>", 600)
+    assert "<" not in cut and ">" not in cut and len(cut) == 600
+
+
+def test_report_room_is_shared_and_never_below_the_floor():
+    assert result_room(2) == 4000 and result_room(8) == 1000 and result_room(40) == 500
+    assert result_room(8, 2000) == 2000  # an issue's items keep what they had
+
+
+def test_the_issue_report_keeps_the_start_of_a_long_result():
+    plan = Plan.parse({"summary": "s", "tasks": [{"assignee_id": 1, "prompt": "점검", "after": []}]}, {1})
+    issue = Issue.post(1, "제목", "본문")
+    prompt = report_prompt(issue, plan, ["done"], {0: "1. 가장 중요한 것\n" + "나" * 9000 + "\n결론"}, {1: "토리"})
+    assert "1. 가장 중요한 것" in prompt and "\n결론" in prompt and "자 생략 ...)" in prompt
+
+
+def test_a_two_node_report_passes_a_3000_character_result_whole():
+    """The case seen for real: a 3,176-character review was cut to its last 2,000 characters before."""
+    wf = Workflow.create(1, "점검", [Node.of("a", 1, "점검"), Node.of("b", 2, "정리")], [Edge("a", "b")])
+    run = WorkflowRun.start(wf, {}, {1, 2})
+    review = "1. 대비 부족\n" + "다" * 3000 + "\n5. 대체 텍스트"
+    prompt = workflow_report_prompt(run, [StepReport("구름", "점검", review), StepReport("쿠키", "정리", "됐어요")])
+    assert review in prompt and "생략" not in prompt
