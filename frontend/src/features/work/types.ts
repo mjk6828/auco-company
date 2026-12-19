@@ -65,6 +65,8 @@ export interface Approval {
   tool: string;
   /** One line, e.g. "Bash: npm test". Written from agent input: render as text only. */
   summary: string;
+  /** 쉬운 말 한 줄, e.g. "naver.com 사이트의 글을 읽으려고 해요" (empty for old requests: use `summary`). Text only. */
+  plain?: string;
   /** The tool input as the owner should judge it (clipped). Agent input: render as text only. */
   detail: string;
   /** "이 명령은 항상 허용" is offered (the server decided the rule is safe and exact). */
