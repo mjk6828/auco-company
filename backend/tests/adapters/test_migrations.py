@@ -29,7 +29,7 @@ TABLES = {
     "workflow_schedule",
     "alembic_version",
 }
-HEAD = "0010"
+HEAD = "0011"
 
 
 def head(db: Database) -> str:
@@ -469,3 +469,29 @@ def test_0009_turns_each_relay_into_a_one_line_workflow_and_a_run(tmp_path: Path
     assert "relay" in inspect(db.engine).get_table_names()
     with db.engine.connect() as c:
         assert c.execute(text("select count(*) from workflow_run")).scalar_one() == 3
+
+
+_ISSUE = (
+    "insert into issue (office_id, title, body, priority, status, rounds, meetings, attendees, notes, created_at,"
+    " updated_at{gh}) values (:o, 't', '', 'normal', 'open', 1, 0, '[]', '[]', '2026-01-01', '2026-01-01'{v})"
+)
+
+
+def test_0011_links_issues_to_github_once_per_office(tmp_path: Path):
+    db = Database(tmp_path)
+    alembic(db, command.upgrade, "0010")
+    _office_and_staff(db)
+    with db.engine.begin() as c:
+        c.execute(text(_ISSUE.format(gh="", v="")), {"o": 1})
+    alembic(db, command.upgrade, "0011")
+    add = text(_ISSUE.format(gh=", gh_repo, gh_number", v=", :r, :n"))
+    with db.engine.begin() as c:
+        old = c.execute(text("select gh_repo, gh_number, gh_state, gh_synced_at from issue")).one()
+        assert tuple(old) == (None, None, None, None)  # the owner's own issue: no link
+        c.execute(add, {"o": 1, "r": "o/r", "n": 7})
+        c.execute(add, {"o": 1, "r": None, "n": None})  # more of the owner's own issues are fine
+        c.execute(add, {"o": 2, "r": "o/r", "n": 7})  # another office may import it too
+    with pytest.raises(IntegrityError), db.engine.begin() as c:
+        c.execute(add, {"o": 1, "r": "o/r", "n": 7})
+    alembic(db, command.downgrade, "0010")
+    assert "gh_repo" not in columns(db, "issue")

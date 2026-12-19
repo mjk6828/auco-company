@@ -1,0 +1,97 @@
+"""🐙 GitHub issues an office can import: which repository, which issue, and what we read of it.
+
+GitHub text (titles, bodies) may be written by anyone: data only. See docs/specs/2026-12-19-github-issues.md.
+Pure Python: the `gh` CLI lives behind the IssueTracker port.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Optional
+
+from ...shared.domain import Invalid
+from ...shared.prompt_blocks import visible_text
+
+_NAME = r"[A-Za-z0-9_.-]{1,100}"
+_REPO = re.compile(rf"^{_NAME}/{_NAME}$")
+_REMOTE = (
+    re.compile(rf"^https://github\.com/({_NAME})/({_NAME}?)(?:\.git)?/?$"),
+    re.compile(rf"^(?:ssh://)?git@github\.com[:/]({_NAME})/({_NAME}?)(?:\.git)?/?$"),
+)
+MAX_IMPORT = 10  # issues imported in one go
+MAX_SEARCH = 100
+MAX_LIST = 50  # open issues listed to pick from
+
+
+def _valid_repo(repo: str) -> bool:
+    owner, _, name = repo.partition("/")
+    return bool(_REPO.match(repo)) and owner not in (".", "..") and name not in (".", "..")
+
+
+def repo_of_remote(url: str) -> Optional[str]:
+    """`owner/name` of a github.com remote (https or ssh), None for anything else."""
+    url = url.strip()
+    for pattern in _REMOTE:
+        m = pattern.match(url)
+        if m:
+            name = m.group(2).removesuffix(".git")
+            repo = f"{m.group(1)}/{name}"
+            return repo if _valid_repo(repo) else None
+    return None
+
+
+@dataclass(frozen=True)
+class GitHubLink:
+    """An app issue's GitHub issue: checked when made, so it is safe to hand to `gh -R` and to show as a link."""
+
+    repo: str
+    number: int
+
+    def __post_init__(self) -> None:
+        if not _valid_repo(self.repo):
+            raise Invalid("GitHub 저장소 이름이 올바르지 않아요.")
+        if isinstance(self.number, bool) or not isinstance(self.number, int) or not 1 <= self.number < 10**9:
+            raise Invalid("GitHub 이슈 번호가 올바르지 않아요.")
+
+    @property
+    def url(self) -> str:
+        """Made by us from checked parts: never a URL GitHub (or anyone) sent."""
+        return f"https://github.com/{self.repo}/issues/{self.number}"
+
+    @property
+    def ref(self) -> str:
+        return f"{self.repo}#{self.number}"
+
+
+@dataclass(frozen=True)
+class TrackerIssue:
+    """One GitHub issue as read (title and body untrusted: shown as text, prompts only as data blocks)."""
+
+    number: int
+    title: str
+    body: str
+    state: str  # "open" | "closed"
+    labels: tuple[str, ...] = ()
+    author: str = ""
+    updated_at: str = ""
+
+
+def search_text(q: str) -> str:
+    """The owner's search words for `gh issue list --search`: one line, visible characters, short."""
+    return " ".join(visible_text(q).split())[:MAX_SEARCH]
+
+
+def import_numbers(numbers: list[int]) -> list[int]:
+    """The issues the owner picked: distinct, at most MAX_IMPORT."""
+    out: list[int] = []
+    for n in numbers:
+        if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+            raise Invalid("GitHub 이슈 번호가 올바르지 않아요.")
+        if n not in out:
+            out.append(n)
+    if not out:
+        raise Invalid("가져올 이슈를 골라 주세요.")
+    if len(out) > MAX_IMPORT:
+        raise Invalid(f"한 번에 {MAX_IMPORT}개까지 가져올 수 있어요.")
+    return out

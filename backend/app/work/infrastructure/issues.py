@@ -8,10 +8,12 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Optional
 
+from sqlalchemy import Index
 from sqlmodel import Field, SQLModel, col, delete, select
 
 from ...shared.domain import utcnow
 from ...shared.infrastructure.db import Database
+from ..domain.github import GitHubLink
 from ..domain.issue import Issue, IssueStatus, MeetingNote, NoteKind, Plan, PlanItem, Priority
 
 log = logging.getLogger(__name__)
@@ -19,6 +21,8 @@ log = logging.getLogger(__name__)
 
 class IssueRow(SQLModel, table=True):
     __tablename__ = "issue"
+    # 🐙 one board issue per GitHub issue in an office (NULLs, the owner's own issues, never collide)
+    __table_args__ = (Index("ix_issue_github", "office_id", "gh_repo", "gh_number", unique=True),)
 
     id: Optional[int] = Field(default=None, primary_key=True)
     office_id: int = Field(index=True)
@@ -34,6 +38,10 @@ class IssueRow(SQLModel, table=True):
     report: Optional[str] = None
     notes: str = "[]"  # JSON list of the owner's memos
     failure: Optional[str] = None
+    gh_repo: Optional[str] = None
+    gh_number: Optional[int] = None
+    gh_state: Optional[str] = None
+    gh_synced_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
@@ -98,6 +106,9 @@ def _issue(r: IssueRow) -> Issue:
         report=r.report,
         notes=_list(r.notes),
         failure=r.failure,
+        github=GitHubLink(r.gh_repo, r.gh_number) if r.gh_repo and r.gh_number else None,
+        gh_state=r.gh_state,
+        gh_synced_at=r.gh_synced_at,
         created_at=r.created_at,
         updated_at=r.updated_at,
     )
@@ -120,6 +131,8 @@ def _write(r: IssueRow, i: Issue) -> None:
     r.plan = json.dumps(i.plan.to_dict(), ensure_ascii=False) if i.plan else None
     r.notes = json.dumps(i.notes, ensure_ascii=False)
     r.attendees = json.dumps(i.attendees)
+    r.gh_repo, r.gh_number = (i.github.repo, i.github.number) if i.github else (None, None)
+    r.gh_state, r.gh_synced_at = i.gh_state, i.gh_synced_at
     r.created_at, r.updated_at = i.created_at, i.updated_at
 
 
@@ -174,6 +187,12 @@ class SqlIssueRepository:
     def list_by_status(self, status: IssueStatus) -> list[Issue]:
         with self.db.session() as s:
             return _readable(s.exec(select(IssueRow).where(IssueRow.status == status.value)).all())
+
+    def github_numbers(self, office_id: int, repo: str) -> dict[int, int]:
+        """🐙 GitHub issue number → board issue id, for what this office already imported from `repo`."""
+        with self.db.session() as s:
+            q = select(IssueRow.gh_number, IssueRow.id).where(IssueRow.office_id == office_id, IssueRow.gh_repo == repo)
+            return {int(n): int(i) for n, i in s.exec(q).all() if n is not None and i is not None}
 
     def add_note(self, note: MeetingNote) -> MeetingNote:
         with self.db.session() as s:
