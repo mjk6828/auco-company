@@ -9,9 +9,10 @@ from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import Index
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Field, SQLModel, col, delete, select
 
-from ...shared.domain import utcnow
+from ...shared.domain import Conflict, utcnow
 from ...shared.infrastructure.db import Database
 from ..domain.github import GitHubLink
 from ..domain.issue import Issue, IssueStatus, MeetingNote, NoteKind, Plan, PlanItem, Priority
@@ -158,7 +159,10 @@ class SqlIssueRepository:
             row = IssueRow(office_id=issue.office_id, title=issue.title)
             _write(row, issue)
             s.add(row)
-            s.commit()
+            try:
+                s.commit()
+            except IntegrityError:  # ix_issue_github: imported between the check and the write
+                raise Conflict("이미 가져온 GitHub 이슈예요.") from None
             issue.id = row.id
             return issue
 

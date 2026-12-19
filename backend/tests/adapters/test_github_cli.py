@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from app.shared.domain import Invalid, Unavailable
-from app.work.infrastructure.github_cli import NO_ACCESS, NO_ANSWER, NO_GH, NO_LOGIN, GitHubCliTracker
+from app.work.infrastructure.github_cli import NO_ACCESS, NO_ANSWER, NO_GH, NO_LOGIN, NO_RATE, GitHubCliTracker
 
 FAKE = Path(__file__).resolve().parent.parent / "fake_gh.py"
 
@@ -55,6 +55,7 @@ async def test_lists_open_issues_with_checked_args(gh, record):
     assert call["argv"][:8] == ["issue", "list", "-R", "o/r", "--state", "open", "--limit", "50"]
     assert call["argv"][8:10] == ["--search", "로그인 버그"]  # one argv item, cleaned
     assert call["stdin"] == "" and call["env"]["GH_PROMPT_DISABLED"] == "1"
+    assert call["env"]["GH_HOST"] == "github.com"  # never an Enterprise host from the owner's env
 
 
 @pytest.mark.anyio
@@ -89,7 +90,14 @@ async def test_missing_issues_and_pull_requests_are_none(gh, monkeypatch, name):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("name", "message"), [("no_login", NO_LOGIN), ("no_repo", NO_ACCESS), ("crash", NO_ANSWER), ("junk", NO_ANSWER)]
+    ("name", "message"),
+    [
+        ("no_login", NO_LOGIN),
+        ("no_repo", NO_ACCESS),
+        ("crash", NO_ANSWER),
+        ("rate_limit", NO_RATE),
+        ("junk", NO_ANSWER),
+    ],
 )
 async def test_failures_become_korean_reasons(gh, monkeypatch, name, message):
     scenario(monkeypatch, name)

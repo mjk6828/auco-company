@@ -26,15 +26,18 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.settings import Settings  # noqa: E402
 
-from .fakes import FakeFetcher, FakeRunner  # noqa: E402
+from .fakes import FakeFetcher, FakeRunner, FakeTracker  # noqa: E402
 
 
-def make_app(data_dir: Path, runner: FakeRunner, claude_home: Path | None = None, fetcher=None):  # type: ignore[no-untyped-def]
+def make_app(data_dir: Path, runner: FakeRunner, claude_home: Path | None = None, fetcher=None, tracker=None):  # type: ignore[no-untyped-def]
     """The only way tests build an app: always a temp data folder, always a fake runner, never a real claude,
-    never the real ~/.claude (skills are copied from `claude_home`, a temp folder) and never the internet."""
+    never the real ~/.claude (skills are copied from `claude_home`, a temp folder), never the internet and never
+    the real GitHub (`tracker`)."""
     home = claude_home or data_dir.parent / "claude-home"
     settings = Settings(data_dir=data_dir, claude_bin=NO_CLAUDE, claude_home=home, schedule_tick_s=0)
-    return create_app(settings, runner=runner, skill_fetcher=fetcher or FakeFetcher())
+    return create_app(
+        settings, runner=runner, skill_fetcher=fetcher or FakeFetcher(), tracker=tracker or FakeTracker(repo=None)
+    )
 
 
 def wait_until(check: Callable[[], bool], what: str, timeout: float = 5.0) -> None:
@@ -116,8 +119,13 @@ def fetcher() -> FakeFetcher:
 
 
 @pytest.fixture
-def api(data_dir: Path, workdir: Path, runner: FakeRunner, fetcher: FakeFetcher) -> Iterator[Api]:
+def tracker() -> FakeTracker:
+    return FakeTracker()
+
+
+@pytest.fixture
+def api(data_dir: Path, workdir: Path, runner: FakeRunner, fetcher: FakeFetcher, tracker: FakeTracker) -> Iterator[Api]:
     with TestClient(
-        make_app(data_dir, runner, fetcher=fetcher)
+        make_app(data_dir, runner, fetcher=fetcher, tracker=tracker)
     ) as client:  # runs the lifespan: migrations, recovery, queue
         yield Api(client, runner, workdir)

@@ -28,7 +28,14 @@ NO_LOGIN = "GitHub에 로그인되어 있지 않아요. 터미널에서 `gh auth
 NO_ACCESS = "이 저장소의 이슈를 볼 수 없어요. 저장소가 있는지, 로그인한 계정에 권한이 있는지 확인해 주세요."
 NO_ANSWER = "GitHub에서 답을 받지 못했어요. 잠시 뒤 다시 해 주세요."
 # what the gh process gets on top of the owner's environment: never ask anything, never open a pager or a browser
-_QUIET = {"GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1", "GH_PAGER": "cat", "PAGER": "cat"}
+_QUIET = {
+    "GH_HOST": "github.com",
+    "GH_PROMPT_DISABLED": "1",
+    "GH_NO_UPDATE_NOTIFIER": "1",
+    "NO_COLOR": "1",
+    "GH_PAGER": "cat",
+    "PAGER": "cat",
+}
 
 
 class _Failed(Exception):
@@ -36,8 +43,13 @@ class _Failed(Exception):
         self.code, self.err = code, err
 
 
+NO_RATE = "GitHub 요청 한도에 걸렸어요. 잠시 뒤 다시 해 주세요."
+
+
 def _reason(err: str) -> str:
     low = err.lower()
+    if "rate limit" in low:
+        return NO_RATE
     if "gh auth login" in low or "not logged" in low or "authentication" in low or "http 401" in low:
         return NO_LOGIN
     if "could not resolve to a repository" in low or "http 404" in low or "http 403" in low:

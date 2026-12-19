@@ -1,7 +1,7 @@
 """A fake `gh` CLI for adapter tests (run through a sh wrapper with the test's Python).
 
-FAKE_GH_SCENARIO picks the answer: ok (default), empty, no_login, no_repo, no_issue, pull_request, junk, weird,
-huge, slow, crash. FAKE_GH_RECORD, if set, is a file where argv, stdin and selected env are written as JSON.
+FAKE_GH_SCENARIO picks the answer: ok (default), empty, no_login, rate_limit, no_repo, no_issue, pull_request,
+junk, weird, huge, slow, crash. FAKE_GH_RECORD, if set, is a file where argv, stdin and selected env go as JSON lines.
 """
 
 import json
@@ -35,7 +35,7 @@ scenario = os.environ.get("FAKE_GH_SCENARIO", "ok")
 record = os.environ.get("FAKE_GH_RECORD")
 if record:
     stdin = "" if sys.stdin is None or sys.stdin.closed else sys.stdin.read()
-    keep = ("GH_PROMPT_DISABLED", "GH_NO_UPDATE_NOTIFIER", "GH_PAGER")
+    keep = ("GH_HOST", "GH_PROMPT_DISABLED", "GH_NO_UPDATE_NOTIFIER", "GH_PAGER")
     with open(record, "a") as f:
         f.write(json.dumps({"argv": args, "stdin": stdin, "env": {k: os.environ.get(k) for k in keep}}) + "\n")
 
@@ -56,6 +56,8 @@ if args[:2] == ["auth", "status"]:
     sys.exit(0)
 if scenario == "no_login":
     fail("To get started with GitHub CLI, please run:  gh auth login")
+if scenario == "rate_limit":
+    fail("HTTP 403: API rate limit exceeded for user ID 1.")
 if scenario == "no_repo":
     fail("GraphQL: Could not resolve to a Repository with the name 'o/r'. (repository)")
 if args[:2] == ["issue", "list"]:

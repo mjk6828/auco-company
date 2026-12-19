@@ -36,7 +36,7 @@ def repo_of_remote(url: str) -> Optional[str]:
         m = pattern.match(url)
         if m:
             name = m.group(2).removesuffix(".git")
-            repo = f"{m.group(1)}/{name}"
+            repo = f"{m.group(1)}/{name}".lower()  # GitHub names ignore case: one spelling, one import
             return repo if _valid_repo(repo) else None
     return None
 
@@ -49,7 +49,9 @@ class GitHubLink:
     number: int
 
     def __post_init__(self) -> None:
-        if not _valid_repo(self.repo):
+        if isinstance(self.repo, str):
+            object.__setattr__(self, "repo", self.repo.lower())  # GitHub names ignore case
+        if not isinstance(self.repo, str) or not _valid_repo(self.repo):
             raise Invalid("GitHub 저장소 이름이 올바르지 않아요.")
         if isinstance(self.number, bool) or not isinstance(self.number, int) or not 1 <= self.number < 10**9:
             raise Invalid("GitHub 이슈 번호가 올바르지 않아요.")
@@ -77,9 +79,14 @@ class TrackerIssue:
     updated_at: str = ""
 
 
+_SCOPE = re.compile(r"^-?(repo|org|user|owner):", re.IGNORECASE)
+
+
 def search_text(q: str) -> str:
-    """The owner's search words for `gh issue list --search`: one line, visible characters, short."""
-    return " ".join(visible_text(q).split())[:MAX_SEARCH]
+    """The owner's search words for `gh issue list --search`: one line, visible characters, short, and never a
+    qualifier that would list another repository's issues under this one's name."""
+    words = [w for w in visible_text(q).split() if not _SCOPE.match(w)]
+    return " ".join(words)[:MAX_SEARCH]
 
 
 def import_numbers(numbers: list[int]) -> list[int]:
