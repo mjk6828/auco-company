@@ -29,4 +29,9 @@ export const issuesApi = {
   githubImport: (officeId: number, numbers: number[]) =>
     req<GitHubImport>(`/api/offices/${officeId}/github/import`, { method: "POST", body: json({ numbers }) }),
   githubRefresh: (id: number) => req<Issue>(`/api/issues/${id}/github/refresh`, { method: "POST" }),
+  /** 🐙 writes to GitHub: the text the owner checked in the preview, as a comment on the linked issue. */
+  githubComment: (id: number, body: string) =>
+    req<Issue>(`/api/issues/${id}/github/comment`, { method: "POST", body: json({ body }) }),
+  /** 🐙 writes to GitHub: close the linked issue (after ✅ 완료 here). */
+  githubClose: (id: number) => req<Issue>(`/api/issues/${id}/github/close`, { method: "POST" }),
 };

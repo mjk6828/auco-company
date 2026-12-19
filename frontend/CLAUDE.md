@@ -23,7 +23,7 @@ src/
 │  ├─ staff/                   직원 타입, 채용/수정 다이얼로그, 아바타(Avatar), 외모·모델·권한 프리셋,
 │  │                           📇 직무(useRoles, RoleCardDialog, ✨ AI 초안 useRoleDraft). 직무 목록은 백엔드 `/api/roles`
 │  ├─ work/                    업무 타입, 업무 일지 카드(TaskCard), 업무 훅(📥 보고함 `useReports` 포함), 이벤트→말풍선 변환
-│  ├─ issues/                  📌 이슈 보드(IssueBoard)·상세·회의록·업무 계획 카드, 🐙 GitHub 가져오기(GitHubImport, model/github: 링크는 github.com 이슈 주소만 href), 이슈 훅, 보드 계산
+│  ├─ issues/                  📌 이슈 보드(IssueBoard)·상세·회의록·업무 계획 카드, 🐙 GitHub 가져오기(GitHubImport)·보고 올리기(GitHubReportPost: 미리 보기에서 고친 글만, 경고 문구), ✅ 완료의 GitHub 닫기 체크(기본 꺼짐), model/github: 링크는 github.com 이슈·댓글 주소만 href, 이슈 훅, 보드 계산
 │  ├─ workflow/                🧩 워크플로우 화면(WorkflowStudio: 목록·캔버스 그리기·실행 보기), WorkflowCanvas(SVG 화살표 + 노드 카드,
 │  │                           포인터 이벤트로 끌기·잇기), model/graph·geometry·run·schedule, useWorkflows·useRuns·useRunDetail·useSchedules,
 │  │                           ScheduleDialog(⏰ 예약), WorkflowBoard(사무실 화이트보드에서 여는 옆 패널)
