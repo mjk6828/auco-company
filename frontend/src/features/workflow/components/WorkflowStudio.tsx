@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Employee } from "@/features/staff";
 import { useRuns } from "../hooks/useRuns";
 import { useWorkflows } from "../hooks/useWorkflows";
@@ -23,13 +23,28 @@ export function WorkflowStudio({
   const { workflows, loaded, error, saved, removed } = useWorkflows(officeId);
   const [view, setView] = useState<View>(null);
   const { runs, error: runsError, changed } = useRuns(officeId);
+  // the open editor has unsaved changes: leaving it asks first
+  const dirty = useRef(false);
+  const [leaving, setLeaving] = useState<View | undefined>(undefined);
+  const markDirty = (d: boolean) => {
+    dirty.current = d;
+  };
+  function go(next: View) {
+    if (dirty.current) return setLeaving(next);
+    setView(next);
+  }
+  function leave(next: View) {
+    dirty.current = false;
+    setLeaving(undefined);
+    setView(next);
+  }
   const open = view?.kind === "workflow" ? (workflows.find((w) => w.id === view.id) ?? null) : null;
   const shown: View = view?.kind === "workflow" && !open && loaded ? null : view;
 
   return (
     <div className={`grid min-h-0 flex-1 gap-4 lg:grid-cols-[240px_1fr] ${lessMotion ? "less-motion" : ""}`}>
       <aside className="card flex min-h-0 flex-col gap-3 overflow-y-auto p-3">
-        <button type="button" className="btn btn-primary" onClick={() => setView({ kind: "new" })}>
+        <button type="button" className="btn btn-primary" onClick={() => go({ kind: "new" })}>
           ＋ 새 워크플로우
         </button>
         <h2 className="px-1 font-display text-sm text-ink-soft">저장한 워크플로우</h2>
@@ -43,7 +58,7 @@ export function WorkflowStudio({
                 className={`w-full rounded-2xl px-3 py-2 text-left text-sm hover:bg-[#fff4ea] ${
                   shown?.kind === "workflow" && shown.id === w.id ? "bg-[#ffeee3] font-display" : ""
                 }`}
-                onClick={() => setView({ kind: "workflow", id: w.id })}
+                onClick={() => go({ kind: "workflow", id: w.id })}
               >
                 🧩 {w.title}
                 <span className="block text-[11px] text-ink-soft">
@@ -65,7 +80,7 @@ export function WorkflowStudio({
                 className={`w-full rounded-2xl px-3 py-2 text-left text-sm hover:bg-[#fff4ea] ${
                   shown?.kind === "run" && shown.id === r.id ? "bg-[#ffeee3] font-display" : ""
                 }`}
-                onClick={() => setView({ kind: "run", id: r.id })}
+                onClick={() => go({ kind: "run", id: r.id })}
               >
                 <span className="block truncate">{r.title}</span>
                 <span className={`mt-0.5 inline-block rounded-full px-2 text-[11px] ${RUN_STATUS[r.status].cls}`}>
@@ -79,20 +94,32 @@ export function WorkflowStudio({
       </aside>
 
       <section className="flex min-h-0 min-w-0 flex-col gap-3">
+        {leaving !== undefined && (
+          <p className="flex flex-wrap items-center gap-2 rounded-2xl bg-[#fff3d6] px-3 py-2 text-sm" role="alert">
+            저장하지 않은 그림이 있어요. 버리고 이동할까요?
+            <button type="button" className="btn btn-danger !py-1" onClick={() => leave(leaving)}>
+              버리고 이동
+            </button>
+            <button type="button" className="btn btn-ghost !py-1" onClick={() => setLeaving(undefined)}>
+              계속 그리기
+            </button>
+          </p>
+        )}
         {shown?.kind === "new" && (
           <WorkflowEditor
             key="new"
             officeId={officeId}
             workflow={null}
             employees={employees}
+            onDirty={markDirty}
             onSaved={(w) => {
               saved(w);
-              setView({ kind: "workflow", id: w.id });
+              leave({ kind: "workflow", id: w.id });
             }}
             onRemoved={removed}
             onStarted={(r) => {
               changed(r);
-              setView({ kind: "run", id: r.id });
+              leave({ kind: "run", id: r.id });
             }}
           />
         )}
@@ -102,14 +129,15 @@ export function WorkflowStudio({
             officeId={officeId}
             workflow={open}
             employees={employees}
+            onDirty={markDirty}
             onSaved={saved}
             onRemoved={(id) => {
               removed(id);
-              setView(null);
+              leave(null);
             }}
             onStarted={(r) => {
               changed(r);
-              setView({ kind: "run", id: r.id });
+              leave({ kind: "run", id: r.id });
             }}
           />
         )}

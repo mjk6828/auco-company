@@ -298,6 +298,8 @@ export function WorkflowCanvas({
                   onPointerDown={(e) => portDown(e, n)}
                   onPointerMove={portMove}
                   onPointerUp={portUp}
+                  onPointerCancel={() => setLink(null)}
+                  onLostPointerCapture={() => setLink(null)}
                 />
               )}
               {edges.some((e) => e.target === n.id) && (

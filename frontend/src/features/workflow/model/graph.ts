@@ -10,7 +10,7 @@ export const MAX_BLANK_VALUE = 1000;
 export const MAX_POSITION = 4000;
 
 /** Same as the backend's `\{([\w ]{1,20})\}`. */
-const BLANK = /\{([\p{L}\p{N}\p{M}_ ]{1,20})\}/gu;
+const BLANK = /\{([\p{L}\p{N}_ ]{1,20})\}/gu;
 
 export function emptyDraft(): WorkflowDraft {
   return { title: "", nodes: [], edges: [] };

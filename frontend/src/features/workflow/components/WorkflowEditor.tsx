@@ -34,6 +34,7 @@ export function WorkflowEditor({
   onSaved,
   onRemoved,
   onStarted,
+  onDirty,
 }: {
   officeId: number;
   /** null: a new one. */
@@ -42,6 +43,8 @@ export function WorkflowEditor({
   onSaved: (w: Workflow) => void;
   onRemoved: (id: number) => void;
   onStarted: (run: WorkflowRun) => void;
+  /** Whether there are unsaved changes (the studio asks before leaving them). */
+  onDirty?: (dirty: boolean) => void;
 }) {
   // what is on screen: the saved picture, or the owner's changes on top of it
   const [edits, setEdits] = useState<Edits | null>(null);
@@ -52,6 +55,7 @@ export function WorkflowEditor({
   const [running, setRunning] = useState(false);
   const sending = useRef(false);
 
+  const latest = useRef<Edits | null>(null); // the newest edits, set in event handlers (read after awaits)
   const draft = edits?.draft ?? (workflow ? draftOf(workflow) : emptyDraft());
   const dirty = edits !== null || workflow === null;
   const stale = workflow !== null && edits !== null && edits.base !== workflow.version;
@@ -60,8 +64,11 @@ export function WorkflowEditor({
   const blanks = blanksOf(draft);
 
   function change(next: WorkflowDraft) {
-    setEdits({ draft: next, base: edits?.base ?? workflow?.version ?? null });
+    const e = { draft: next, base: edits?.base ?? workflow?.version ?? null };
+    latest.current = e;
+    setEdits(e);
     setNote(null);
+    onDirty?.(true);
   }
 
   function place(employeeId: number, x?: number, y?: number) {
@@ -95,11 +102,16 @@ export function WorkflowEditor({
 
   const save = () =>
     act(async () => {
+      const sent = edits;
       const body = { ...draft, title: draft.title.trim() };
       const saved = workflow
         ? await workflowApi.update(workflow.id, edits?.base ?? workflow.version, body)
         : await workflowApi.create(officeId, body);
-      setEdits(null);
+      // changes made while it was saving stay, now on top of the saved version
+      const kept = latest.current !== sent && latest.current !== null;
+      latest.current = kept && latest.current ? { ...latest.current, base: saved.version } : null;
+      setEdits(latest.current);
+      onDirty?.(kept);
       onSaved(saved);
       setNote("💾 저장했어요.");
     });
@@ -118,7 +130,7 @@ export function WorkflowEditor({
     onStarted(run);
   }
 
-  const node = selected?.kind === "node" ? selected.id : null;
+  const node = selected?.kind === "node" && draft.nodes.some((n) => n.id === selected.id) ? selected.id : null;
   const cannotRun = dirty ? "먼저 💾 저장해 주세요." : issues.run[0] ?? null;
 
   return (
@@ -173,7 +185,15 @@ export function WorkflowEditor({
       {stale && (
         <p className="rounded-2xl bg-[#fff3d6] px-3 py-2 text-sm">
           다른 곳에서 이 워크플로우가 바뀌었어요. 저장하면 거절돼요.{" "}
-          <button type="button" className="underline" onClick={() => setEdits(null)}>
+          <button
+            type="button"
+            className="underline"
+            onClick={() => {
+              latest.current = null;
+              setEdits(null);
+              onDirty?.(false);
+            }}
+          >
             바뀐 것으로 다시 불러오기
           </button>
         </p>

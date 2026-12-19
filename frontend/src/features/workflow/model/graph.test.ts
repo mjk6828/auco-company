@@ -62,6 +62,7 @@ describe("graph", () => {
   it("finds blanks like the backend", () => {
     expect(blanksIn("{주제}로 {대상 독자}에게 {주제} {} {a-b}")).toEqual(["주제", "대상 독자"]);
     expect(blanksOf(picture())).toEqual([]);
+    expect(blanksIn("{e\u0301}")).toEqual([]); // a combining mark is not a word letter (Python \\w)
   });
 
   it("tells what stops saving and running", () => {
