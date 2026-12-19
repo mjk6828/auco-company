@@ -143,7 +143,8 @@ function FlowingRun({ run: r, employees, href }: { run: WorkflowRun; employees: 
           {p.waiting > 0 && ` · ✋ ${p.waiting}곳 확인 기다림`}
         </span>
       </span>
-      <span className="flex -space-x-2" aria-label={faces.length ? `일하는 중: ${faces.map((e) => e.name).join(", ")}` : undefined}>
+      {faces.length > 0 && <span className="sr-only">일하는 중: {faces.map((e) => e.name).join(", ")}</span>}
+      <span className="flex -space-x-2" aria-hidden>
         {faces.slice(0, MAX_FACES).map((e) => (
           <span key={e.id} className="rounded-full bg-white ring-2 ring-[#f3f9ff]" title={`${e.name} 일하는 중`}>
             <Avatar {...e} size={22} typing />
