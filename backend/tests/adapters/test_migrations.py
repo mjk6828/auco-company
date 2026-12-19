@@ -29,7 +29,7 @@ TABLES = {
     "workflow_schedule",
     "alembic_version",
 }
-HEAD = "0011"
+HEAD = "0012"
 
 
 def head(db: Database) -> str:
@@ -495,3 +495,13 @@ def test_0011_links_issues_to_github_once_per_office(tmp_path: Path):
         c.execute(add, {"o": 1, "r": "o/r", "n": 7})
     alembic(db, command.downgrade, "0010")
     assert "gh_repo" not in columns(db, "issue")
+
+
+def test_0012_adds_the_posted_comment_and_takes_it_away(tmp_path: Path):
+    db = Database(tmp_path)
+    alembic(db, command.upgrade, "0011")
+    assert "gh_comment_url" not in columns(db, "issue")
+    alembic(db, command.upgrade, "0012")
+    assert {"gh_comment_url", "gh_commented_at"} <= columns(db, "issue")
+    alembic(db, command.downgrade, "0011")
+    assert "gh_comment_url" not in columns(db, "issue") and "gh_repo" in columns(db, "issue")

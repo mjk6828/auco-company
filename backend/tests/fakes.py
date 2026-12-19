@@ -133,6 +133,9 @@ class FakeTracker:
     def put(self, number: int, title: str = "제목", body: str = "본문", state: str = "open") -> None:
         self.issues[number] = TrackerIssue(number, title, body, state, ("bug",), "kim", "2026-12-18T10:00:00Z")
 
+    posted: list[tuple[str, int, str]] = field(default_factory=list)  # (repo, number, body) comments
+    closed: list[tuple[str, int]] = field(default_factory=list)
+
     def _check(self) -> None:
         if self.down:
             raise Unavailable(self.down)
@@ -157,3 +160,14 @@ class FakeTracker:
         if number in self.fail_on:
             raise Unavailable(self.fail_on[number])
         return self.issues.get(number)
+
+    async def comment(self, repo: str, number: int, body: str) -> Optional[str]:
+        self.calls.append(("comment", repo, number))
+        self._check()
+        self.posted.append((repo, number, body))
+        return f"https://github.com/{repo}/issues/{number}#issuecomment-{len(self.posted)}"
+
+    async def close(self, repo: str, number: int) -> None:
+        self.calls.append(("close", repo, number))
+        self._check()
+        self.closed.append((repo, number))

@@ -1,7 +1,8 @@
 """A fake `gh` CLI for adapter tests (run through a sh wrapper with the test's Python).
 
 FAKE_GH_SCENARIO picks the answer: ok (default), empty, no_login, rate_limit, no_repo, no_issue, pull_request,
-junk, weird, huge, slow, crash. FAKE_GH_RECORD, if set, is a file where argv, stdin and selected env go as JSON lines.
+no_write, odd_url, junk, weird, huge, slow, crash. FAKE_GH_RECORD, if set, is a file where argv, stdin and
+selected env go as JSON lines.
 """
 
 import json
@@ -82,5 +83,18 @@ if args[:2] == ["issue", "view"]:
     if not found:
         fail(f"GraphQL: Could not resolve to an issue or pull request with the number of {number}.")
     print(json.dumps(found[0]))
+    sys.exit(0)
+if args[:2] == ["issue", "comment"]:
+    if scenario == "no_write":
+        fail("GraphQL: Resource not accessible by integration. You must have push access (addComment)")
+    if scenario == "odd_url":
+        print("https://evil.example/x")
+        sys.exit(0)
+    print(f"https://github.com/O/R/issues/{args[2]}#issuecomment-123456")
+    sys.exit(0)
+if args[:2] == ["issue", "close"]:
+    if scenario == "no_write":
+        fail("GraphQL: Resource not accessible by integration (closeIssue)")
+    print(f"✓ Closed issue o/r#{args[2]} (제목)")
     sys.exit(0)
 fail(f"unknown command {args}")

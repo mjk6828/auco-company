@@ -316,7 +316,8 @@ class TrackerStatus:
 
 
 class IssueTracker(Protocol):
-    """🐙 GitHub issues through the owner's own `gh` login (read only for now). Errors are Unavailable (Korean)."""
+    """🐙 GitHub issues through the owner's own `gh` login. Reads, and two writes the owner presses each time
+    (comment, close). Errors are Unavailable (Korean)."""
 
     async def repo_of(self, workdir: str) -> Optional[str]:
         """`owner/name` of the folder's github.com `origin`, None if it has none."""
@@ -326,4 +327,12 @@ class IssueTracker(Protocol):
     async def list_open(self, repo: str, search: str, limit: int) -> list[TrackerIssue]: ...
     async def get(self, repo: str, number: int) -> Optional[TrackerIssue]:
         """None when the repository has no such issue (or it is a pull request)."""
+        ...
+
+    async def comment(self, repo: str, number: int, body: str) -> Optional[str]:
+        """🐙 writes: post `body` as a comment (only when the owner pressed 올리기); the comment's URL if known."""
+        ...
+
+    async def close(self, repo: str, number: int) -> None:
+        """🐙 writes: close the issue as completed (only when the owner asked)."""
         ...

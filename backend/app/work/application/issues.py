@@ -46,6 +46,8 @@ class GitHubView:
     url: str
     state: Optional[str]  # open / closed, as GitHub said when last read
     synced_at: Optional[str]
+    comment_url: Optional[str] = None  # the last report posted there
+    commented_at: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -131,7 +133,15 @@ def issue_view(i: Issue) -> IssueView:
         failure=i.failure,
         created_at=iso(i.created_at),
         updated_at=iso(i.updated_at),
-        github=GitHubView(i.github.repo, i.github.number, i.github.url, i.gh_state, iso(i.gh_synced_at))
+        github=GitHubView(
+            i.github.repo,
+            i.github.number,
+            i.github.url,
+            i.gh_state,
+            iso(i.gh_synced_at),
+            i.gh_comment_url,
+            iso(i.gh_commented_at),
+        )
         if i.github
         else None,
     )

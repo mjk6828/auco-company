@@ -1,6 +1,6 @@
-"""🐙 GitHub issue use cases: see what an office's repository has open, import picked issues, refresh one.
-
-Read only: nothing here writes to GitHub. The repository is always the office folder's `origin` (or, for refresh,
+"""🐙 GitHub issue use cases: see what an office's repository has open, import picked issues, refresh one, and
+the two writes the owner presses each time: post the lead's report as a comment, close the issue.
+ The repository is always the office folder's `origin` (or, for refresh,
 the link saved at import), never a name from the request. See docs/specs/2026-12-19-github-issues.md.
 """
 
@@ -12,7 +12,7 @@ from typing import Optional
 from ...shared.domain import Conflict, DomainError, NotFound, Unavailable
 from ...shared.events import EventBus
 from ..domain.events import IssueChanged
-from ..domain.github import MAX_LIST, GitHubLink, import_numbers
+from ..domain.github import MAX_LIST, GitHubLink, comment_body, import_numbers
 from ..domain.issue import Issue
 from ..domain.ports import IssueRepository, IssueTracker, WorkplaceDirectory
 from .issues import IssueView, _load, issue_view
@@ -176,5 +176,41 @@ class RefreshGitHubIssue:
         issue.refresh_from_github(item)
         if not self.issues.save(issue, expect=status):
             raise Conflict("그사이 이슈가 바뀌었어요. 다시 해 주세요.")
+        await self.bus.publish(IssueChanged(issue=issue))
+        return issue_view(issue)
+
+
+class PostGitHubReport:
+    """🐙 GitHub에 보고 올리기: the text the owner checked (and maybe edited) in the preview becomes a comment on the
+    linked issue. Where it goes is the saved link only; the request brings the words, never the place."""
+
+    def __init__(self, issues: IssueRepository, tracker: IssueTracker, bus: EventBus) -> None:
+        self.issues, self.tracker, self.bus = issues, tracker, bus
+
+    async def __call__(self, issue_id: int, body: str) -> IssueView:
+        issue = _load(self.issues, issue_id)
+        link = issue.ensure_can_post_report()
+        text = comment_body(body)
+        url = await self.tracker.comment(link.repo, link.number, text)
+        issue = _load(self.issues, issue_id)  # read again after the await (the owner may have finished it)
+        issue.report_posted(url)
+        self.issues.save(issue)
+        await self.bus.publish(IssueChanged(issue=issue))
+        return issue_view(issue)
+
+
+class CloseGitHubIssue:
+    """🐙 GitHub 이슈 닫기: after ✅ 완료 (or 닫기) here, when the owner ticks it or presses 다시 닫기."""
+
+    def __init__(self, issues: IssueRepository, tracker: IssueTracker, bus: EventBus) -> None:
+        self.issues, self.tracker, self.bus = issues, tracker, bus
+
+    async def __call__(self, issue_id: int) -> IssueView:
+        issue = _load(self.issues, issue_id)
+        link = issue.ensure_can_close_on_github()
+        await self.tracker.close(link.repo, link.number)
+        issue = _load(self.issues, issue_id)
+        issue.closed_on_github()
+        self.issues.save(issue)
         await self.bus.publish(IssueChanged(issue=issue))
         return issue_view(issue)

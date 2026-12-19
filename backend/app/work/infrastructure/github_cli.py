@@ -1,4 +1,5 @@
-"""IssueTracker adapter: GitHub issues through the owner's own `gh` CLI login (read only).
+"""IssueTracker adapter: GitHub issues through the owner's own `gh` CLI login. Reads, and two writes (comment,
+close) that only run when the owner pressed the button; a comment body goes on stdin, never in argv.
 
 Never a shell: argv lists only, every value checked before (repository names by GitHubLink rules, numbers as ints,
 search words cleaned). GitHub's answers are not trusted: shape checked, sizes capped. `gh`'s own messages are not
@@ -15,7 +16,7 @@ import shutil
 from typing import Any, Optional
 
 from ...shared.domain import Unavailable
-from ..domain.github import GitHubLink, TrackerIssue, repo_of_remote, search_text
+from ..domain.github import GitHubLink, TrackerIssue, comment_body, comment_url, repo_of_remote, search_text
 from ..domain.ports import TrackerStatus
 
 log = logging.getLogger(__name__)
@@ -43,6 +44,7 @@ class _Failed(Exception):
         self.code, self.err = code, err
 
 
+NO_WRITE = "이 저장소에 쓸 권한이 없어요. 로그인한 GitHub 계정의 권한을 확인해 주세요."
 NO_RATE = "GitHub 요청 한도에 걸렸어요. 잠시 뒤 다시 해 주세요."
 
 
@@ -55,6 +57,18 @@ def _reason(err: str) -> str:
     if "could not resolve to a repository" in low or "http 404" in low or "http 403" in low:
         return NO_ACCESS
     return NO_ANSWER
+
+
+def _write_reason(err: str) -> str:
+    low = err.lower()
+    if (
+        "must have" in low
+        or "permission" in low
+        or "not accessible" in low
+        or ("http 403" in low and "rate limit" not in low)
+    ):
+        return NO_WRITE
+    return _reason(err)
 
 
 def _text(value: Any) -> str:
@@ -93,7 +107,7 @@ class GitHubCliTracker:
     def __init__(self, gh_bin: str = "gh", git_bin: str = "git", timeout_s: float = 20.0) -> None:
         self.gh_bin, self.git_bin, self.timeout_s = gh_bin, git_bin, timeout_s
 
-    async def _run(self, binary: str, *args: str) -> str:
+    async def _run(self, binary: str, *args: str, stdin: Optional[str] = None) -> str:
         """Run once, return stdout; _Failed on a non-zero exit, Unavailable when it can't run or takes too long."""
         path = shutil.which(binary)
         if path is None:
@@ -101,13 +115,14 @@ class GitHubCliTracker:
         proc = await asyncio.create_subprocess_exec(
             path,
             *args,
-            stdin=asyncio.subprocess.DEVNULL,
+            stdin=asyncio.subprocess.DEVNULL if stdin is None else asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env={**os.environ, **_QUIET},
         )
         try:
-            out, err = await asyncio.wait_for(proc.communicate(), self.timeout_s)
+            data = None if stdin is None else stdin.encode()
+            out, err = await asyncio.wait_for(proc.communicate(data), self.timeout_s)
         except TimeoutError:
             raise Unavailable(NO_ANSWER) from None
         finally:
@@ -171,3 +186,20 @@ class GitHubCliTracker:
         except (json.JSONDecodeError, RecursionError):
             raise Unavailable(NO_ANSWER) from None
         return item if item is not None and item.number == link.number else None
+
+    async def _write(self, *args: str, stdin: Optional[str] = None) -> str:
+        try:
+            return await self._run(self.gh_bin, *args, stdin=stdin)
+        except _Failed as e:
+            log.info("gh %s failed with exit code %s", args[:2], e.code)
+            raise Unavailable(_write_reason(e.err)) from None
+
+    async def comment(self, repo: str, number: int, body: str) -> Optional[str]:
+        link = GitHubLink(repo, number)
+        text = comment_body(body)  # checked again right before it leaves
+        out = await self._write("issue", "comment", str(link.number), "-R", link.repo, "--body-file", "-", stdin=text)
+        return comment_url(link, out)
+
+    async def close(self, repo: str, number: int) -> None:
+        link = GitHubLink(repo, number)
+        await self._write("issue", "close", str(link.number), "-R", link.repo, "--reason", "completed")

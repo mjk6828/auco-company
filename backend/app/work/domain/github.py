@@ -109,3 +109,23 @@ def import_numbers(numbers: list[int]) -> list[int]:
     if len(out) > MAX_IMPORT:
         raise Invalid(f"한 번에 {MAX_IMPORT}개까지 가져올 수 있어요.")
     return out
+
+
+MAX_COMMENT = 65_000  # GitHub allows 65,536 characters in a comment
+
+
+def comment_body(text: str) -> str:
+    """What the owner checked in the preview, as it will be posted: visible characters only, not empty, fits."""
+    body = visible_text(text).strip()
+    if not body:
+        raise Invalid("올릴 글을 적어 주세요.")
+    if len(body) > MAX_COMMENT:
+        raise Invalid(f"GitHub 댓글은 {MAX_COMMENT:,}자까지예요.")
+    return body
+
+
+def comment_url(link: GitHubLink, said: str) -> Optional[str]:
+    """The new comment's address as `gh` printed it, kept only if it is a comment on this very issue."""
+    url = said.strip().splitlines()[-1].strip() if said.strip() else ""
+    m = re.match(rf"^{re.escape(link.url)}#issuecomment-(\d{{1,20}})$", url, re.IGNORECASE)
+    return f"{link.url}#issuecomment-{m.group(1)}" if m else None

@@ -10,7 +10,15 @@ from pathlib import Path
 import pytest
 
 from app.shared.domain import Invalid, Unavailable
-from app.work.infrastructure.github_cli import NO_ACCESS, NO_ANSWER, NO_GH, NO_LOGIN, NO_RATE, GitHubCliTracker
+from app.work.infrastructure.github_cli import (
+    NO_ACCESS,
+    NO_ANSWER,
+    NO_GH,
+    NO_LOGIN,
+    NO_RATE,
+    NO_WRITE,
+    GitHubCliTracker,
+)
 
 FAKE = Path(__file__).resolve().parent.parent / "fake_gh.py"
 
@@ -151,3 +159,47 @@ async def test_repo_of_reads_origin_with_real_git(gh, tmp_path):
     assert await gh.repo_of(str(folder)) == "o/r"
     git("-C", str(folder), "remote", "set-url", "origin", "https://gitlab.com/o/r")
     assert await gh.repo_of(str(folder)) is None
+
+
+@pytest.mark.anyio
+async def test_a_comment_goes_on_stdin_and_its_url_is_checked(gh, record):
+    body = "[완료] 로그인 버그 — 고쳤어요\n$(rm -rf ~) `echo` --web"
+    url = await gh.comment("o/r", 3, body)
+    assert url == "https://github.com/o/r/issues/3#issuecomment-123456"
+    (call,) = calls(record)
+    assert call["argv"] == ["issue", "comment", "3", "-R", "o/r", "--body-file", "-"]
+    assert call["stdin"] == body  # the words never reach argv
+    assert all(body not in a for a in call["argv"])
+
+
+@pytest.mark.anyio
+async def test_an_odd_comment_url_is_not_kept(gh, monkeypatch):
+    scenario(monkeypatch, "odd_url")
+    assert await gh.comment("o/r", 3, "보고") is None
+
+
+@pytest.mark.anyio
+async def test_an_empty_comment_never_reaches_gh(gh, record):
+    for bad in ("", "  \n", "\u200b"):
+        with pytest.raises(Invalid):
+            await gh.comment("o/r", 3, bad)
+    assert not record.exists()
+
+
+@pytest.mark.anyio
+async def test_close_marks_it_completed(gh, record):
+    await gh.close("o/r", 3)
+    assert calls(record)[0]["argv"] == ["issue", "close", "3", "-R", "o/r", "--reason", "completed"]
+
+
+@pytest.mark.anyio
+async def test_no_write_access_is_said_plainly(gh, monkeypatch):
+    scenario(monkeypatch, "no_write")
+    for call in (gh.comment("o/r", 3, "보고"), gh.close("o/r", 3)):
+        with pytest.raises(Unavailable) as e:
+            await call
+        assert e.value.message == NO_WRITE
+    scenario(monkeypatch, "rate_limit")
+    with pytest.raises(Unavailable) as e:
+        await gh.close("o/r", 3)
+    assert e.value.message == NO_RATE
