@@ -18,6 +18,7 @@ import { DESK_COUNT } from "../model/layout";
 import { EmployeePanel } from "./EmployeePanel";
 import { MorningDialog } from "./MorningDialog";
 import { OfficeMap } from "./OfficeMap";
+import { OfficeSwitcher } from "./OfficeSwitcher";
 import { ReportDialog } from "./ReportDialog";
 
 /** The office screen: header, floor map, roster chips, employee drawer and dialogs. */
@@ -78,7 +79,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
       <header className="flex flex-wrap items-center gap-3">
         <Link href="/" className="btn btn-ghost !px-3" aria-label="로비로">←</Link>
         <div className="min-w-0 flex-1">
-          <h1 className="font-display text-2xl" style={{ color: t.accent }}>{office.name}</h1>
+          <OfficeSwitcher office={office} accent={t.accent} />
           <p className="truncate font-mono text-xs text-ink-soft" title={office.workdir}>📁 {office.workdir}</p>
         </div>
         <div className="flex items-center gap-2 text-sm">
