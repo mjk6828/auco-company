@@ -25,30 +25,48 @@ class TaskKind(str, Enum):
     ISSUE = "issue"  # one task of an approved plan (normal work, with tools)
     REPORT = "report"  # the lead puts the plan's results together (normal work, with tools)
     WORKFLOW = "workflow"  # one node of a 🧩 workflow run (normal work, with tools; may carry earlier results)
+    DIVISION_OPEN = "division_open"  # 🏢 the head opens a division meeting (no tools)
+    DIVISION_OPINION = "division_opinion"  # 🏢 another team's lead speaks (no tools)
+    DIVISION_CLOSE = "division_close"  # 🏢 the head proposes the split (no tools, structured answer)
+    DIVISION_REPORT = "division_report"  # 🏢 the head puts the team reports together (no tools)
 
     @property
     def keeps_session(self) -> bool:
         """Runs in (and updates) the employee's work session. Talk and the report don't: what they read is other
         agents' output, which must not stay in anyone's working context. A workflow node may carry earlier
         nodes' results, so it neither continues nor keeps a session either."""
-        return self not in (
-            TaskKind.MEETING_OPEN,
-            TaskKind.MEETING_OPINION,
-            TaskKind.MEETING_CLOSE,
-            TaskKind.REPORT,
-            TaskKind.WORKFLOW,
+        return (
+            self
+            not in (
+                TaskKind.MEETING_OPEN,
+                TaskKind.MEETING_OPINION,
+                TaskKind.MEETING_CLOSE,
+                TaskKind.REPORT,
+                TaskKind.WORKFLOW,
+            )
+            and not self.is_division
         )
 
     @property
     def is_talk(self) -> bool:
         """A meeting turn: talking only, no tools, no session kept."""
-        return self in (TaskKind.MEETING_OPEN, TaskKind.MEETING_OPINION, TaskKind.MEETING_CLOSE)
+        return self in (TaskKind.MEETING_OPEN, TaskKind.MEETING_OPINION, TaskKind.MEETING_CLOSE) or self.is_division
+
+    @property
+    def is_division(self) -> bool:
+        """🏢 a division issue's turn: the head's or a lead's, talking only (other teams' words go in as data)."""
+        return self in (
+            TaskKind.DIVISION_OPEN,
+            TaskKind.DIVISION_OPINION,
+            TaskKind.DIVISION_CLOSE,
+            TaskKind.DIVISION_REPORT,
+        )
 
 
 # 📥 보고함: the lead's final reports (an issue's or a workflow run's end) that ended, written for the owner to read.
 # Other work's results stay in each employee's work log. docs/specs/2026-12-19-final-report.md
 REPORTED_STATUSES = (TaskStatus.DONE, TaskStatus.FAILED)
-REPORT_KINDS = (TaskKind.REPORT,)
+REPORT_KINDS = (TaskKind.REPORT, TaskKind.DIVISION_REPORT)
 
 
 class LogKind(str, Enum):
@@ -86,6 +104,7 @@ class Task:
     issue_step: Optional[int] = None  # meeting turn: which meeting of the issue; planned task: its plan index
     run_id: Optional[int] = None  # a node of a 🧩 workflow run
     node_id: Optional[str] = None  # which node
+    division_issue_id: Optional[int] = None  # 🏢 a turn of this division issue (its step is in issue_step)
     id: Optional[int] = None
     created_at: datetime = field(default_factory=utcnow)
     started_at: Optional[datetime] = None
@@ -103,6 +122,7 @@ class Task:
         issue_step: Optional[int] = None,
         run_id: Optional[int] = None,
         node_id: Optional[str] = None,
+        division_issue_id: Optional[int] = None,
     ) -> Task:
         if not prompt.strip():
             raise Invalid("업무 내용을 입력해 주세요.")
@@ -115,6 +135,7 @@ class Task:
             issue_step=issue_step,
             run_id=run_id,
             node_id=node_id,
+            division_issue_id=division_issue_id,
         )
 
     @property

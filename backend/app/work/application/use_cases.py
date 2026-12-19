@@ -70,6 +70,7 @@ class TaskView:
     run_id: Optional[int] = None
     node_id: Optional[str] = None
     issue_id: Optional[int] = None
+    division_issue_id: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -97,6 +98,7 @@ def task_view(t: Task) -> TaskView:
         run_id=t.run_id,
         node_id=t.node_id,
         issue_id=t.issue_id,
+        division_issue_id=t.division_issue_id,
     )
 
 
@@ -323,7 +325,7 @@ class RunTask:
                 workdir=place.workdir,
                 model=model,
                 permission_mode=member.permission_mode,
-                system_prompt=meeting_brief.system_prompt(member, place.name),
+                system_prompt=meeting_brief.talk_system(task.kind, member, place.name),
                 resume_session=None,
                 talk_only=True,
                 json_schema=schema,

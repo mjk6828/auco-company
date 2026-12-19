@@ -52,6 +52,11 @@ export interface Issue {
   updated_at: string | null;
   /** 🐙 the GitHub issue it was imported from (null: the owner wrote it here). */
   github?: IssueGitHub | null;
+  /** 🏢 a team's share of this division issue (null: an ordinary issue). */
+  parent_id?: number | null;
+  part_index?: number | null;
+  /** 🏢 what the earlier teams reported (their leads' reports: agent text, render as text only). */
+  handoff?: { team: string; text: string }[];
 }
 
 /** 🐙 Where an imported issue came from. `url` is made by the server from the checked repo and number. */

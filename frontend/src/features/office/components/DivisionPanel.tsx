@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { DivisionBoard } from "@/features/divisions";
 import { officeApi } from "../api";
 import { DIVISION_EMOJIS, MAX_BLURB, MAX_DIVISION_NAME, headLabel } from "../model/divisions";
 import type { Division, OfficeSummary } from "../types";
@@ -16,6 +17,7 @@ export function DivisionHeader({
   onChanged: () => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const [board, setBoard] = useState(false);
   const members = offices.filter((o) => o.division_id === division.id);
   const head = headLabel(division, offices);
   return (
@@ -28,10 +30,14 @@ export function DivisionHeader({
         <span className={`rounded-full px-2 py-0.5 text-xs ${head.warn ? "bg-[#fff4d6] text-[#b58300]" : "bg-white text-ink-soft"}`}>
           👑👑 본부장: {head.text}
         </span>
+        <button className="btn btn-primary !px-3 !py-1 text-sm" onClick={() => setBoard(true)} title="여러 팀이 같이 할 일을 올려요">
+          📋 본부 이슈
+        </button>
         <button className="btn btn-ghost !px-3 !py-1 text-sm" onClick={() => setEditing((v) => !v)}>
           {editing ? "닫기" : "✏️ 본부 설정"}
         </button>
       </div>
+      {board && <DivisionBoard division={division} onClose={() => setBoard(false)} />}
       {editing && (
         <DivisionForm
           division={division}

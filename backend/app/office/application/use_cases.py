@@ -6,7 +6,7 @@ from typing import Any, Optional
 from ...shared.domain import Conflict, NotFound
 from ...shared.events import EventBus
 from ..domain.division import MAX_DIVISIONS, Division
-from ..domain.events import OfficeClosed
+from ..domain.events import DivisionRemoved, OfficeClosed
 from ..domain.folders import FolderBrowser, FolderListing
 from ..domain.office import Office, WorkDir
 from ..domain.ports import DivisionRepository, OfficeRepository, StaffDirectory
@@ -186,14 +186,29 @@ class UpdateDivision:
 
 
 class DeleteDivision:
-    """The division goes; its offices stay, ungrouped (nothing of theirs is touched)."""
+    """The division goes; its offices stay, ungrouped (nothing of theirs is touched). Its division issues go
+    with it (main.py: DivisionRemoved)."""
 
-    def __init__(self, divisions: DivisionRepository) -> None:
-        self.divisions = divisions
+    def __init__(self, divisions: DivisionRepository, bus: EventBus) -> None:
+        self.divisions, self.bus = divisions, bus
 
-    def __call__(self, division_id: int) -> None:
+    async def __call__(self, division_id: int) -> None:
         _load_division(self.divisions, division_id)
         self.divisions.delete(division_id)
+        await self.bus.publish(DivisionRemoved(division_id=division_id))
+
+
+class GetDivision:
+    """One division with its offices (for the work context's division issues)."""
+
+    def __init__(self, divisions: DivisionRepository, offices: OfficeRepository) -> None:
+        self.divisions, self.offices = divisions, offices
+
+    def find(self, division_id: int) -> Optional[DivisionView]:
+        division = self.divisions.get(division_id)
+        if division is None:
+            return None
+        return DivisionView(division, _members(self.offices, division_id))
 
 
 class MoveOffice:

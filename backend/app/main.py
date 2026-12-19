@@ -14,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .migrate import upgrade_db
 from .office.application import use_cases as office
-from .office.domain.events import OfficeClosed
+from .office.domain.events import DivisionRemoved, OfficeClosed
 from .office.infrastructure.folders import LocalFolderBrowser
 from .office.infrastructure.repository import SqlDivisionRepository, SqlOfficeRepository
 from .office.infrastructure.staff_directory import StaffDirectoryAdapter
@@ -46,6 +46,7 @@ from .staff.infrastructure.role_writer import ClaudeRoleWriter
 from .staff.infrastructure.skill_library import SkillLibraryAdapter
 from .staff.interface.router import build_roles_router
 from .staff.interface.router import build_router as staff_router
+from .work.application import divisions as division_cases
 from .work.application import github as github_cases
 from .work.application import issues as issue_cases
 from .work.application import schedules as schedule_cases
@@ -53,16 +54,18 @@ from .work.application import use_cases as work
 from .work.application import workflows as workflow_cases
 from .work.application.ask_once import AskOnce
 from .work.application.workflow_draft import DraftWorkflow
-from .work.domain.events import AgentSessionSeen, TaskChanged, TaskFinished, TaskStarted
+from .work.domain.events import AgentSessionSeen, IssueChanged, TaskChanged, TaskFinished, TaskStarted
 from .work.domain.ports import AgentRunner, IssueTracker
 from .work.domain.task import TaskStatus
 from .work.infrastructure.approvals import AsyncioApprovalWaiter, SqlApprovalRepository
 from .work.infrastructure.claude_cli import ClaudeCliRunner
 from .work.infrastructure.directories import (
+    DivisionDirectoryAdapter,
     MemberDirectoryAdapter,
     ToolAllowlistAdapter,
     WorkplaceDirectoryAdapter,
 )
+from .work.infrastructure.division_issues import SqlDivisionIssueRepository
 from .work.infrastructure.github_cli import GitHubCliTracker
 from .work.infrastructure.issues import SqlIssueRepository
 from .work.infrastructure.live import publish_work_to_live
@@ -72,6 +75,8 @@ from .work.infrastructure.scheduler import Ticker
 from .work.infrastructure.skill_shelf import SkillShelfAdapter
 from .work.infrastructure.tokens import InMemoryRunTokens
 from .work.infrastructure.workflows import SqlRunRepository, SqlScheduleRepository, SqlWorkflowRepository
+from .work.interface.divisions import DivisionRoutes
+from .work.interface.divisions import build_router as divisions_router
 from .work.interface.github import build_router as github_router
 from .work.interface.issues import build_router as issues_router
 from .work.interface.mcp import PATH as MCP_PATH
@@ -155,7 +160,8 @@ def create_app(
     list_divisions = office.ListDivisions(division_repo, office_repo)
     create_division = office.CreateDivision(division_repo)
     update_division = office.UpdateDivision(division_repo, office_repo)
-    delete_division = office.DeleteDivision(division_repo)
+    delete_division = office.DeleteDivision(division_repo, bus)
+    get_division = office.GetDivision(division_repo, office_repo)
     move_office = office.MoveOffice(office_repo, division_repo)
     browse_folders = office.BrowseFolders(LocalFolderBrowser())
 
@@ -201,6 +207,35 @@ def create_app(
     advance_issue = issue_cases.AdvanceIssue(*meeting_deps)
     revise_plan, approve_plan = issue_cases.RevisePlan(*meeting_deps), issue_cases.ApprovePlan(*meeting_deps)
     finish_issue = issue_cases.FinishIssue(issue_repo, bus)
+    # 🏢 division issues: each team's share is a normal issue, started with the team's StartIssue
+    division_issue_repo = SqlDivisionIssueRepository(db)
+    division_directory = DivisionDirectoryAdapter(get_division, get_office)
+    division_reader = division_cases.Reader(issue_repo, workplaces)
+    division_deps = (
+        division_issue_repo,
+        issue_repo,
+        task_repo,
+        members,
+        workplaces,
+        division_directory,
+        queue,
+        bus,
+        start_issue,
+    )
+    division_routes = DivisionRoutes(
+        post=division_cases.PostDivisionIssue(division_issue_repo, division_directory, division_reader, bus),
+        list_issues=division_cases.ListDivisionIssues(division_issue_repo, division_directory, division_reader),
+        get=division_cases.GetDivisionIssue(division_issue_repo, division_reader),
+        start=division_cases.StartDivisionIssue(*division_deps),
+        revise=division_cases.ReviseSplit(*division_deps),
+        approve=division_cases.ApproveSplit(*division_deps),
+        decide=division_cases.DecidePart(*division_deps),
+        recollect=division_cases.Recollect(*division_deps),
+        finish=division_cases.FinishDivisionIssue(*division_deps),
+        close=division_cases.CloseDivisionIssue(*division_deps, cancel=cancel, close_team_issue=close_issue),
+    )
+    advance_division = division_cases.AdvanceDivision(*division_deps)
+    clear_division_issues = division_cases.ClearDivisionIssues(division_issue_repo, issue_repo, task_repo, cancel)
     workflow_repo, run_repo, schedule_repo = SqlWorkflowRepository(db), SqlRunRepository(db), SqlScheduleRepository(db)
     create_workflow = workflow_cases.CreateWorkflow(workflow_repo, members, bus, workplaces)
     # its own AskOnce and lock: a role draft and a workflow draft may run at once (two talk-only claude runs at most)
@@ -237,12 +272,20 @@ def create_app(
         clear_office_issues(ev.office_id)  # first: cancellations while the staff leaves must not move issues on
         clear_office_workflows(ev.office_id)  # (nor workflow runs)
         await dismiss_office_staff(ev.office_id)
+        await advance_division.offices_changed()  # 🏢 a team issue of a running division issue may be gone
+
+    async def _division_removed(ev: DivisionRemoved) -> None:
+        await clear_division_issues(ev.division_id)
+
+    async def _issue_changed(ev: IssueChanged) -> None:
+        await advance_division.issue_changed(ev.issue)  # 🏢 a team's share moved: a later team may start
 
     async def _employee_removed(ev: EmployeeRemoved) -> None:
         await clear_employee_work(ev.employee_id)
         await advance_issue.after_leaving(ev.office_id)  # an issue waiting on their (now deleted) queue goes on
         await advance_run.after_leaving(ev.office_id, ev.employee_id)  # their unfinished nodes fail
         await forget_leaver(ev.office_id, ev.employee_id)  # their nodes in saved workflows wait for someone else
+        await advance_division.after_leaving()  # 🏢 a division meeting waiting on their turn stops
 
     async def _task_started(ev: TaskStarted) -> None:
         await track_work.started(ev.employee_id)
@@ -261,8 +304,11 @@ def create_app(
     async def _task_changed(ev: TaskChanged) -> None:
         await advance_issue(ev.task)
         await advance_run(ev.task)
+        await advance_division.task_changed(ev.task)
 
     bus.subscribe(OfficeClosed, _office_closed)
+    bus.subscribe(DivisionRemoved, _division_removed)
+    bus.subscribe(IssueChanged, _issue_changed)
     bus.subscribe(TaskChanged, _task_changed)
     bus.subscribe(EmployeeRemoved, _employee_removed)
     bus.subscribe(TaskStarted, _task_started)
@@ -283,6 +329,7 @@ def create_app(
                 queue.submit(t.employee_id, t.id)  # type: ignore[arg-type]
             for t in advance_run.after_restart():  # likewise: a node that ended unheard moves its run on
                 queue.submit(t.employee_id, t.id)  # type: ignore[arg-type]
+            await advance_division.after_restart()  # 🏢 likewise; running ones start parts whose turn came
             reset_staff()
             async with mcp_server.session_manager.run():
                 ticker.start()  # ⏰ after recovery: a time missed while off is found late and only noted
@@ -350,6 +397,7 @@ def create_app(
             finish_issue,
         )
     )
+    app.include_router(divisions_router(division_routes))
     app.include_router(
         github_router(github_status, list_github, import_github, refresh_github, post_github_report, close_github)
     )

@@ -13,7 +13,11 @@ export type TaskKind =
   | "meeting_close"
   | "issue"
   | "report"
-  | "workflow";
+  | "workflow"
+  | "division_open" // 🏢 the head opens a division meeting (no tools)
+  | "division_opinion"
+  | "division_close"
+  | "division_report"; // 🏢 the head's division report
 
 export interface Task {
   id: number;
@@ -32,6 +36,8 @@ export interface Task {
   node_id: string | null;
   /** 📋 issue work (its plan's tasks, meeting turns, the lead's report). */
   issue_id: number | null;
+  /** 🏢 a division issue's turn (the head's or a lead's). */
+  division_issue_id?: number | null;
 }
 
 export interface TaskEvent {

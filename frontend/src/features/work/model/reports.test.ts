@@ -27,6 +27,8 @@ describe("isReport", () => {
     expect(isReport(task(1, { kind: "order" }))).toBe(false);
     expect(isReport(task(1, { kind: "workflow" }))).toBe(false);
     expect(isReport(task(1, { kind: "meeting_opinion" }))).toBe(false);
+    expect(isReport(task(1, { kind: "division_report", issue_id: null, division_issue_id: 3 }))).toBe(true); // 🏢
+    expect(isReport(task(1, { kind: "division_close" }))).toBe(false);
     expect(isReport(task(1, { status: "running" }))).toBe(false);
     expect(isReport(task(1, { status: "cancelled" }))).toBe(false);
   });
@@ -94,5 +96,11 @@ describe("reportTime", () => {
     const today = reportTime(new Date("2026-12-19T09:30:00").toISOString(), now);
     expect(today).not.toMatch(/월/);
     expect(reportTime(new Date("2026-12-18T09:30:00").toISOString(), now)).toMatch(/^12월 18일 /);
+  });
+});
+
+describe("reportSource for 🏢", () => {
+  it("names a division report", () => {
+    expect(reportSource(task(1, { kind: "division_report", issue_id: null, division_issue_id: 3 }))).toBe("🏢 본부");
   });
 });

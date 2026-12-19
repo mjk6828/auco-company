@@ -17,6 +17,8 @@ from app.shared.infrastructure.db import Database
 TABLES = {
     "office",
     "division",
+    "division_issue",
+    "division_note",
     "employee",
     "task",
     "taskevent",
@@ -30,7 +32,7 @@ TABLES = {
     "workflow_schedule",
     "alembic_version",
 }
-HEAD = "0013"
+HEAD = "0014"
 
 
 def head(db: Database) -> str:
@@ -518,3 +520,19 @@ def test_0013_offices_start_ungrouped_and_divisions_go_away_on_downgrade(tmp_pat
     alembic(db, command.downgrade, "0012")
     assert "division" not in inspect(db.engine).get_table_names()
     assert not {"division_id", "blurb"} & columns(db, "office")
+
+
+def test_0014_issues_are_nobodys_share_and_division_issues_go_away_on_downgrade(tmp_path: Path):
+    db = Database(tmp_path)
+    alembic(db, command.upgrade, "0013")
+    _office_and_staff(db)
+    with db.engine.begin() as c:
+        c.execute(text(_ISSUE.format(gh="", v="")), {"o": 1})
+    alembic(db, command.upgrade, "0014")
+    with db.engine.connect() as c:
+        assert tuple(c.execute(text("select parent_id, part_index, handoff from issue")).one()) == (None, None, "[]")
+    assert "division_issue_id" in columns(db, "task")
+    alembic(db, command.downgrade, "0013")
+    assert not {"division_issue", "division_note"} & set(inspect(db.engine).get_table_names())
+    assert not {"parent_id", "part_index", "handoff"} & columns(db, "issue")
+    assert "division_issue_id" not in columns(db, "task")

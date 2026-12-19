@@ -65,4 +65,4 @@ def test_new_logs_are_pulled_once():
 
 def test_report_box_takes_the_leads_final_reports_that_ended():
     assert set(REPORTED_STATUSES) == {TaskStatus.DONE, TaskStatus.FAILED}
-    assert REPORT_KINDS == (TaskKind.REPORT,)
+    assert REPORT_KINDS == (TaskKind.REPORT, TaskKind.DIVISION_REPORT)  # 🏢 the head's division report too

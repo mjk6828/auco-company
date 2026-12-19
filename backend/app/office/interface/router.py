@@ -141,7 +141,7 @@ def build_router(
         return division_json(update_division(division_id, **changes))
 
     @r.delete("/divisions/{division_id}", status_code=204)
-    def delete_division_(division_id: int) -> None:
-        delete_division(division_id)
+    async def delete_division_(division_id: int) -> None:
+        await delete_division(division_id)
 
     return r

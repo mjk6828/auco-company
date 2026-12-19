@@ -118,6 +118,9 @@ function IssueRow({ issue, lead, onOpen }: { issue: Issue; lead?: Employee; onOp
         <span className={`rounded-full px-2 py-0.5 font-bold ${s.cls}`}>{s.label}</span>
         {lead && <span className="text-ink-soft">👑 {lead.name}</span>}
         {issue.plan && <span className="text-ink-soft">업무 {issue.plan.tasks.length}개</span>}
+        {issue.parent_id != null && (
+          <span className="rounded-full bg-[#e8f8ee] px-2 py-0.5 text-[#2f8a4f]">🏢 본부 몫 {(issue.part_index ?? 0) + 1}</span>
+        )}
         {githubBadge(issue) && (
           <span className="rounded-full bg-[#f1eefa] px-2 py-0.5 text-ink-soft">
             {githubBadge(issue)}
