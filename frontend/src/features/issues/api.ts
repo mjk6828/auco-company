@@ -1,5 +1,5 @@
 import { json, req } from "@/shared/api";
-import type { Issue, IssueDetail, Plan, Priority } from "./types";
+import type { GitHubImport, GitHubItem, GitHubStatus, Issue, IssueDetail, Plan, Priority } from "./types";
 
 export const issuesApi = {
   list: (officeId: number) => req<Issue[]>(`/api/offices/${officeId}/issues`),
@@ -22,4 +22,11 @@ export const issuesApi = {
     req<Issue>(`/api/issues/${id}/plan/approve`, { method: "POST", body: json({ plan_key: planKey }) }),
   finish: (id: number) => req<Issue>(`/api/issues/${id}/done`, { method: "POST" }),
   close: (id: number) => req<Issue>(`/api/issues/${id}/close`, { method: "POST" }),
+  /** 🐙 the office folder's GitHub repository, and whether `gh` can read it. */
+  githubStatus: (officeId: number) => req<GitHubStatus>(`/api/offices/${officeId}/github`),
+  githubIssues: (officeId: number, q: string) =>
+    req<GitHubItem[]>(`/api/offices/${officeId}/github/issues?${new URLSearchParams({ q })}`),
+  githubImport: (officeId: number, numbers: number[]) =>
+    req<GitHubImport>(`/api/offices/${officeId}/github/import`, { method: "POST", body: json({ numbers }) }),
+  githubRefresh: (id: number) => req<Issue>(`/api/issues/${id}/github/refresh`, { method: "POST" }),
 };

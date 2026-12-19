@@ -50,6 +50,44 @@ export interface Issue {
   failure: string | null;
   created_at: string | null;
   updated_at: string | null;
+  /** 🐙 the GitHub issue it was imported from (null: the owner wrote it here). */
+  github?: IssueGitHub | null;
+}
+
+/** 🐙 Where an imported issue came from. `url` is made by the server from the checked repo and number. */
+export interface IssueGitHub {
+  repo: string;
+  number: number;
+  url: string;
+  /** What GitHub said when last read. */
+  state: "open" | "closed" | null;
+  synced_at: string | null;
+}
+
+/** Can this office import GitHub issues (its folder's `origin`, the owner's `gh` login)? */
+export interface GitHubStatus {
+  repo: string | null;
+  ok: boolean;
+  /** Korean, empty when ok. */
+  reason: string;
+}
+
+/** An open GitHub issue to pick from. Title, body, labels and author are written by anyone: text only. */
+export interface GitHubItem {
+  number: number;
+  title: string;
+  /** The first 1000 characters (the import reads it again in full). */
+  body: string;
+  labels: string[];
+  author: string;
+  updated_at: string;
+  url: string;
+  imported_issue_id: number | null;
+}
+
+export interface GitHubImport {
+  created: Issue[];
+  skipped: { number: number; reason: string }[];
 }
 
 export type NoteKind = "open" | "opinion" | "close";
