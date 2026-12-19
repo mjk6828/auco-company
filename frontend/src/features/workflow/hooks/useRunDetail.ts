@@ -3,22 +3,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { WorkLiveMessage } from "@/features/work";
 import { useLive, useLiveStatus } from "@/shared/live";
-import { relayApi } from "../api";
-import type { RelayDetail, RelayLiveMessage } from "../types";
+import { workflowApi } from "../api";
+import type { RunDetail, WorkflowLiveMessage } from "../types";
 
 /**
- * One relay with its step tasks. Keyed by relay id (the caller re-mounts for another relay).
- * Fetched again (once per burst) when the relay or one of its tasks changes.
+ * One run with its node tasks. Keyed by run id (the caller re-mounts for another run).
+ * Fetched again (once per burst) when the run or one of its tasks changes.
  */
-export function useRelayDetail(relayId: number) {
-  const [detail, setDetail] = useState<RelayDetail | null>(null);
+export function useRunDetail(runId: number) {
+  const [detail, setDetail] = useState<RunDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const online = useLiveStatus();
   const seq = useRef(0); // only the latest fetch may set the state
 
   const load = useCallback(() => {
     const mine = ++seq.current;
-    relayApi.detail(relayId).then(
+    workflowApi.run(runId).then(
       (d) => {
         if (mine !== seq.current) return;
         setDetail(d);
@@ -28,7 +28,7 @@ export function useRelayDetail(relayId: number) {
         if (mine === seq.current) setError(err.message);
       },
     );
-  }, [relayId]);
+  }, [runId]);
 
   useEffect(() => {
     if (online) load();
@@ -41,13 +41,8 @@ export function useRelayDetail(relayId: number) {
   }, [load]);
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  useLive<RelayLiveMessage | WorkLiveMessage>((m) => {
-    if (m.type === "relay" && m.relay.id === relayId) {
-      setDetail((d) => (d ? { ...d, relay: m.relay } : d));
-      soon();
-    } else if (m.type === "task" && m.task.relay_id === relayId) {
-      soon();
-    }
+  useLive<WorkflowLiveMessage | WorkLiveMessage>((m) => {
+    if ((m.type === "run" && m.run.id === runId) || (m.type === "task" && m.task.run_id === runId)) soon();
   });
 
   return { detail, error, reload: load };

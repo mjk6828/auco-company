@@ -6,7 +6,7 @@ import { ownerTodos, reportSource, reportTime, reportTitle, useReports } from "@
 import { Modal } from "@/shared/ui";
 
 /**
- * 📥 보고함: the lead's final reports (an issue's or a relay's end), newest first. A report is agent output:
+ * 📥 보고함: the lead's final reports (an issue's or a workflow run's end), newest first. A report is agent output:
  * shown as plain text only. "📒 업무 일지에서 보기" opens the writer's drawer on that task (not after they left).
  */
 export function ReportDialog({

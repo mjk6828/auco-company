@@ -47,7 +47,7 @@ export const PRIORITY: Record<ScriptKind, number> = {
   work: 5,
   report: 4,
   handoff: 4, // the lead hands out a plan's work at the desks
-  pass: 4, // 🔗 a relay step is done: its result goes to the next step's desk (instead of the report box)
+  pass: 4, // 🧩 a workflow node is done: its result goes to the next node's desk (instead of the report box)
   wave: 3,
   chat: 2,
   stroll: 1,
@@ -172,7 +172,7 @@ export function handoffScript(desks: number[]): Script {
   return { kind: "handoff", steps };
 }
 
-/** 🔗 A relay step is done and the next one starts: carry the 📄 to the next person's desk. */
+/** 🧩 A workflow node is done and the next one starts: carry the 📄 to the next person's desk. */
 export function passScript(desk: number): Script {
   const seat = SEAT(desk);
   return {

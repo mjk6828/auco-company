@@ -16,7 +16,7 @@ export function TaskCard({ task, open, onToggle, liveEvents }: { task: Task; ope
   }, [open, all.length]);
 
   const s = TASK_STATUS[task.status];
-  const tag = kindTag(task.kind, task.relay_step);
+  const tag = kindTag(task.kind);
   const active = task.status === "running" || task.status === "queued";
   return (
     <div className="rounded-2xl border-2 border-line bg-white">

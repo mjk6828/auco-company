@@ -1,11 +1,11 @@
-"""📥 보고함: the lead's final reports (an issue's or a relay's end), newest first. Other work stays in the work log."""
+"""📥 보고함: the lead's final reports (an issue's or a workflow run's end), newest first."""
 
 from app.work.domain.ports import AgentEnd, AgentOutcome, AgentRequest
 
 from ..conftest import Api
 from .test_issue_meeting import plan_for, wait_issue
 from .test_issue_plan import approve, planned
-from .test_relay_flow import answer, setup, start, wait_relay
+from .test_workflow_flow import answer, diamond, run, save, setup, wait_run
 
 
 def reports(api: Api, office_id: int, **params: int) -> list[dict]:
@@ -18,8 +18,8 @@ def lead_of(api: Api, office_id: int, name: str = "하나") -> dict:
     return lead
 
 
-def relay_runs(fail: set[str] | None = None):  # type: ignore[no-untyped-def]
-    """Steps as in the relay tests; the final report answers with its first line in the report form."""
+def node_runs(fail: set[str] | None = None):  # type: ignore[no-untyped-def]
+    """Nodes as in the workflow tests; the final report answers with its first line in the report form."""
     step = answer(fail)
 
     def run(r: AgentRequest) -> AgentOutcome:
@@ -50,44 +50,54 @@ def test_the_issue_report_goes_in_and_says_how_it_went(api: Api):
     assert "[완료]" in prompt and "■ 사용자가 할 일" in prompt  # status word is ours: every item ended
 
 
-def test_a_finished_relay_gets_the_leads_final_report(api: Api):
-    api.runner.outcome = relay_runs()
-    office, people = setup(api, 2)
+def test_a_finished_run_gets_the_leads_final_report(api: Api):
+    api.runner.outcome = node_runs()
+    office, people = setup(api)
     lead = lead_of(api, office["id"], "레오")
-    r = start(api, office, people, title="주간 점검")
-    wait_relay(api, r["id"], "done")
-    api.wait(lambda: len(reports(api, office["id"])) == 1, "the relay's final report")
+    wf = save(api, office, diamond(people))
+    r = run(api, wf, 주제="날씨")
+    wait_run(api, r["id"], "done")
+    api.wait(lambda: len(reports(api, office["id"])) == 1, "the run's final report")
     (got,) = reports(api, office["id"])
-    assert (got["kind"], got["employee_id"], got["relay_id"], got["relay_step"]) == (
-        "report",
-        lead["id"],
-        r["id"],
-        None,
-    )
+    assert (got["kind"], got["employee_id"], got["run_id"], got["node_id"]) == ("report", lead["id"], r["id"], None)
     assert got["result"].startswith("[완료] 주간 점검")
-    run = next(x for x in api.runner.requests if "Write the report" in x.prompt)
-    assert '"주간 점검"' in run.prompt and "[완료]" in run.prompt
-    assert '<result kind="what they reported">\n1단계 일 했어요\n</result>' in run.prompt  # results: data blocks
-    assert run.resume_session is None and not run.persist_session and "Bash" in run.disallowed_tools
-    d = api.call("GET", f"/api/relays/{r['id']}")
-    assert d["relay"]["status"] == "done"  # the report does not move the relay
-    assert [t["relay_step"] for t in d["tasks"]] == [0, 1, None]
+    req = next(x for x in api.runner.requests if "Write the report" in x.prompt)
+    assert '"보고서"' in req.prompt and "[완료]" in req.prompt
+    assert '<result kind="what they reported">\n날씨 조사 했어요\n</result>' in req.prompt  # results: data blocks
+    assert "4. 두부 (after 2, 3)" in req.prompt  # the join, after both branches
+    assert req.resume_session is None and not req.persist_session and "Bash" in req.disallowed_tools
+    d = api.call("GET", f"/api/runs/{r['id']}")
+    assert d["run"]["status"] == "done"  # the report does not move the run
+    assert sorted(t["node_id"] or "-" for t in d["tasks"]) == ["-", "a", "b", "c", "d"]
 
 
-def test_no_lead_waiting_or_failed_relays_make_no_report(api: Api):
-    api.runner.outcome = relay_runs(fail={"2단계 일"})
-    office, people = setup(api, 2)
+def test_a_run_finished_by_handing_off_gets_its_report_once(api: Api):
+    api.runner.outcome = node_runs()
+    office, people = setup(api)
     lead_of(api, office["id"], "레오")
-    r = start(api, office, people)
-    wait_relay(api, r["id"], "failed")  # failed: can still run again from that step, so not the end
-    api.runner.outcome = relay_runs()
-    w = start(api, office, people, confirm_each=True)
-    wait_relay(api, w["id"], "waiting")
+    body = diamond(people)
+    body["nodes"][3]["confirm"] = True  # the last node waits for the owner
+    r = run(api, save(api, office, body), 주제="날씨")
+    wait_run(api, r["id"], "waiting")
     assert reports(api, office["id"]) == []
-    api.runner.outcome = relay_runs()
-    other, crew = setup(api, 2)
-    done = start(api, other, crew)
-    wait_relay(api, done["id"], "done")  # an office without a lead
+    api.call("POST", f"/api/runs/{r['id']}/nodes/d/hand-off")
+    api.wait(lambda: len(reports(api, office["id"])) == 1, "the report after the hand-off")
+    assert sum("Write the report" in x.prompt for x in api.runner.requests) == 1
+
+
+def test_no_lead_waiting_or_failed_runs_make_no_report(api: Api):
+    api.runner.outcome = node_runs(fail={"b 일"})
+    office, people = setup(api)
+    lead_of(api, office["id"], "레오")
+    wf = save(api, office, diamond(people))
+    wait_run(api, run(api, wf, 주제="날씨")["id"], "failed")  # failed: can still run again, so not the end
+    api.runner.outcome = node_runs()
+    w = run(api, save(api, office, diamond(people, b=True)), 주제="날씨")
+    wait_run(api, w["id"], "waiting")
+    assert reports(api, office["id"]) == []
+    other, crew = setup(api)
+    done = run(api, save(api, other, diamond(crew)), 주제="날씨")
+    wait_run(api, done["id"], "done")  # an office without a lead
     assert all("Write the report" not in x.prompt for x in api.runner.requests)
 
 
