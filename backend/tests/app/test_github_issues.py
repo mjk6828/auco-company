@@ -17,6 +17,10 @@ def test_status_names_the_repository_or_says_why_not(api: Api, tracker: FakeTrac
     assert tracker.calls[-1] == ("repo_of", str(api.workdir))  # the office folder, nothing from the request
     tracker.status_ok = False
     assert api.call("GET", f"/api/offices/{o['id']}/github")["reason"] == "로그인 안 됨"
+    tracker.down = "이 컴퓨터에서 git을 찾지 못했어요."
+    tracker.repo_down = True
+    assert api.call("GET", f"/api/offices/{o['id']}/github")["reason"] == "이 컴퓨터에서 git을 찾지 못했어요."
+    tracker.down, tracker.repo_down = None, False
     tracker.repo = None
     st = api.call("GET", f"/api/offices/{o['id']}/github")
     assert st["repo"] is None and not st["ok"] and "GitHub 저장소가 아니에요" in st["reason"]
@@ -41,7 +45,8 @@ def test_import_makes_open_board_issues_and_skips_with_reasons(api: Api, tracker
     o = api.office()
     tracker.put(3, "로그인 버그", "재현 방법")
     tracker.put(4, "닫힌 것", state="closed")
-    out = import_(api, o["id"], [3, 3, 4, 99])
+    tracker.put(7, "이상한 상태", state="")
+    out = import_(api, o["id"], [3, 3, 4, 7, 99])
     (made,) = out["created"]
     assert (made["title"], made["body"], made["status"], made["priority"]) == (
         "로그인 버그",
@@ -53,6 +58,7 @@ def test_import_makes_open_board_issues_and_skips_with_reasons(api: Api, tracker
     assert made["github"]["url"] == "https://github.com/o/r/issues/3"
     assert [(s["number"], s["reason"]) for s in out["skipped"]] == [
         (4, "GitHub에서 닫힌 이슈예요."),
+        (7, "GitHub 상태를 알 수 없어요."),
         (99, "GitHub에 그런 이슈가 없어요."),
     ]
     again = import_(api, o["id"], [3])
@@ -70,7 +76,7 @@ def test_import_reads_github_again_and_survives_a_gh_that_cannot_answer(api: Api
     assert out["created"] == [] and out["skipped"] == [{"number": 3, "reason": "GitHub에서 답을 받지 못했어요."}]
     tracker.down = None
     assert ("get", "o/r", 3) in tracker.calls
-    for bad in ([], [0], list(range(1, 12))):
+    for bad in ([], [0], [3, 10**10], list(range(1, 12))):
         import_(api, o["id"], bad, 400)
     tracker.repo = None
     import_(api, o["id"], [3], 409)
@@ -115,3 +121,27 @@ def test_refresh_updates_words_only_before_work_starts(api: Api, tracker: FakeTr
     own = api.call("POST", f"/api/offices/{o['id']}/issues", 201, json={"title": "내 이슈"})
     api.call("POST", f"/api/issues/{own['id']}/github/refresh", 409)
     assert own["github"] is None
+
+
+def test_one_bad_number_never_loses_the_ones_already_made(api: Api, tracker: FakeTracker):
+    o = api.office()
+    tracker.put(3)
+    tracker.put(5)
+    tracker.fail_on = {5: "GitHub에서 답을 받지 못했어요."}
+    out = import_(api, o["id"], [3, 5])
+    assert [i["github"]["number"] for i in out["created"]] == [3]
+    assert out["skipped"] == [{"number": 5, "reason": "GitHub에서 답을 받지 못했어요."}]
+
+
+def test_a_broken_link_row_does_not_break_the_board(api: Api, tracker: FakeTracker, data_dir):  # type: ignore[no-untyped-def]
+    from sqlalchemy import text
+
+    from app.shared.infrastructure.db import Database
+
+    o = api.office()
+    tracker.put(3)
+    import_(api, o["id"], [3])
+    api.call("POST", f"/api/offices/{o['id']}/issues", 201, json={"title": "내 이슈"})
+    with Database(data_dir).engine.begin() as c:
+        c.execute(text("update issue set gh_repo = 'bad name' where gh_number = 3"))
+    assert [i["title"] for i in api.call("GET", f"/api/offices/{o['id']}/issues")] == ["내 이슈"]

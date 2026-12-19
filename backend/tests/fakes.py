@@ -126,6 +126,8 @@ class FakeTracker:
     issues: dict[int, TrackerIssue] = field(default_factory=dict)
     status_ok: bool = True
     down: Optional[str] = None
+    repo_down: bool = False  # `down` applies to finding the repository too (no git)
+    fail_on: dict[int, str] = field(default_factory=dict)  # issue number → Unavailable message on `get`
     calls: list[tuple] = field(default_factory=list)
 
     def put(self, number: int, title: str = "제목", body: str = "본문", state: str = "open") -> None:
@@ -137,6 +139,8 @@ class FakeTracker:
 
     async def repo_of(self, workdir: str) -> Optional[str]:
         self.calls.append(("repo_of", workdir))
+        if self.repo_down:
+            self._check()
         return self.repo
 
     async def status(self) -> TrackerStatus:
@@ -150,4 +154,6 @@ class FakeTracker:
     async def get(self, repo: str, number: int) -> Optional[TrackerIssue]:
         self.calls.append(("get", repo, number))
         self._check()
+        if number in self.fail_on:
+            raise Unavailable(self.fail_on[number])
         return self.issues.get(number)

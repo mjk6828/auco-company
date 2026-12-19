@@ -24,6 +24,13 @@ MAX_SEARCH = 100
 MAX_LIST = 50  # open issues listed to pick from
 
 
+MAX_NUMBER = 10**9
+
+
+def valid_number(n: object) -> bool:
+    return isinstance(n, int) and not isinstance(n, bool) and 1 <= n < MAX_NUMBER
+
+
 def _valid_repo(repo: str) -> bool:
     owner, _, name = repo.partition("/")
     return bool(_REPO.match(repo)) and owner not in (".", "..") and name not in (".", "..")
@@ -53,7 +60,7 @@ class GitHubLink:
             object.__setattr__(self, "repo", self.repo.lower())  # GitHub names ignore case
         if not isinstance(self.repo, str) or not _valid_repo(self.repo):
             raise Invalid("GitHub 저장소 이름이 올바르지 않아요.")
-        if isinstance(self.number, bool) or not isinstance(self.number, int) or not 1 <= self.number < 10**9:
+        if not valid_number(self.number):
             raise Invalid("GitHub 이슈 번호가 올바르지 않아요.")
 
     @property
@@ -79,13 +86,13 @@ class TrackerIssue:
     updated_at: str = ""
 
 
-_SCOPE = re.compile(r"^-?(repo|org|user|owner):", re.IGNORECASE)
+_SCOPE = re.compile(r"(repo|org|user|owner):", re.IGNORECASE)  # anywhere in a word: "(repo:x" too
 
 
 def search_text(q: str) -> str:
     """The owner's search words for `gh issue list --search`: one line, visible characters, short, and never a
     qualifier that would list another repository's issues under this one's name."""
-    words = [w for w in visible_text(q).split() if not _SCOPE.match(w)]
+    words = [w for w in visible_text(q).split() if not _SCOPE.search(w)]
     return " ".join(words)[:MAX_SEARCH]
 
 
@@ -93,7 +100,7 @@ def import_numbers(numbers: list[int]) -> list[int]:
     """The issues the owner picked: distinct, at most MAX_IMPORT."""
     out: list[int] = []
     for n in numbers:
-        if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+        if not valid_number(n):
             raise Invalid("GitHub 이슈 번호가 올바르지 않아요.")
         if n not in out:
             out.append(n)

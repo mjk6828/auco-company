@@ -50,7 +50,7 @@ def test_a_link_is_checked_and_makes_its_own_url():
 
 def test_picked_numbers_are_distinct_and_few():
     assert import_numbers([3, 1, 3]) == [3, 1]
-    for bad in ([], [0], [True], list(range(1, 12))):
+    for bad in ([], [0], [True], [10**9], list(range(1, 12))):
         with pytest.raises(Invalid):
             import_numbers(bad)  # type: ignore[arg-type]
 
@@ -59,6 +59,7 @@ def test_search_words_are_one_short_visible_line():
     assert search_text("  로그인\n버그\u202e  ") == "로그인 버그"
     assert len(search_text("가" * 500)) == 100
     assert search_text("버그 repo:other/x ORG:a -user:b owner:c label:bug") == "버그 label:bug"
+    assert search_text('(repo:o/x OR "org:y" 로그인') == "OR 로그인"
     assert GitHubLink("D-Slave/Shop", 1) == GitHubLink("d-slave/shop", 1)
 
 

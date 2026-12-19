@@ -12,7 +12,7 @@ from sqlalchemy import Index
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Field, SQLModel, col, delete, select
 
-from ...shared.domain import Conflict, utcnow
+from ...shared.domain import Conflict, DomainError, utcnow
 from ...shared.infrastructure.db import Database
 from ..domain.github import GitHubLink
 from ..domain.issue import Issue, IssueStatus, MeetingNote, NoteKind, Plan, PlanItem, Priority
@@ -121,7 +121,7 @@ def _readable(rows: Sequence[IssueRow]) -> list[Issue]:
     for r in rows:
         try:
             out.append(_issue(r))
-        except ValueError:
+        except (ValueError, DomainError):  # DomainError: a hand-edited GitHub link that no longer checks out
             log.warning("issue %s has an unreadable row: skipped", r.id)
     return out
 

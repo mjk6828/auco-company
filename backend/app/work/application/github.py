@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
-from ...shared.domain import Conflict, NotFound, Unavailable
+from ...shared.domain import Conflict, DomainError, NotFound, Unavailable
 from ...shared.events import EventBus
 from ..domain.events import IssueChanged
 from ..domain.github import MAX_LIST, GitHubLink, import_numbers
@@ -81,7 +81,7 @@ class GetGitHubStatus:
     async def __call__(self, office_id: int) -> GitHubStatusView:
         try:
             repo = await self.repo.find(office_id)
-        except Conflict as e:
+        except (Conflict, Unavailable) as e:  # no folder, no git: say why, that is what this asks
             return GitHubStatusView(None, False, e.message)
         if repo is None:
             return GitHubStatusView(None, False, NO_REPO)
@@ -122,6 +122,7 @@ class ImportGitHubIssues:
         self, issues: IssueRepository, workplaces: WorkplaceDirectory, tracker: IssueTracker, bus: EventBus
     ) -> None:
         self.issues, self.repo, self.tracker, self.bus = issues, _Repo(workplaces, tracker), tracker, bus
+        self.workplaces = workplaces
 
     async def __call__(self, office_id: int, numbers: list[int]) -> ImportView:
         picked = import_numbers(numbers)
@@ -132,17 +133,22 @@ class ImportGitHubIssues:
             if number in self.issues.github_numbers(office_id, repo):
                 skipped.append(SkippedView(number, "이미 가져왔어요."))
                 continue
-            try:
+            try:  # one number's trouble never loses what was already made (or its board update)
                 item = await self.tracker.get(repo, number)
-            except Unavailable as e:
+            except DomainError as e:
                 skipped.append(SkippedView(number, e.message))
                 continue
             if item is None:
                 skipped.append(SkippedView(number, "GitHub에 그런 이슈가 없어요."))
                 continue
             if item.state != "open":
-                skipped.append(SkippedView(number, "GitHub에서 닫힌 이슈예요."))
+                closed = item.state == "closed"
+                skipped.append(
+                    SkippedView(number, "GitHub에서 닫힌 이슈예요." if closed else "GitHub 상태를 알 수 없어요.")
+                )
                 continue
+            if self.workplaces.find(office_id) is None:  # the office was closed while GitHub answered
+                break
             try:
                 created.append(self.issues.add(Issue.import_github(office_id, GitHubLink(repo, number), item)))
             except Conflict as e:  # imported by another request meanwhile
