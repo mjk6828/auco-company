@@ -152,8 +152,9 @@ def create_app(
     assign_routine = work.AssignRoutine(task_repo, members, queue, bus)
     start_office_routines = work.StartOfficeRoutines(task_repo, members, workplaces, queue, bus)
     cancel = work.CancelTask(task_repo, runner, bus)
-    list_tasks, list_logs, check_agent = (
+    list_tasks, list_reports, list_logs, check_agent = (
         work.ListTasks(task_repo),
+        work.ListReports(task_repo),
         work.ListTaskLogs(task_repo),
         work.CheckAgent(runner),
     )
@@ -268,6 +269,7 @@ def create_app(
             start_office_routines,
             cancel,
             list_tasks,
+            list_reports,
             list_logs,
             check_agent,
             list_approvals,

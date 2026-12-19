@@ -7,6 +7,7 @@ export const workApi = {
     req<Task>(`/api/employees/${employeeId}/tasks`, { method: "POST", body: json({ prompt, fresh_session }) }),
   runRoutine: (employeeId: number) => req<Task>(`/api/employees/${employeeId}/routine`, { method: "POST" }),
   startOfficeRoutines: (officeId: number) => req<MorningResult>(`/api/offices/${officeId}/routine`, { method: "POST" }),
+  reports: (officeId: number, limit = 30) => req<Task[]>(`/api/offices/${officeId}/reports?limit=${limit}`),
   events: (taskId: number) => req<TaskEvent[]>(`/api/tasks/${taskId}/events`),
   cancel: (taskId: number) => req<{ ok: boolean }>(`/api/tasks/${taskId}/cancel`, { method: "POST" }),
   approvals: (officeId: number) => req<Approval[]>(`/api/offices/${officeId}/approvals`),

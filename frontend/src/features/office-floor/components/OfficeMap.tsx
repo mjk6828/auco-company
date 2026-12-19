@@ -144,18 +144,21 @@ function Desk({ x, y, on, owner, accent }: { x: number; y: number; on: boolean; 
   );
 }
 
-/** 📥 where employees drop their reports when a task ends (decoration: nothing to click). */
-function ReportBox() {
+/** 📥 where employees drop their reports when a task ends: opens the report box. */
+function ReportBox({ onOpen }: { onOpen?: () => void }) {
   return (
-    <div
-      className="absolute flex flex-col items-center"
+    <button
+      type="button"
+      className="absolute flex flex-col items-center transition hover:-translate-y-0.5"
       style={{ left: REPORT_BOX.x - 22, top: REPORT_BOX.y - 40, width: 44, zIndex: REPORT_BOX.y }}
-      aria-hidden
+      onClick={onOpen}
+      aria-label="보고함 열기"
+      title="보고함: 직원들이 끝낸 일의 보고"
     >
       <div className="h-[6px] w-8 rounded-t-md bg-[#5c5670]" />
       <div className="flex h-[30px] w-11 items-center justify-center rounded-lg bg-[#ffcf8a] text-base shadow-[0_3px_0_#e8a95c]">📥</div>
       <div className="mt-0.5 rounded bg-white/80 px-1 text-[9px] leading-3 text-[#a98058]">보고함</div>
-    </div>
+    </button>
   );
 }
 
@@ -243,6 +246,7 @@ export function OfficeMap({
   issues = [],
   waitingIssues = 0,
   onBoard,
+  onReports,
   selectedId,
   onSelect,
 }: {
@@ -259,6 +263,8 @@ export function OfficeMap({
   /** Issues waiting for the owner (badge on the 📌 board). */
   waitingIssues?: number;
   onBoard?: () => void;
+  /** 📥 보고함 clicked */
+  onReports?: () => void;
   selectedId: number | null;
   onSelect: (id: number | null) => void;
 }) {
@@ -322,7 +328,7 @@ export function OfficeMap({
           ))}
           <MeetingRoom active={meeting} />
           <Lounge />
-          <ReportBox />
+          <ReportBox onOpen={onReports} />
           <IssueBoardPin waiting={waitingIssues} onOpen={onBoard} />
           {/* people */}
           {cast.map((a) => (

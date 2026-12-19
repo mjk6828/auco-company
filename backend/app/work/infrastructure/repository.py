@@ -7,7 +7,7 @@ from sqlmodel import Field, Session, SQLModel, col, delete, select
 
 from ...shared.domain import utcnow
 from ...shared.infrastructure.db import Database
-from ..domain.task import LogEntry, LogKind, Task, TaskKind, TaskStatus
+from ..domain.task import REPORTED_STATUSES, TALK_KINDS, LogEntry, LogKind, Task, TaskKind, TaskStatus
 
 
 class TaskRow(SQLModel, table=True):
@@ -133,6 +133,20 @@ class SqlTaskRepository:
     def list_by_relay(self, relay_id: int) -> list[Task]:
         with self.db.session() as s:
             q = select(TaskRow).where(TaskRow.relay_id == relay_id).order_by(col(TaskRow.id))
+            return [_task(r) for r in s.exec(q).all()]
+
+    def list_reports(self, office_id: int, limit: int) -> list[Task]:
+        with self.db.session() as s:
+            q = (
+                select(TaskRow)
+                .where(
+                    TaskRow.office_id == office_id,
+                    col(TaskRow.status).in_([x.value for x in REPORTED_STATUSES]),
+                    col(TaskRow.kind).not_in([k.value for k in TALK_KINDS]),
+                )
+                .order_by(col(TaskRow.id).desc())
+                .limit(limit)
+            )
             return [_task(r) for r in s.exec(q).all()]
 
     def list_by_status(self, status: TaskStatus) -> list[Task]:
