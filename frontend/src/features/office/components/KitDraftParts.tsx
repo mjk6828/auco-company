@@ -12,6 +12,7 @@ import {
   MAX_ROLE_TITLE,
   MAX_TITLE,
   idleRoles,
+  roleTitle,
   recipeBlanks,
   scheduleLabel,
   setGuide,
@@ -75,7 +76,7 @@ export function DraftTeam({
                     className="input"
                     value={r.role}
                     maxLength={MAX_ROLE_TITLE}
-                    onChange={(e) => onChange(setRole(doc, r.key, { role: e.target.value }))}
+                    onChange={(e) => onChange(setRole(doc, r.key, { role: roleTitle(e.target.value) }))}
                   />
                 </div>
               </div>

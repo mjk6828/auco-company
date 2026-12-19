@@ -371,6 +371,8 @@ def _schedule(raw: Any) -> Optional[tuple[list[int], str]]:
         return None
     days = sorted({d for d in raw["days"] if type(d) is int and 0 <= d <= 6})
     at = raw.get("at") if isinstance(raw.get("at"), str) and _AT.fullmatch(raw["at"]) else "09:00"
+    hour, minute = int(at[:2]), int(at[3:]) // 5 * 5  # a schedule runs on 5-minute steps
+    at = f"{hour:02d}:{minute:02d}"
     return (days, at) if days else None
 
 

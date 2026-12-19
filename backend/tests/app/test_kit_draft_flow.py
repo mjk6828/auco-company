@@ -238,3 +238,8 @@ def test_a_blank_named_again_and_again_counts_once():
     answer["recipe"]["nodes"][1]["prompt"] = "{이름} 폴더, {이름} 브랜치, {이름} 커밋, { 주제 }"
     [recipe] = kit_draft.read(json.dumps(answer), ACCESS).kit.recipes
     assert list(recipe.fields) == ["주제"]
+
+
+def test_a_suggested_time_falls_on_the_schedules_five_minute_steps():
+    d = kit_draft.read(json.dumps(good(schedule={"days": [0, 0, 4], "at": "07:08"})), ACCESS)
+    assert d.schedule == ([0, 4], "07:05")

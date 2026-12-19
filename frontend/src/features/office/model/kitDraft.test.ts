@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { KitDoc } from "../types";
 import {
   docToInstall,
+  draftProblem,
+  roleTitle,
   goalProblem,
   idleRoles,
   recipeBlanks,
@@ -107,5 +109,26 @@ describe("schedule", () => {
   });
   it("sends exactly the blanks now", () => {
     expect(scheduleInputs(["주제"], { 주제: " 봄 ", 옛칸: "x" })).toEqual({ 주제: "봄" });
+  });
+});
+
+describe("what the staff and work rules would refuse", () => {
+  it("keeps role titles short and without quotes", () => {
+    const title = roleTitle('"아주" 긴 `직무` 이름이 스무 글자를 훌쩍 넘어요');
+    expect(title.startsWith("아주 긴 직무 이름이")).toBe(true);
+    expect(title.length).toBe(20);
+    expect(title).not.toMatch(/['"`]/);
+  });
+  it("names the first empty thing to write", () => {
+    const doc: KitDoc = {
+      id: "draft", icon: "✨", name: "팀", goal: "", brief: "", theme: "mint", own_folder: false,
+      roles: [{ key: "a", name: "도토리", role: "", emoji: "", persona: "", model: "sonnet", access: "research", look: { skin: "#FFD9B8", hair: "#5B3A29", hair_style: 0, shirt: "#7CC6FE" } }],
+      recipes: [{ title: "레시피", about: "", fields: {}, nodes: [{ id: "n1", role: "a", prompt: "일", confirm: false, x: 0, y: 0 }], edges: [], deliverable: null }],
+    };
+    expect(draftProblem(doc)).toBe("도토리의 직무를 적어 주세요.");
+    doc.roles[0].role = "조사원";
+    expect(draftProblem(doc)).toBeNull();
+    doc.recipes[0].nodes[0].prompt = " ";
+    expect(draftProblem(doc)).toBe("비어 있는 단계 지시가 있어요.");
   });
 });

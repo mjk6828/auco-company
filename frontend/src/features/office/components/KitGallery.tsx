@@ -7,7 +7,7 @@ import { Modal } from "@/shared/ui";
 import { officeApi } from "../api";
 import { useAccess } from "../hooks/useAccess";
 import { useKits } from "../hooks/useKits";
-import { docToInstall, recipeBlanks, scheduleInputs, scheduleInputsProblem } from "../model/kitDraft";
+import { docToInstall, draftProblem, recipeBlanks, scheduleInputs, scheduleInputsProblem } from "../model/kitDraft";
 import { MAX_BRIEF, kitSummary, suggestedFolder } from "../model/kits";
 import type { AccessKit, Kit, KitDoc, KitDraft, KitMade } from "../types";
 import { DraftRecipe, DraftSchedule, DraftTeam } from "./KitDraftParts";
@@ -91,7 +91,7 @@ export function KitPreviewDialog({
   const plan = draft?.schedule ?? null;
   const planBlanks = doc && doc.recipes[0] ? recipeBlanks(doc.recipes[0]) : [];
   const planProblem = plan && planOn ? scheduleInputsProblem(planBlanks, inputs) : null;
-  const blocked = missingFolder ? "폴더를 먼저 골라 주세요" : planProblem;
+  const blocked = missingFolder ? "폴더를 먼저 골라 주세요" : ((doc && draftProblem(doc)) ?? planProblem);
 
   async function make(e: React.FormEvent) {
     e.preventDefault();

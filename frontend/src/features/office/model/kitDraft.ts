@@ -4,7 +4,7 @@ import type { KitDoc, KitDocNode, KitDocRecipe, KitDocRole } from "../types";
 /** Limits checked again by the backend (kit/domain/kit_draft.py, staff, work/domain/workflow.py). */
 export const MAX_GOAL = 300;
 export const MAX_ROLE_NAME = 30;
-export const MAX_ROLE_TITLE = 30;
+export const MAX_ROLE_TITLE = 20; // the staff domain's role name: 20, no quotes
 export const MAX_PERSONA = 1500;
 export const MAX_PROMPT = 2500;
 export const MAX_TITLE = 40;
@@ -14,6 +14,24 @@ export const MAX_EXAMPLE = 100;
 export const MAX_INPUT = MAX_BLANK_VALUE;
 /** The models a draft may pick (the backend's draft check). */
 export const DRAFT_MODELS = ["haiku", "sonnet"];
+
+/** A role title as the staff domain takes it: quotes would be refused at 만들기, so they never get in. */
+export function roleTitle(text: string): string {
+  return text.replace(/['"`]/g, "").slice(0, MAX_ROLE_TITLE);
+}
+
+/** What has to be written before 만들기 (null: nothing): an empty name, title or step would be refused. */
+export function draftProblem(doc: KitDoc): string | null {
+  for (const r of doc.roles) {
+    if (!r.name.trim()) return "직원 이름을 모두 적어 주세요.";
+    if (!r.role.trim()) return `${r.name}의 직무를 적어 주세요.`;
+  }
+  for (const recipe of doc.recipes) {
+    if (!recipe.title.trim()) return "레시피 이름을 적어 주세요.";
+    if (recipe.nodes.some((n) => !n.prompt.trim())) return "비어 있는 단계 지시가 있어요.";
+  }
+  return null;
+}
 
 /** Wishes to click on in the ✨ window. */
 export const EXAMPLE_WISHES = [
