@@ -43,6 +43,7 @@
 - 사무실 작업 폴더에서 `git -C <workdir> remote get-url origin`으로 주소를 읽는다.
 - `github.com`의 `owner/name`만 받는다.
   - `https://github.com/o/r(.git)`과 `git@github.com:o/r(.git)` 두 형식을 받는다.
+  - https 주소에 토큰이나 아이디가 붙어 있어도(`https://<토큰>@github.com/o/r`) `owner/name`만 읽는다. 토큰은 읽지도, 저장하지도, 보이지도 않는다(2026-12-19, 사용자 결정: 토큰이 든 주소도 그대로 쓰기).
   - 이름은 `^[A-Za-z0-9_.-]{1,100}$`로 검사한다.
 - 그 밖의 주소이거나 `origin`이 없으면 "이 사무실 폴더는 GitHub 저장소가 아니에요"라고 알린다.
 - 저장소 이름은 우리가 검사한 값만 `gh`에 `-R owner/name`으로 넘긴다. 사용자나 에이전트가 쓴 글로 정하지 않는다.
