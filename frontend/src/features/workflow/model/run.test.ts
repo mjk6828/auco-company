@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Task } from "@/features/work";
 import type { WorkflowRun } from "../types";
-import { canCancel, canHandOff, finalReport, needsOwner, newer, nodeTasks, runPasses } from "./run";
+import { canCancel, canHandOff, finalReport, isRunning, needsOwner, newer, nodeTasks, progressOf, runPasses } from "./run";
 
 function run(states: Record<string, WorkflowRun["states"][string]>, status: WorkflowRun["status"] = "running", version = 1): WorkflowRun {
   const node = (id: string, who: number) => ({ id, employee_id: who, prompt: id, confirm: false, x: 0, y: 0 });
@@ -73,5 +73,22 @@ describe("run", () => {
     expect(runPasses(seen, run({ a: "done", b: "done", c: "running", d: "pending" }, "cancelled"))).toEqual([]);
     const late = new Map<number, Record<string, string>>();
     expect(runPasses(late, run({ a: "done", b: "running", c: "running", d: "pending" }))).toEqual([]);
+  });
+
+  it("🏃 running: only flowing runs; progress counts finished nodes, who works now and ✋ checks", () => {
+    expect(isRunning(run({ a: "running" }))).toBe(true);
+    expect(isRunning(run({ a: "waiting" }, "waiting"))).toBe(false);
+    expect(isRunning(run({ a: "failed" }, "failed"))).toBe(false);
+    expect(progressOf(run({ a: "done", b: "running", c: "waiting", d: "pending" }))).toEqual({
+      done: 1,
+      total: 4,
+      working: [2],
+      waiting: 1,
+    });
+    const same = run({ a: "done", b: "running", c: "running", d: "pending" });
+    same.nodes[2] = { ...same.nodes[2], employee_id: 2 };
+    expect(progressOf(same).working).toEqual([2]);
+    same.nodes[1] = { ...same.nodes[1], employee_id: null };
+    expect(progressOf(same).working).toEqual([2]);
   });
 });

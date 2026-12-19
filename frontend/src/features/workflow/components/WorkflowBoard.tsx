@@ -6,7 +6,7 @@ import { Avatar, type Employee } from "@/features/staff";
 import { workflowApi } from "../api";
 import { useSchedules } from "../hooks/useSchedules";
 import { draftOf, problems } from "../model/graph";
-import { RUN_STATUS, needsOwner } from "../model/run";
+import { RUN_STATUS, isRunning, needsOwner, progressOf } from "../model/run";
 import { daysLabel, missingBlanks, nextOf, schedulesOf, whenLabel } from "../model/schedule";
 import type { Schedule, Workflow, WorkflowRun } from "../types";
 import { RunDialog } from "./RunDialog";
@@ -43,6 +43,7 @@ export function WorkflowBoard({
   const { schedules, error: scheduleError } = useSchedules(officeId);
   const [started, setStarted] = useState<WorkflowRun | null>(null);
   const asking = runs.filter(needsOwner).slice(0, MAX_ASKING);
+  const flowing = runs.filter(isRunning);
 
   return (
     <aside className="drawer-in card flex h-full flex-col overflow-hidden">
@@ -67,6 +68,14 @@ export function WorkflowBoard({
               실행 보기
             </Link>
           </p>
+        )}
+        {flowing.length > 0 && (
+          <section className="space-y-1 pb-1" aria-label="지금 도는 실행">
+            <h3 className="font-display text-sm text-[#2f7fc1]">🏃 지금 도는 실행 {flowing.length}</h3>
+            {flowing.map((r) => (
+              <FlowingRun key={r.id} run={r} employees={employees} href={`${screen}?run=${r.id}`} />
+            ))}
+          </section>
         )}
         {loaded && workflows.length === 0 && (
           <div className="rounded-2xl bg-cream p-4 text-center text-sm text-ink-soft">
@@ -109,6 +118,43 @@ export function WorkflowBoard({
         )}
       </div>
     </aside>
+  );
+}
+
+/** One 🏃 run in "지금 도는 실행": how far it got, who is working on it now, when it started. */
+function FlowingRun({ run: r, employees, href }: { run: WorkflowRun; employees: Employee[]; href: string }) {
+  const p = progressOf(r);
+  const faces = p.working
+    .map((id) => employees.find((e) => e.id === id))
+    .filter((e): e is Employee => e !== undefined);
+  return (
+    <Link
+      href={href}
+      className="flex items-center gap-2 rounded-2xl border-2 border-[#cfe5fb] bg-[#f3f9ff] px-3 py-2 text-sm hover:bg-[#e3f1ff]"
+      title="실행 보기"
+    >
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-display">
+          {r.schedule_id !== null && "⏰ "}
+          {r.title}
+        </span>
+        <span className="block text-[11px] text-ink-soft">
+          {whenLabel(r.created_at)} 시작 · 노드 {p.done}/{p.total} 끝
+          {p.waiting > 0 && ` · ✋ ${p.waiting}곳 확인 기다림`}
+        </span>
+      </span>
+      {faces.length > 0 && <span className="sr-only">일하는 중: {faces.map((e) => e.name).join(", ")}</span>}
+      <span className="flex -space-x-2" aria-hidden>
+        {faces.slice(0, MAX_FACES).map((e) => (
+          <span key={e.id} className="rounded-full bg-white ring-2 ring-[#f3f9ff]" title={`${e.name} 일하는 중`}>
+            <Avatar {...e} size={22} typing />
+          </span>
+        ))}
+        {faces.length > MAX_FACES && (
+          <span className="flex h-6 items-center rounded-full bg-white px-1.5 text-[10px] text-ink-soft">외 {faces.length - MAX_FACES}</span>
+        )}
+      </span>
+    </Link>
   );
 }
 

@@ -7,7 +7,7 @@ import { Avatar, EmployeeDialog } from "@/features/staff";
 import { IssueBoard, needsOwner, useIssues } from "@/features/issues";
 import { SkillLibrary } from "@/features/skill";
 import { useApprovals } from "@/features/work";
-import { WorkflowBoard, runNeedsOwner, useRuns, useWorkflows } from "@/features/workflow";
+import { WorkflowBoard, runIsRunning, runNeedsOwner, useRuns, useWorkflows } from "@/features/workflow";
 import { useBubbles } from "../hooks/useBubbles";
 import { useLessMotion } from "../hooks/useLessMotion";
 import { useOfficeRoster } from "../hooks/useOfficeRoster";
@@ -66,6 +66,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
   const asking = firstAskByEmployee(approvals, employees);
   const waitingIssues = issues.filter(needsOwner).length;
   const waitingRuns = runs.filter(runNeedsOwner).length;
+  const flowingRuns = runs.filter(runIsRunning).length;
   const side = current || panel;
 
   return (
@@ -116,7 +117,9 @@ export function OfficeView({ officeId }: { officeId: number }) {
           📌 이슈{waitingIssues > 0 && <span className="ml-1 rounded-full bg-[#ff7a59] px-1.5 text-xs text-white">확인 {waitingIssues}</span>}
         </button>
         <button className="btn btn-ghost" onClick={openWorkflows} title="워크플로우 목록: 바로 실행하고 예약을 확인해요">
-          🧩 워크플로우{waitingRuns > 0 && <span className="ml-1 rounded-full bg-[#ff7a59] px-1.5 text-xs text-white">확인 {waitingRuns}</span>}
+          🧩 워크플로우
+          {flowingRuns > 0 && <span className="ml-1 rounded-full bg-[#3d8fd6] px-1.5 text-xs text-white">🏃 {flowingRuns}</span>}
+          {waitingRuns > 0 && <span className="ml-1 rounded-full bg-[#ff7a59] px-1.5 text-xs text-white">확인 {waitingRuns}</span>}
         </button>
         <button className="btn btn-ghost" onClick={() => setDialog("morning")} disabled={employees.length === 0} title="쉬고 있는 직원 모두 기본 업무 시작">
           ☀️ 모두 출근
@@ -140,6 +143,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
             onBoard={openBoard}
             workflowCount={flows.workflows.length}
             waitingRuns={waitingRuns}
+            flowingRuns={flowingRuns}
             onWorkflows={openWorkflows}
             onReports={() => setDialog("reports")}
             selectedId={selected}
