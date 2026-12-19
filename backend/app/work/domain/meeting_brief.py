@@ -193,13 +193,6 @@ def turn_settings(kind: TaskKind, member: Member) -> tuple[str, Optional[str]]:
 
 # ---------- the lead's report (a normal work run, with the lead's usual tools and permissions) ----------
 
-_STATE_WORD = {
-    "done": "끝남",
-    "failed": "실패",
-    "skipped": "못 함(앞 업무가 안 끝났거나 담당자가 없음)",
-}
-
-
 # The owner reads the report in the 📥 보고함 as plain text: a fixed, plain-text form (see
 # docs/specs/2026-12-19-final-report.md). The status word is ours, never the model's judgement.
 REPORT_STATUS_WORDS = ("완료", "일부 완료", "실패")

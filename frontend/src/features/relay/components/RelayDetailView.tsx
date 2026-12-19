@@ -107,7 +107,7 @@ function Detail({
         })}
       </ol>
 
-      <FinalReport relay={relay} report={finalReport(tasks, relay.id)} name={name} />
+      <FinalReport relay={relay} report={finalReport(tasks, relay.id)} name={name} hasLead={employees.some((e) => e.is_lead)} />
 
       {(error || loadError) && <p className="text-sm text-red-500" role="alert">{error ?? loadError}</p>}
 
@@ -146,9 +146,20 @@ function Detail({
 }
 
 /** 📝 the lead's final report once every step ended (agent output: plain text only). */
-function FinalReport({ relay, report, name }: { relay: Relay; report: Task | undefined; name: (id: number) => string }) {
+function FinalReport({
+  relay,
+  report,
+  name,
+  hasLead,
+}: {
+  relay: Relay;
+  report: Task | undefined;
+  name: (id: number) => string;
+  hasLead: boolean;
+}) {
+  // with a lead the report task may just not have arrived yet (the relay's own message comes first): say nothing
   if (!report)
-    return relay.status === "done" ? (
+    return relay.status === "done" && !hasLead ? (
       <p className="rounded-2xl bg-cream p-3 text-xs text-ink-soft">📝 최종 보고가 없어요. 끝날 때 👑 팀장이 있으면 팀장이 최종 보고를 써요.</p>
     ) : null;
   if (report.status === "queued" || report.status === "running")
