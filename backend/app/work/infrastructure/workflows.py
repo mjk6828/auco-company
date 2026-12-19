@@ -12,6 +12,7 @@ from sqlmodel import Field, SQLModel, col, delete, select, update
 
 from ...shared.domain import utcnow
 from ...shared.infrastructure.db import Database
+from ..domain.schedule import Schedule
 from ..domain.workflow import Edge, Node, Workflow
 from ..domain.workflow_run import NodeState, RunStatus, WorkflowRun
 
@@ -44,6 +45,26 @@ class WorkflowRunRow(SQLModel, table=True):
     states: str = "{}"  # JSON {node id: state}
     status: str = Field(default="running", index=True)
     failure: Optional[str] = None
+    schedule_id: Optional[int] = None
+    version: int = 1
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class ScheduleRow(SQLModel, table=True):
+    __tablename__ = "workflow_schedule"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    office_id: int = Field(index=True)
+    workflow_id: int = Field(index=True)
+    days: str = "[]"  # JSON list of weekdays, 0 = Monday
+    at: str  # "HH:MM", local time
+    inputs: str = "{}"  # JSON {blank name: value}
+    enabled: bool = True
+    next_at: Optional[datetime] = Field(default=None, index=True)
+    last_at: Optional[datetime] = None
+    last_run_id: Optional[int] = None
+    last_note: Optional[str] = None
     version: int = 1
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
@@ -125,13 +146,39 @@ def _run(r: WorkflowRunRow) -> WorkflowRun:
         states=states,
         status=RunStatus(r.status),
         failure=r.failure,
+        schedule_id=r.schedule_id,
         version=r.version,
         created_at=r.created_at,
         updated_at=r.updated_at,
     )
 
 
-Row = TypeVar("Row", WorkflowRow, WorkflowRunRow)
+def _schedule(r: ScheduleRow) -> Schedule:
+    days = json.loads(r.days)
+    inputs = json.loads(r.inputs)
+    if not isinstance(days, list) or not days or any(not isinstance(d, int) or not 0 <= d <= 6 for d in days):
+        raise ValueError("days")
+    if not isinstance(inputs, dict):
+        raise ValueError("inputs")
+    return Schedule(
+        id=r.id,
+        office_id=r.office_id,
+        workflow_id=r.workflow_id,
+        days=frozenset(days),
+        at=r.at,
+        inputs={str(k): str(v) for k, v in inputs.items()},
+        enabled=r.enabled,
+        next_at=r.next_at,
+        last_at=r.last_at,
+        last_run_id=r.last_run_id,
+        last_note=r.last_note,
+        version=r.version,
+        created_at=r.created_at,
+        updated_at=r.updated_at,
+    )
+
+
+Row = TypeVar("Row", WorkflowRow, WorkflowRunRow, ScheduleRow)
 Out = TypeVar("Out")
 
 
@@ -157,7 +204,14 @@ def _write_run(r: WorkflowRunRow, x: WorkflowRun) -> None:
     r.nodes, r.edges = _nodes_json(x.nodes), _edges_json(x.edges)
     r.inputs = json.dumps(x.inputs, ensure_ascii=False)
     r.states = json.dumps({k: v.value for k, v in x.states.items()})
-    r.status, r.failure = x.status.value, x.failure
+    r.status, r.failure, r.schedule_id = x.status.value, x.failure, x.schedule_id
+    r.created_at, r.updated_at = x.created_at, x.updated_at
+
+
+def _write_schedule(r: ScheduleRow, x: Schedule) -> None:
+    r.office_id, r.workflow_id, r.at, r.enabled, r.version = x.office_id, x.workflow_id, x.at, x.enabled, x.version
+    r.days, r.inputs = json.dumps(sorted(x.days)), json.dumps(x.inputs, ensure_ascii=False)
+    r.next_at, r.last_at, r.last_run_id, r.last_note = x.next_at, x.last_at, x.last_run_id, x.last_note
     r.created_at, r.updated_at = x.created_at, x.updated_at
 
 
@@ -270,4 +324,64 @@ class SqlRunRepository:
     def delete_by_office(self, office_id: int) -> None:
         with self.db.session() as s:
             s.exec(delete(WorkflowRunRow).where(col(WorkflowRunRow.office_id) == office_id))  # type: ignore[call-overload]
+            s.commit()
+
+    def unfinished(self, workflow_id: int) -> bool:
+        live = [RunStatus.RUNNING.value, RunStatus.WAITING.value, RunStatus.FAILED.value]
+        with self.db.session() as s:
+            q = select(WorkflowRunRow.id).where(
+                WorkflowRunRow.workflow_id == workflow_id, col(WorkflowRunRow.status).in_(live)
+            )
+            return s.exec(q.limit(1)).first() is not None
+
+
+class SqlScheduleRepository:
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    def add(self, schedule: Schedule) -> Schedule:
+        with self.db.session() as s:
+            row = ScheduleRow(office_id=schedule.office_id, workflow_id=schedule.workflow_id, at=schedule.at)
+            _write_schedule(row, schedule)
+            s.add(row)
+            s.commit()
+            schedule.id = row.id
+            return schedule
+
+    def get(self, schedule_id: int) -> Optional[Schedule]:
+        with self.db.session() as s:
+            row = s.get(ScheduleRow, schedule_id)
+            return _first(_readable([row], _schedule)) if row else None
+
+    def save(self, schedule: Schedule, expect: Optional[int] = None) -> bool:
+        row = ScheduleRow(office_id=schedule.office_id, workflow_id=schedule.workflow_id, at=schedule.at)
+        _write_schedule(row, schedule)
+        return _save(self.db, ScheduleRow, schedule.id, row, expect)
+
+    def _list(self, *where: Any) -> list[Schedule]:
+        with self.db.session() as s:
+            return _readable(s.exec(select(ScheduleRow).where(*where).order_by(col(ScheduleRow.id))).all(), _schedule)
+
+    def list_by_office(self, office_id: int) -> list[Schedule]:
+        return self._list(ScheduleRow.office_id == office_id)
+
+    def list_by_workflow(self, workflow_id: int) -> list[Schedule]:
+        return self._list(ScheduleRow.workflow_id == workflow_id)
+
+    def list_due(self, now: datetime) -> list[Schedule]:
+        return self._list(col(ScheduleRow.enabled).is_(True), col(ScheduleRow.next_at) <= now)
+
+    def delete(self, schedule_id: int) -> None:
+        with self.db.session() as s:
+            s.exec(delete(ScheduleRow).where(col(ScheduleRow.id) == schedule_id))  # type: ignore[call-overload]
+            s.commit()
+
+    def delete_by_workflow(self, workflow_id: int) -> None:
+        with self.db.session() as s:
+            s.exec(delete(ScheduleRow).where(col(ScheduleRow.workflow_id) == workflow_id))  # type: ignore[call-overload]
+            s.commit()
+
+    def delete_by_office(self, office_id: int) -> None:
+        with self.db.session() as s:
+            s.exec(delete(ScheduleRow).where(col(ScheduleRow.office_id) == office_id))  # type: ignore[call-overload]
             s.commit()

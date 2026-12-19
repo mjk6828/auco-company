@@ -26,9 +26,10 @@ TABLES = {
     "role_card",
     "workflow",
     "workflow_run",
+    "workflow_schedule",
     "alembic_version",
 }
-HEAD = "0009"
+HEAD = "0010"
 
 
 def head(db: Database) -> str:
