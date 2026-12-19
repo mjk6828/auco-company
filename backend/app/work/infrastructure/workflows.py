@@ -1,0 +1,270 @@
+"""WorkflowRepository and RunRepository adapters: 🧩 workflows and their runs in SQLite (pictures as JSON)."""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Callable, Sequence
+from datetime import datetime
+from typing import Any, Optional, TypeVar
+
+from sqlmodel import Field, SQLModel, col, delete, select, update
+
+from ...shared.domain import utcnow
+from ...shared.infrastructure.db import Database
+from ..domain.workflow import Edge, Node, Workflow
+from ..domain.workflow_run import NodeState, RunStatus, WorkflowRun
+
+log = logging.getLogger(__name__)
+
+
+class WorkflowRow(SQLModel, table=True):
+    __tablename__ = "workflow"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    office_id: int = Field(index=True)
+    title: str
+    nodes: str = "[]"  # JSON list of {"id", "employee_id", "prompt", "confirm", "x", "y"}
+    edges: str = "[]"  # JSON list of {"source", "target"}
+    version: int = 1
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class WorkflowRunRow(SQLModel, table=True):
+    __tablename__ = "workflow_run"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    office_id: int = Field(index=True)
+    workflow_id: Optional[int] = Field(default=None, index=True)
+    title: str
+    nodes: str = "[]"
+    edges: str = "[]"
+    inputs: str = "{}"  # JSON {blank name: value}
+    states: str = "{}"  # JSON {node id: state}
+    status: str = Field(default="running", index=True)
+    failure: Optional[str] = None
+    version: int = 1
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+# ---------- JSON ----------
+
+
+def _nodes_json(nodes: tuple[Node, ...]) -> str:
+    return json.dumps(
+        [
+            {"id": n.id, "employee_id": n.employee_id, "prompt": n.prompt, "confirm": n.confirm, "x": n.x, "y": n.y}
+            for n in nodes
+        ],
+        ensure_ascii=False,
+    )
+
+
+def _edges_json(edges: tuple[Edge, ...]) -> str:
+    return json.dumps([{"source": e.source, "target": e.target} for e in edges])
+
+
+def _nodes(raw: str) -> tuple[Node, ...]:
+    """Stored nodes were checked when saved; read them back as they are."""
+    out = []
+    for n in json.loads(raw):
+        who = n["employee_id"]
+        out.append(
+            Node(
+                str(n["id"]),
+                None if who is None else int(who),
+                str(n["prompt"]),
+                bool(n["confirm"]),
+                int(n["x"]),
+                int(n["y"]),
+            )
+        )
+    return tuple(out)
+
+
+def _edges(raw: str, nodes: tuple[Node, ...]) -> tuple[Edge, ...]:
+    ids = {n.id for n in nodes}
+    edges = tuple(Edge(str(e["source"]), str(e["target"])) for e in json.loads(raw))
+    if any(e.source not in ids or e.target not in ids for e in edges):
+        raise ValueError("an arrow to a missing node")
+    return edges
+
+
+def _workflow(r: WorkflowRow) -> Workflow:
+    nodes = _nodes(r.nodes)
+    return Workflow(
+        id=r.id,
+        office_id=r.office_id,
+        title=r.title,
+        nodes=nodes,
+        edges=_edges(r.edges, nodes),
+        version=r.version,
+        created_at=r.created_at,
+        updated_at=r.updated_at,
+    )
+
+
+def _run(r: WorkflowRunRow) -> WorkflowRun:
+    nodes = _nodes(r.nodes)
+    states = {str(k): NodeState(v) for k, v in json.loads(r.states).items()}
+    if set(states) != {n.id for n in nodes}:
+        raise ValueError("node states don't match the nodes")
+    inputs = json.loads(r.inputs)
+    if not isinstance(inputs, dict):
+        raise ValueError("inputs")
+    return WorkflowRun(
+        id=r.id,
+        office_id=r.office_id,
+        workflow_id=r.workflow_id,
+        title=r.title,
+        nodes=nodes,
+        edges=_edges(r.edges, nodes),
+        inputs={str(k): str(v) for k, v in inputs.items()},
+        states=states,
+        status=RunStatus(r.status),
+        failure=r.failure,
+        version=r.version,
+        created_at=r.created_at,
+        updated_at=r.updated_at,
+    )
+
+
+Row = TypeVar("Row", WorkflowRow, WorkflowRunRow)
+Out = TypeVar("Out")
+
+
+def _readable(rows: Sequence[Row], read: Callable[[Row], Out]) -> list[Out]:
+    """A row we can't read (hand-edited, from a newer version) is skipped, not a 500 for the whole list."""
+    out = []
+    for r in rows:
+        try:
+            out.append(read(r))
+        except (ValueError, KeyError, TypeError, AttributeError):
+            log.warning("%s %s is an unreadable row: skipped", type(r).__name__, r.id)
+    return out
+
+
+def _write_workflow(r: WorkflowRow, w: Workflow) -> None:
+    r.office_id, r.title, r.version = w.office_id, w.title, w.version
+    r.nodes, r.edges = _nodes_json(w.nodes), _edges_json(w.edges)
+    r.created_at, r.updated_at = w.created_at, w.updated_at
+
+
+def _write_run(r: WorkflowRunRow, x: WorkflowRun) -> None:
+    r.office_id, r.workflow_id, r.title, r.version = x.office_id, x.workflow_id, x.title, x.version
+    r.nodes, r.edges = _nodes_json(x.nodes), _edges_json(x.edges)
+    r.inputs = json.dumps(x.inputs, ensure_ascii=False)
+    r.states = json.dumps({k: v.value for k, v in x.states.items()})
+    r.status, r.failure = x.status.value, x.failure
+    r.created_at, r.updated_at = x.created_at, x.updated_at
+
+
+def _first(found: list[Any]) -> Any:
+    return found[0] if found else None
+
+
+# ---------- repositories ----------
+
+
+class SqlWorkflowRepository:
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    def add(self, workflow: Workflow) -> Workflow:
+        with self.db.session() as s:
+            row = WorkflowRow(office_id=workflow.office_id, title=workflow.title)
+            _write_workflow(row, workflow)
+            s.add(row)
+            s.commit()
+            workflow.id = row.id
+            return workflow
+
+    def get(self, workflow_id: int) -> Optional[Workflow]:
+        with self.db.session() as s:
+            row = s.get(WorkflowRow, workflow_id)
+            return _first(_readable([row], _workflow)) if row else None
+
+    def save(self, workflow: Workflow, expect: Optional[int] = None) -> bool:
+        with self.db.session() as s:
+            row = s.get(WorkflowRow, workflow.id)
+            if row is None or (expect is not None and row.version != expect):
+                return False
+            _write_workflow(row, workflow)
+            s.add(row)
+            s.commit()  # one process, one event loop, no await in here: the check and the write can't interleave
+            return True
+
+    def list_by_office(self, office_id: int) -> list[Workflow]:
+        with self.db.session() as s:
+            q = select(WorkflowRow).where(WorkflowRow.office_id == office_id).order_by(col(WorkflowRow.id))
+            return _readable(s.exec(q).all(), _workflow)
+
+    def delete(self, workflow_id: int) -> None:
+        with self.db.session() as s:
+            s.exec(delete(WorkflowRow).where(col(WorkflowRow.id) == workflow_id))  # type: ignore[call-overload]
+            s.commit()
+
+    def delete_by_office(self, office_id: int) -> None:
+        with self.db.session() as s:
+            s.exec(delete(WorkflowRow).where(col(WorkflowRow.office_id) == office_id))  # type: ignore[call-overload]
+            s.commit()
+
+
+class SqlRunRepository:
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    def add(self, run: WorkflowRun) -> WorkflowRun:
+        with self.db.session() as s:
+            row = WorkflowRunRow(office_id=run.office_id, title=run.title)
+            _write_run(row, run)
+            s.add(row)
+            s.commit()
+            run.id = row.id
+            return run
+
+    def get(self, run_id: int) -> Optional[WorkflowRun]:
+        with self.db.session() as s:
+            row = s.get(WorkflowRunRow, run_id)
+            return _first(_readable([row], _run)) if row else None
+
+    def save(self, run: WorkflowRun, expect: Optional[int] = None) -> bool:
+        with self.db.session() as s:
+            row = s.get(WorkflowRunRow, run.id)
+            if row is None or (expect is not None and row.version != expect):
+                return False
+            _write_run(row, run)
+            s.add(row)
+            s.commit()
+            return True
+
+    def list_by_office(self, office_id: int, limit: int) -> list[WorkflowRun]:
+        with self.db.session() as s:
+            q = (
+                select(WorkflowRunRow)
+                .where(WorkflowRunRow.office_id == office_id)
+                .order_by(col(WorkflowRunRow.id).desc())
+                .limit(limit)
+            )
+            return _readable(s.exec(q).all(), _run)
+
+    def list_by_status(self, *status: RunStatus) -> list[WorkflowRun]:
+        with self.db.session() as s:
+            q = select(WorkflowRunRow).where(col(WorkflowRunRow.status).in_([x.value for x in status]))
+            return _readable(s.exec(q).all(), _run)
+
+    def forget_workflow(self, workflow_id: int) -> None:
+        with self.db.session() as s:
+            s.exec(
+                update(WorkflowRunRow)  # type: ignore[call-overload]
+                .where(col(WorkflowRunRow.workflow_id) == workflow_id)
+                .values(workflow_id=None)
+            )
+            s.commit()
+
+    def delete_by_office(self, office_id: int) -> None:
+        with self.db.session() as s:
+            s.exec(delete(WorkflowRunRow).where(col(WorkflowRunRow.office_id) == office_id))  # type: ignore[call-overload]
+            s.commit()

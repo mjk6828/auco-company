@@ -8,6 +8,8 @@ from .approval import ApprovalRequest
 from .issue import Issue, MeetingNote
 from .relay import Relay
 from .task import LogEntry, Task, TaskStatus
+from .workflow import Workflow
+from .workflow_run import WorkflowRun
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -72,3 +74,23 @@ class RelayChanged(DomainEvent):
     """Started, moved on, stopped or ended. Carries a snapshot for live views."""
 
     relay: Relay
+
+
+@dataclass(frozen=True, kw_only=True)
+class WorkflowSaved(DomainEvent):
+    """A 🧩 workflow was made or changed (also: a node lost its employee)."""
+
+    workflow: Workflow
+
+
+@dataclass(frozen=True, kw_only=True)
+class WorkflowRemoved(DomainEvent):
+    office_id: int
+    workflow_id: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class RunChanged(DomainEvent):
+    """A workflow run started, moved on, stopped or ended. Carries a snapshot for live views."""
+
+    run: WorkflowRun

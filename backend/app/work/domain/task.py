@@ -25,6 +25,7 @@ class TaskKind(str, Enum):
     ISSUE = "issue"  # one task of an approved plan (normal work, with tools)
     REPORT = "report"  # the lead puts the plan's results together (normal work, with tools)
     RELAY = "relay"  # one step of a 🔗 relay (normal work, with tools; may carry the previous step's result)
+    WORKFLOW = "workflow"  # one node of a 🧩 workflow run (normal work, with tools; may carry earlier results)
 
     @property
     def keeps_session(self) -> bool:
@@ -37,6 +38,7 @@ class TaskKind(str, Enum):
             TaskKind.MEETING_CLOSE,
             TaskKind.REPORT,
             TaskKind.RELAY,
+            TaskKind.WORKFLOW,
         )
 
     @property
@@ -80,6 +82,8 @@ class Task:
     issue_step: Optional[int] = None  # meeting turn: which meeting of the issue; planned task: its plan index
     relay_id: Optional[int] = None  # a step of a 🔗 relay
     relay_step: Optional[int] = None  # which step (0-based)
+    run_id: Optional[int] = None  # a node of a 🧩 workflow run
+    node_id: Optional[str] = None  # which node
     id: Optional[int] = None
     created_at: datetime = field(default_factory=utcnow)
     started_at: Optional[datetime] = None
@@ -97,6 +101,8 @@ class Task:
         issue_step: Optional[int] = None,
         relay_id: Optional[int] = None,
         relay_step: Optional[int] = None,
+        run_id: Optional[int] = None,
+        node_id: Optional[str] = None,
     ) -> Task:
         if not prompt.strip():
             raise Invalid("업무 내용을 입력해 주세요.")
@@ -109,6 +115,8 @@ class Task:
             issue_step=issue_step,
             relay_id=relay_id,
             relay_step=relay_step,
+            run_id=run_id,
+            node_id=node_id,
         )
 
     @property

@@ -24,9 +24,11 @@ TABLES = {
     "skill",
     "role_card",
     "relay",
+    "workflow",
+    "workflow_run",
     "alembic_version",
 }
-HEAD = "0007"
+HEAD = "0008"
 
 
 def head(db: Database) -> str:
@@ -108,6 +110,7 @@ def test_later_migrations_fill_defaults_for_existing_rows(tmp_path: Path):
         assert c.execute(text("select skills from employee")).scalar_one() == "[]"  # 0005
         assert c.execute(text("select role_emoji from employee")).scalar_one() == "🔍"  # 0006: QA's emoji
         assert c.execute(text("select relay_id from task")).scalar_one() is None  # 0007
+        assert c.execute(text("select run_id from task")).scalar_one() is None  # 0008
 
 
 def test_database_from_before_alembic_is_stamped_and_upgraded(tmp_path: Path):
@@ -342,3 +345,33 @@ def test_0007_downgrade_drops_relays_and_relay_work_that_0006_cannot_read(tmp_pa
         assert c.execute(text("select count(*) from taskevent")).scalar_one() == 0
     alembic(db, command.upgrade, "head")
     assert "relay" in inspect(db.engine).get_table_names() and "relay_step" in columns(db, "task")
+
+
+def test_0008_downgrade_drops_workflows_and_their_work_that_0007_cannot_read(tmp_path: Path):
+    db = Database(tmp_path)
+    upgrade_db(db.engine)
+    _office_and_staff(db)
+    with db.engine.begin() as c:
+        c.execute(
+            text(
+                "insert into workflow (office_id, title, nodes, edges, version, created_at, updated_at)"
+                " values (1, '흐름', '[]', '[]', 1, '2026-01-01', '2026-01-01')"
+            )
+        )
+        for kind, run in (("order", None), ("workflow", 1)):
+            c.execute(
+                text(
+                    "insert into task (office_id, employee_id, prompt, status, created_at, kind, run_id, node_id)"
+                    " values (1, 1, '일', 'done', '2026-01-01', :k, :r, 'n1')"
+                ),
+                {"k": kind, "r": run},
+            )
+        c.execute(text("insert into taskevent (task_id, kind, summary, created_at) values (2, 'text', 'x', '2026')"))
+    alembic(db, command.downgrade, "0007")
+    assert not {"workflow", "workflow_run"} & set(inspect(db.engine).get_table_names())
+    assert "run_id" not in columns(db, "task")
+    with db.engine.connect() as c:
+        assert c.execute(text("select kind from task")).scalars().all() == ["order"]
+        assert c.execute(text("select count(*) from taskevent")).scalar_one() == 0
+    alembic(db, command.upgrade, "head")
+    assert "workflow_run" in inspect(db.engine).get_table_names() and "node_id" in columns(db, "task")

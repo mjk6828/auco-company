@@ -25,6 +25,8 @@ class TaskRow(SQLModel, table=True):
     issue_step: Optional[int] = None
     relay_id: Optional[int] = Field(default=None, index=True)
     relay_step: Optional[int] = None
+    run_id: Optional[int] = Field(default=None, index=True)
+    node_id: Optional[str] = None
     created_at: datetime = Field(default_factory=utcnow)
     started_at: Optional[datetime] = None
     finished_at: Optional[datetime] = None
@@ -54,6 +56,8 @@ def _task(r: TaskRow) -> Task:
         issue_step=r.issue_step,
         relay_id=r.relay_id,
         relay_step=r.relay_step,
+        run_id=r.run_id,
+        node_id=r.node_id,
         created_at=r.created_at,
         started_at=r.started_at,
         finished_at=r.finished_at,
@@ -84,6 +88,8 @@ class SqlTaskRepository:
                 issue_step=task.issue_step,
                 relay_id=task.relay_id,
                 relay_step=task.relay_step,
+                run_id=task.run_id,
+                node_id=task.node_id,
                 created_at=task.created_at,
             )
             s.add(r)
@@ -135,6 +141,11 @@ class SqlTaskRepository:
             q = select(TaskRow).where(TaskRow.relay_id == relay_id).order_by(col(TaskRow.id))
             return [_task(r) for r in s.exec(q).all()]
 
+    def list_by_run(self, run_id: int) -> list[Task]:
+        with self.db.session() as s:
+            q = select(TaskRow).where(TaskRow.run_id == run_id).order_by(col(TaskRow.id))
+            return [_task(r) for r in s.exec(q).all()]
+
     def list_by_status(self, status: TaskStatus) -> list[Task]:
         with self.db.session() as s:
             return [_task(r) for r in s.exec(select(TaskRow).where(TaskRow.status == status.value)).all()]
@@ -152,16 +163,24 @@ class SqlTaskRepository:
             return _entry(row)
 
     def delete_by_employee(self, employee_id: int) -> None:
-        """Their own work goes; issue and relay work stays (the issue's or relay's record of who did what)."""
+        """Their own work goes; issue, relay and workflow work stays (the record of who did what)."""
         with self.db.session() as s:
             q = select(TaskRow.id).where(
-                TaskRow.employee_id == employee_id, col(TaskRow.issue_id).is_(None), col(TaskRow.relay_id).is_(None)
+                TaskRow.employee_id == employee_id,
+                col(TaskRow.issue_id).is_(None),
+                col(TaskRow.relay_id).is_(None),
+                col(TaskRow.run_id).is_(None),
             )
             self._delete(s, list(s.exec(q).all()))
 
     def delete_relay_work(self, office_id: int) -> None:
         with self.db.session() as s:
             q = select(TaskRow.id).where(TaskRow.office_id == office_id, col(TaskRow.relay_id).is_not(None))
+            self._delete(s, list(s.exec(q).all()))
+
+    def delete_run_work(self, office_id: int) -> None:
+        with self.db.session() as s:
+            q = select(TaskRow.id).where(TaskRow.office_id == office_id, col(TaskRow.run_id).is_not(None))
             self._delete(s, list(s.exec(q).all()))
 
     def delete_issue_work(self, office_id: int) -> None:
