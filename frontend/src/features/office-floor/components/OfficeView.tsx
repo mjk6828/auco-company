@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { DivisionBoard } from "@/features/divisions";
 import { theme } from "@/features/office";
 import { Avatar, EmployeeDialog } from "@/features/staff";
 import { IssueBoard, needsOwner, useIssues } from "@/features/issues";
@@ -9,6 +10,7 @@ import { SkillLibrary } from "@/features/skill";
 import { useApprovals } from "@/features/work";
 import { WorkflowBoard, runIsRunning, runNeedsOwner, useRuns, useWorkflows } from "@/features/workflow";
 import { useBubbles } from "../hooks/useBubbles";
+import { useDivisionOf } from "../hooks/useDivisionOf";
 import { useLessMotion } from "../hooks/useLessMotion";
 import { useOfficeRoster } from "../hooks/useOfficeRoster";
 import { firstAskByEmployee } from "../model/asking";
@@ -36,6 +38,8 @@ export function OfficeView({ officeId }: { officeId: number }) {
   const [panel, setPanel] = useState<"board" | "workflows" | null>(null);
   const board = panel === "board";
   const [library, setLibrary] = useState(false);
+  const [divisionBoard, setDivisionBoard] = useState(false);
+  const division = useDivisionOf(office?.division_id);
   // one side panel at a time: picking an employee closes the boards and the other way round
   const pick = (id: number | null) => {
     setSelected(id);
@@ -113,6 +117,11 @@ export function OfficeView({ officeId }: { officeId: number }) {
         <button className="btn btn-ghost" onClick={() => setLibrary(true)} title="직원에게 붙일 스킬을 들여오고 검토해요">
           🧰 스킬
         </button>
+        {division && (
+          <button className="btn btn-ghost" onClick={() => setDivisionBoard(true)} title="여러 팀이 같이 하는 본부 이슈">
+            {division.emoji} 본부
+          </button>
+        )}
         <button className="btn btn-ghost" onClick={openBoard} title="이슈 등록하고 팀에 맡기기">
           📌 이슈{waitingIssues > 0 && <span className="ml-1 rounded-full bg-[#ff7a59] px-1.5 text-xs text-white">확인 {waitingIssues}</span>}
         </button>
@@ -128,6 +137,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
           🙋 직원 채용
         </button>
       </header>
+      {divisionBoard && division && <DivisionBoard division={division} onClose={() => setDivisionBoard(false)} />}
 
       <div className={`grid flex-1 gap-4 ${side ? "lg:grid-cols-[1fr_400px]" : ""}`}>
         <div className="min-w-0 space-y-4">

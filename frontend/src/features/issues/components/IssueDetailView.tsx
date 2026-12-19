@@ -85,6 +85,11 @@ export function IssueDetailView({
           <span className="text-ink-soft">{PRIORITY_LABEL[issue.priority]}</span>
           {issue.meetings > 0 && <span className="text-ink-soft">회의 {issue.meetings}번</span>}
           {issue.github && <GitHubLinkBadge issue={issue} />}
+          {issue.parent_id != null && (
+            <span className="rounded-full bg-[#e8f8ee] px-2 py-0.5 text-[#2f8a4f]" title="본부 이슈를 나눈 이 팀의 몫이에요. 본부 보드에서 전체를 볼 수 있어요.">
+              🏢 본부 이슈의 {(issue.part_index ?? 0) + 1}번 몫
+            </span>
+          )}
         </div>
         <h3 className="mt-1 font-display text-lg">{issue.title}</h3>
         {issue.body && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-ink-soft">{issue.body}</p>}
@@ -96,6 +101,24 @@ export function IssueDetailView({
           </ul>
         )}
       </div>
+
+      {issue.parent_id != null && issue.status === "review" && (
+        <p className="rounded-2xl bg-[#fff8ea] p-3 text-xs text-ink-soft">
+          🏢 ✅ 완료하면 이 몫이 끝난 것으로 보고, 이 팀 보고를 받아 다음 팀이 시작해요.
+        </p>
+      )}
+
+      {issue.handoff && issue.handoff.length > 0 && (
+        <details className="rounded-2xl border-2 border-line bg-white p-3 text-sm">
+          <summary className="cursor-pointer font-display text-sm">📨 앞 팀 보고 {issue.handoff.length}개 (팀 회의에 넘겨요)</summary>
+          {issue.handoff.map((h, i) => (
+            <div key={i} className="mt-2">
+              <div className="text-xs font-bold">{h.team}</div>
+              <p className="whitespace-pre-wrap break-words text-xs text-ink-soft">{h.text}</p>
+            </div>
+          ))}
+        </details>
+      )}
 
       {issue.github && canRefresh(issue) && (
         <div className="flex flex-wrap items-center gap-2 text-xs text-ink-soft">

@@ -23,6 +23,7 @@ src/
 │  ├─ staff/                   직원 타입, 채용/수정 다이얼로그, 아바타(Avatar), 외모·모델·권한 프리셋,
 │  │                           📇 직무(useRoles, RoleCardDialog, ✨ AI 초안 useRoleDraft). 직무 목록은 백엔드 `/api/roles`
 │  ├─ work/                    업무 타입, 업무 일지 카드(TaskCard), 업무 훅(📥 보고함 `useReports` 포함), 이벤트→말풍선 변환
+│  ├─ divisions/               🏢 본부 보드(DivisionBoard: 본부 이슈 등록·본부 회의록·나누기 안 카드 SplitCard·팀 몫 진행판·본부 보고), model/board, 팀 정보는 /api/offices를 직접 읽음(office에 기대지 않음)
 │  ├─ issues/                  📌 이슈 보드(IssueBoard)·상세·회의록·업무 계획 카드, 🐙 GitHub 가져오기(GitHubImport)·보고 올리기(GitHubReportPost: 미리 보기에서 고친 글만, 경고 문구), ✅ 완료의 GitHub 닫기 체크(기본 꺼짐), model/github: 링크는 github.com 이슈·댓글 주소만 href, 이슈 훅, 보드 계산
 │  ├─ workflow/                🧩 워크플로우 화면(WorkflowStudio: 목록·캔버스 그리기·실행 보기), WorkflowCanvas(SVG 화살표 + 노드 카드,
 │  │                           포인터 이벤트로 끌기·잇기), model/graph·geometry·run·schedule·aiDraft, useWorkflows·useRuns·useRunDetail·useSchedules·useWorkflowDraft,
@@ -52,8 +53,8 @@ features/<name>/
 - **다른 feature는 `@/features/<name>`(index.ts)로만 import한다.** 내부 경로를 직접 import하지 않는다(예: `@/features/staff/components/Avatar` 금지). 필요한 것이 공개되어 있지 않으면 index.ts에서 내보낸다.
 - **의존 방향:**
   - `app → features → shared`. `shared`는 `features`를 import하지 않는다.
-  - feature 사이에 순환 의존을 만들지 않는다. 지금 그래프는 `skill`·`work` → (없음), `staff` → `skill`, `office` → `staff`·`skill`, `issues` → `staff`·`work`, `workflow` → `staff`·`work`, `office-floor` → `office`·`staff`·`work`·`issues`·`workflow`·`skill`다. 이 방향을 거꾸로 만들지 않는다.
-- **실시간 메시지 타입은 그 메시지를 소유한 feature에 둔다.** 예: `StaffLiveMessage`(employee, employee_removed, role, role_removed), `WorkLiveMessage`(task, task_event, approval), `SkillLiveMessage`(skill, skill_removed), `WorkflowLiveMessage`(workflow, workflow_removed, run, schedule, schedule_removed). 구독할 때는 `useLive<StaffLiveMessage>(...)`처럼 필요한 유니언을 지정한다. 새 메시지를 추가하면 백엔드 hub와 소유 feature의 타입을 같이 고친다.
+  - feature 사이에 순환 의존을 만들지 않는다. 지금 그래프는 `skill`·`work` → (없음), `staff` → `skill`, `divisions` → (없음), `office` → `staff`·`skill`·`divisions`, `issues` → `staff`·`work`, `workflow` → `staff`·`work`, `office-floor` → `office`·`staff`·`work`·`issues`·`workflow`·`skill`·`divisions`다. 이 방향을 거꾸로 만들지 않는다.
+- **실시간 메시지 타입은 그 메시지를 소유한 feature에 둔다.** 예: `StaffLiveMessage`(employee, employee_removed, role, role_removed), `WorkLiveMessage`(task, task_event, approval), `SkillLiveMessage`(skill, skill_removed), `WorkflowLiveMessage`(workflow, workflow_removed, run, schedule, schedule_removed), `DivisionLiveMessage`(division_issue, division_note). 구독할 때는 `useLive<StaffLiveMessage>(...)`처럼 필요한 유니언을 지정한다. 새 메시지를 추가하면 백엔드 hub와 소유 feature의 타입을 같이 고친다.
 - 두 개 이상의 feature가 같은 코드를 쓰게 되면 `shared`로 옮긴다. 이때 도메인 지식은 빼고 옮긴다. 도메인 지식이 있는 코드라면 소유 feature 하나를 정하고 공개 API로 내보낸다.
 - **HTTP 호출은 feature의 `api.ts`에서만** 한다. 컴포넌트는 hooks를 통해 데이터를 받는다. 컴포넌트에서 `fetch`나 `WebSocket`을 직접 만들지 않는다. 실시간 데이터는 `shared/live`의 `useLive`/`useLiveStatus`로만 받는다.
 - 순수 로직(상태→말풍선, 좌표 계산, 프리셋, 경로 조각)은 `model/`에 두고 테스트를 붙인다. 컴포넌트 파일에 섞지 않는다.

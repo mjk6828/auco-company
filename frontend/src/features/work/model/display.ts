@@ -52,6 +52,12 @@ export function kindTag(kind: TaskKind): { label: string; title: string } | null
       return { label: "📋 이슈", title: "이슈 업무 계획의 업무" };
     case "report":
       return { label: "📝 보고", title: "이슈 결과 보고" };
+    case "division_open":
+    case "division_opinion":
+    case "division_close":
+      return { label: "🏢 본부 회의", title: "본부 회의 차례 (도구 없이 말만 해요)" };
+    case "division_report":
+      return { label: "🏢 본부 보고", title: "본부 이슈 결과 보고 (도구 없이 팀 보고들을 모아요)" };
     default:
       return null;
   }
