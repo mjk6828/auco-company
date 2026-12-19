@@ -3,8 +3,9 @@ from dataclasses import asdict
 from ...shared.events import EventBus
 from ...shared.infrastructure.live import Hub
 from ..application.issues import issue_view, note_view
+from ..application.relays import relay_view
 from ..application.use_cases import approval_view, log_view, task_view
-from ..domain.events import ApprovalChanged, IssueChanged, MeetingNoted, TaskChanged, TaskLogged
+from ..domain.events import ApprovalChanged, IssueChanged, MeetingNoted, RelayChanged, TaskChanged, TaskLogged
 
 
 def publish_work_to_live(bus: EventBus, hub: Hub) -> None:
@@ -30,6 +31,10 @@ def publish_work_to_live(bus: EventBus, hub: Hub) -> None:
     async def noted(ev: MeetingNoted) -> None:
         await hub.publish({"type": "meeting_note", "office_id": ev.office_id, "note": asdict(note_view(ev.note))})
 
+    async def relay(ev: RelayChanged) -> None:
+        await hub.publish({"type": "relay", "relay": asdict(relay_view(ev.relay))})
+
+    bus.subscribe(RelayChanged, relay)
     bus.subscribe(IssueChanged, issue)
     bus.subscribe(MeetingNoted, noted)
     bus.subscribe(TaskChanged, changed)

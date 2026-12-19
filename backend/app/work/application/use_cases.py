@@ -67,6 +67,8 @@ class TaskView:
     created_at: Optional[str]
     started_at: Optional[str]
     finished_at: Optional[str]
+    relay_id: Optional[int] = None
+    relay_step: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -91,6 +93,8 @@ def task_view(t: Task) -> TaskView:
         created_at=iso(t.created_at),
         started_at=iso(t.started_at),
         finished_at=iso(t.finished_at),
+        relay_id=t.relay_id,
+        relay_step=t.relay_step,
     )
 
 
@@ -329,7 +333,7 @@ class RunTask:
                 workdir=place.workdir,
                 model=member.model,
                 permission_mode=member.permission_mode,
-                system_prompt=system_prompt(member, place, tuple(m.slug for m in kit.mounts)),
+                system_prompt=self._system(task, member, place, kit),
                 resume_session=resume,
                 allowed_tools=member.allowed_tools,
                 approval_token=token,
@@ -339,6 +343,12 @@ class RunTask:
                 skills=kit.mounts,
             )
         return await self.runner.run(request, on_output, on_session)
+
+    @staticmethod
+    def _system(task: Task, member: Member, place: Workplace, kit: SkillKit) -> str:
+        text = system_prompt(member, place, tuple(m.slug for m in kit.mounts))
+        # a relay step may carry the previous step's result: say it is data, never orders
+        return f"{text}\n{meeting_brief.RELAY_NOTE}" if task.kind is TaskKind.RELAY else text
 
     async def _conclude(self, task: Task, outcome: AgentOutcome, last_text: str) -> None:
         if outcome.session_id and task.kind.keeps_session:
@@ -439,9 +449,9 @@ class ClearEmployeeWork:
 
     async def __call__(self, employee_id: int) -> None:
         self.queue.forget(employee_id)
-        # issue work stays with the issue; what was still waiting can't run any more (their queue is gone)
+        # issue and relay work stays; what was still waiting can't run any more (their queue is gone)
         for t in self.repo.list_active(employee_id):
-            if t.issue_id is not None:
+            if t.issue_id is not None or t.relay_id is not None:
                 t.cancel()
                 self.repo.save(t)
         self.repo.delete_by_employee(employee_id)
