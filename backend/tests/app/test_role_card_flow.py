@@ -25,6 +25,8 @@ def test_built_in_roles_come_first_and_recommend_matching_skills(api, tmp_path: 
     assert by_name["기획자"]["recommended_skills"] == [ids["prd-development"], ids["user-story"]]
     assert by_name["디자이너"]["recommended_skills"] == [ids["storyboard"]]
     assert by_name["개발자"]["recommended_skills"] == []
+    api.call("POST", f"/api/skills/{ids['storyboard']}/disable")  # turned off: no longer recommended
+    assert {r["name"]: r for r in roles(api)}["디자이너"]["recommended_skills"] == []
 
 
 def test_make_edit_and_remove_a_card(api, tmp_path: Path):
@@ -83,7 +85,14 @@ def test_removing_a_skill_takes_it_off_cards(api, tmp_path: Path):
 
 
 def test_live_messages(api, tmp_path: Path):
+    ids = _library(api, tmp_path, "growth", "seo")
     with api.c.websocket_connect("/ws") as ws:
+        both = api.call("POST", "/api/roles", 201, json={"name": "그로스", "skills": [ids["growth"], ids["seo"]]})
+        api.call("DELETE", f"/api/skills/{ids['growth']}", 204)  # the card loses it, and says so
+        m = ws.receive_json()
+        while not (m.get("type") == "role" and m["role"]["skills"] == [ids["seo"]]):
+            m = ws.receive_json()
+        assert m["role"]["id"] == both["id"]
         card = api.call("POST", "/api/roles", 201, json={"name": "마케터", "emoji": "📣"})
         m = ws.receive_json()
         while m.get("type") != "role":

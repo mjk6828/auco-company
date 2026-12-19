@@ -145,4 +145,6 @@ class DetachSkillFromRoles:
                 self.repo.save(card)
                 changed.append(card)
         for card in changed:
-            await self.bus.publish(RoleCardChanged(card=card))
+            fresh = self.repo.get(card.id)  # type: ignore[arg-type]  # an edit may have landed while we published
+            if fresh is not None:
+                await self.bus.publish(RoleCardChanged(card=fresh))

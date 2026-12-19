@@ -80,7 +80,7 @@ staff 컨텍스트 안에 애그리거트를 하나 더한다. 직무는 직원�
 
 ## 프론트 설계
 
-- staff feature에 `types.ts`의 `RoleCard`, `api.ts`의 직무 호출, 훅 `useRoles`(목록 + `role`/`role_removed` 실시간), 컴포넌트 `RoleChips`, `RoleCardDialog`를 둔다. 순수 로직(직무를 골랐을 때 폼 채우기, "지금 내용으로 저장" 값 만들기, 이름 검사)은 `model/roles.ts`에 두고 테스트한다.
+- staff feature에 `types.ts`의 `RoleCard`, `api.ts`의 직무 호출, 훅 `useRoles`(목록 + `role`/`role_removed` 실시간. 추천 스킬은 스킬 상태에 따라 바뀌므로 `skill`/`skill_removed` 메시지가 오면 목록을 다시 받는다), 컴포넌트 `RoleChips`, `RoleCardDialog`를 둔다. 순수 로직(직무를 골랐을 때 폼 채우기, "지금 내용으로 저장" 값 만들기, 이름 검사)은 `model/roles.ts`에 두고 테스트한다.
 - `roleEmoji(role)`(이름으로 찾기)를 없애고 `employee.role_emoji`를 쓴다. `office-floor`의 맵·패널·연출(`Actor.roleEmoji`)도 바꾼다.
 - skill feature의 `recommendedFor`는 직무 이름 대신 `recommended_skills` id 목록을 받는다(의존 방향 `staff → skill`은 그대로).
 - 남이 만든 글이 아니어도 직무 이름·이모지는 텍스트로만 그린다. AI 초안도 칸에 글자로만 채운다.

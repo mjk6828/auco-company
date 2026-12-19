@@ -30,7 +30,7 @@ class EmployeeIn(BaseModel):
     shirt: str = "#7CC6FE"
     routine: str = ""
     skills: list[int] = Field(default=[], max_length=50)
-    role_emoji: str = ""
+    role_emoji: str = Field(default="", max_length=64)
 
 
 class LeadIn(BaseModel):
@@ -51,22 +51,22 @@ class EmployeePatch(BaseModel):
     routine: Optional[str] = None
     allowed_tools: Optional[list[str]] = None  # replace the "항상 허용" list (the UI only removes from it)
     skills: Optional[list[int]] = Field(default=None, max_length=50)  # replace the attached 🧰 skills
-    role_emoji: Optional[str] = None
+    role_emoji: Optional[str] = Field(default=None, max_length=64)
 
 
-class RoleIn(BaseModel):
-    name: str
-    emoji: str = ""
-    persona: str = ""
-    routine: str = ""
+class RoleIn(BaseModel):  # sizes a bit above the domain's limits: the domain gives the friendly message
+    name: str = Field(max_length=200)
+    emoji: str = Field(default="", max_length=64)
+    persona: str = Field(default="", max_length=8000)
+    routine: str = Field(default="", max_length=8000)
     skills: list[int] = Field(default=[], max_length=50)
 
 
 class RolePatchIn(BaseModel):
-    name: Optional[str] = None
-    emoji: Optional[str] = None
-    persona: Optional[str] = None
-    routine: Optional[str] = None
+    name: Optional[str] = Field(default=None, max_length=200)
+    emoji: Optional[str] = Field(default=None, max_length=64)
+    persona: Optional[str] = Field(default=None, max_length=8000)
+    routine: Optional[str] = Field(default=None, max_length=8000)
     skills: Optional[list[int]] = Field(default=None, max_length=50)
 
 
