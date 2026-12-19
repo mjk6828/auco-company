@@ -405,6 +405,16 @@ class ListTasks:
         return [task_view(t) for t in self.repo.list_by_employee(employee_id, max(1, min(limit, 200)))]
 
 
+class ListReports:
+    """📥 보고함: the office's finished work (done or failed), newest first, across all employees."""
+
+    def __init__(self, repo: TaskRepository) -> None:
+        self.repo = repo
+
+    def __call__(self, office_id: int, limit: int = 30) -> list[TaskView]:
+        return [task_view(t) for t in self.repo.list_reports(office_id, max(1, min(limit, 100)))]
+
+
 class ListTaskLogs:
     def __init__(self, repo: TaskRepository) -> None:
         self.repo = repo

@@ -45,6 +45,11 @@ class TaskKind(str, Enum):
         return self in (TaskKind.MEETING_OPEN, TaskKind.MEETING_OPINION, TaskKind.MEETING_CLOSE)
 
 
+# 📥 보고함: work that ended with something to show (a meeting turn is talk, not a report; a cancelled task has none)
+REPORTED_STATUSES = (TaskStatus.DONE, TaskStatus.FAILED)
+TALK_KINDS = tuple(k for k in TaskKind if k.is_talk)
+
+
 class LogKind(str, Enum):
     TEXT = "text"
     TOOL = "tool"
