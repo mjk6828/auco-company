@@ -7,7 +7,7 @@ import { theme } from "@/features/office";
 import { Avatar, EmployeeDialog } from "@/features/staff";
 import { IssueBoard, needsOwner, useIssues } from "@/features/issues";
 import { SkillLibrary } from "@/features/skill";
-import { useApprovals } from "@/features/work";
+import { NotifyButton, useApprovalAlerts, useApprovals } from "@/features/work";
 import { WorkflowBoard, runIsRunning, runNeedsOwner, useRuns, useWorkflows } from "@/features/workflow";
 import { useBubbles } from "../hooks/useBubbles";
 import { useDivisionOf } from "../hooks/useDivisionOf";
@@ -31,7 +31,8 @@ export function OfficeView({ officeId }: { officeId: number }) {
     setSelected((s) => (s === id ? null : s)),
   );
   const { bubbles, say } = useBubbles(officeId);
-  const { approvals, resolved } = useApprovals(officeId);
+  const { approvals, loaded: approvalsLoaded, resolved } = useApprovals(officeId);
+  useApprovalAlerts(approvals, approvalsLoaded, (id) => employees.find((e) => e.id === id)?.name ?? "직원");
   const [lessMotion, toggleMotion] = useLessMotion();
   const { issues, error: issuesError, changed: issueChanged } = useIssues(officeId);
   const { runs, changed: runChanged } = useRuns(officeId);
@@ -114,6 +115,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
           >
             🎬 연출 줄이기
           </button>
+          <NotifyButton />
         </div>
         <button className="btn btn-ghost" onClick={() => setLibrary(true)} title="직원에게 붙일 스킬을 들여오고 검토해요">
           🧰 스킬

@@ -3,6 +3,7 @@
 import { useSearchParams } from "next/navigation";
 import { useRef, useState } from "react";
 import type { Employee } from "@/features/staff";
+import type { Approval } from "@/features/work";
 import { useRuns } from "../hooks/useRuns";
 import { useSchedules } from "../hooks/useSchedules";
 import { useWorkflows } from "../hooks/useWorkflows";
@@ -37,10 +38,13 @@ export function WorkflowStudio({
   officeId,
   employees,
   lessMotion = false,
+  approvals = [],
 }: {
   officeId: number;
   employees: Employee[];
   lessMotion?: boolean;
+  /** The office's waiting 🙋 approvals (a run shows which nodes ask). */
+  approvals?: Approval[];
 }) {
   const { workflows, loaded, error, saved, removed } = useWorkflows(officeId);
   const params = useSearchParams();
@@ -197,6 +201,7 @@ export function WorkflowStudio({
             employees={employees}
             onChanged={changed}
             onOpenWorkflow={(id) => setView({ kind: "workflow", id })}
+            approvals={approvals}
           />
         )}
         {!shown && (

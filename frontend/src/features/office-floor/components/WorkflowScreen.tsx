@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { theme } from "@/features/office";
+import { NotifyButton, useApprovalAlerts, useApprovals } from "@/features/work";
 import { WorkflowStudio } from "@/features/workflow";
 import { useLessMotion } from "../hooks/useLessMotion";
 import { useOfficeRoster } from "../hooks/useOfficeRoster";
@@ -10,6 +11,8 @@ import { useOfficeRoster } from "../hooks/useOfficeRoster";
 export function WorkflowScreen({ officeId }: { officeId: number }) {
   const { office, employees, error, online } = useOfficeRoster(officeId);
   const [lessMotion] = useLessMotion();
+  const { approvals, loaded: approvalsLoaded } = useApprovals(officeId);
+  useApprovalAlerts(approvals, approvalsLoaded, (id) => employees.find((e) => e.id === id)?.name ?? "직원");
 
   if (error)
     return (
@@ -34,8 +37,9 @@ export function WorkflowScreen({ officeId }: { officeId: number }) {
           <span className={`h-2 w-2 rounded-full ${online ? "bg-[#3faf7e]" : "bg-[#d9534f]"}`} />
           {online ? "실시간" : "연결 끊김"}
         </span>
+        <NotifyButton />
       </header>
-      <WorkflowStudio officeId={officeId} employees={employees} lessMotion={lessMotion} />
+      <WorkflowStudio officeId={officeId} employees={employees} lessMotion={lessMotion} approvals={approvals} />
     </div>
   );
 }

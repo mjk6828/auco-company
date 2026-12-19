@@ -12,12 +12,26 @@ DEFAULT_MCP_URL = "http://127.0.0.1:8000/mcp"  # where employee claude processes
 DEFAULT_CLAUDE_HOME = Path.home() / ".claude"  # where installed skills can be copied from (read only)
 
 
+DEFAULT_APPROVAL_WAIT_S = 2 * 60 * 60.0
+MIN_APPROVAL_WAIT_S, MAX_APPROVAL_WAIT_S = 60.0, 24 * 60 * 60.0
+
+
+def _wait(raw: str | None) -> float:
+    """AUTOCO_APPROVAL_WAIT_S in seconds; anything unreadable or out of 60 s..24 h means the default."""
+    try:
+        value = float(raw) if raw else DEFAULT_APPROVAL_WAIT_S
+    except ValueError:
+        return DEFAULT_APPROVAL_WAIT_S
+    return value if MIN_APPROVAL_WAIT_S <= value <= MAX_APPROVAL_WAIT_S else DEFAULT_APPROVAL_WAIT_S
+
+
 @dataclass(frozen=True)
 class Settings:
     data_dir: Path = DEFAULT_DATA_DIR
     claude_bin: str = "claude"
     cors_regex: str = DEFAULT_CORS
-    approval_wait_s: float = 600.0  # how long an approval request waits for the owner before it expires
+    # how long an approval request waits for the owner before it expires: long enough for an owner who stepped away
+    approval_wait_s: float = DEFAULT_APPROVAL_WAIT_S
     mcp_url: str = DEFAULT_MCP_URL
     claude_home: Path = DEFAULT_CLAUDE_HOME
     draft_model: str = "sonnet"  # ✨ AI로 채우기 (role card drafts)
@@ -34,4 +48,5 @@ class Settings:
             claude_home=Path(os.environ.get("AUTOCO_CLAUDE_HOME", DEFAULT_CLAUDE_HOME)).expanduser(),
             draft_model=os.environ.get("AUTOCO_DRAFT_MODEL", "sonnet"),
             gh_bin=os.environ.get("AUTOCO_GH_BIN", "gh"),
+            approval_wait_s=_wait(os.environ.get("AUTOCO_APPROVAL_WAIT_S")),
         )

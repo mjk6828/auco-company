@@ -21,6 +21,8 @@ const STATE_LOOK: Record<NodeState, { label: string; cls: string }> = {
 
 export { STATE_LOOK };
 
+const ASKING_LOOK = { label: "🙋 승인 기다림", cls: "border-[#ffd36e] bg-[#fffaf0]" };
+
 interface Props {
   nodes: WorkflowNode[];
   edges: WorkflowEdge[];
@@ -36,6 +38,8 @@ interface Props {
   onDropEmployee?: (employeeId: number, x: number, y: number) => void;
   /** A run's node states (look-only mode). */
   states?: Record<string, NodeState>;
+  /** Nodes whose employee waits for the owner's 🙋 approval (look-only mode). */
+  asking?: Set<string>;
   /** Per-node problems, shown as a red outline. */
   problems?: Record<string, string[]>;
 }
@@ -56,6 +60,7 @@ export function WorkflowCanvas({
   onRemove,
   onDropEmployee,
   states,
+  asking,
   problems,
 }: Props) {
   const plane = useRef<HTMLDivElement>(null);
@@ -254,7 +259,8 @@ export function WorkflowCanvas({
         {nodes.map((n) => {
           const who = n.employee_id !== null ? people.get(n.employee_id) : undefined;
           const state = states?.[n.id];
-          const look = state ? STATE_LOOK[state] : null;
+          const asks = asking?.has(n.id) ?? false;
+          const look = asks ? ASKING_LOOK : state ? STATE_LOOK[state] : null;
           const wrong = problems?.[n.id];
           const on = selected?.kind === "node" && selected.id === n.id;
           return (
