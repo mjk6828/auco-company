@@ -93,17 +93,22 @@ export function cardInput(role: RoleCard): RoleCardInput {
 }
 
 /**
- * "📇 지금 내용으로 직무 저장": where the employee form's role would go. A built-in name can not be saved over,
- * an existing card of that name is updated (after asking), otherwise a new card is made.
+ * "📇 지금 내용으로 직무 저장": the card the employee form would become. The form's own card is edited (the card
+ * dialog is the "고칠까요?"); a built-in role becomes a new card under a free name ("내 개발자").
  */
-export function saveTarget(
-  name: string,
+export function formAsCard(
+  form: { role: string; role_emoji: string; persona: string; routine: string },
+  skills: readonly number[],
   roles: readonly RoleCard[],
-): { kind: "new" } | { kind: "update"; card: RoleCard } | { kind: "builtin" } {
-  const same = findRole(roles, name);
-  if (!same) return { kind: "new" };
-  return same.builtin ? { kind: "builtin" } : { kind: "update", card: same };
+): { card: RoleCard | null; initial: RoleCardInput } {
+  const texts = { emoji: form.role_emoji, persona: form.persona, routine: form.routine, skills: [...skills] };
+  const same = findRole(roles, form.role);
+  if (same && !same.builtin) return { card: same, initial: { name: same.name, ...texts } };
+  const name = same ? copyName(same, roles) : roleNameProblem(form.role, roles, null) ? "" : form.role.trim();
+  return { card: null, initial: { name, ...texts } };
 }
+
+export const EMPTY_CARD: RoleCardInput = { name: "", emoji: "", persona: "", routine: "", skills: [] };
 
 /** ✨ Would the draft replace text that is already there? Then ask first. */
 export function draftOverwrites(card: Pick<RoleCardInput, "persona" | "routine">): boolean {

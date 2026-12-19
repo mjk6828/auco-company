@@ -6,10 +6,10 @@ import {
   copyName,
   copyOf,
   draftOverwrites,
+  formAsCard,
   mergeRoleSnapshot,
   removeRole,
   roleNameProblem,
-  saveTarget,
   switchRole,
 } from "./roles";
 
@@ -90,11 +90,18 @@ describe("copies", () => {
   });
 });
 
-describe("saveTarget", () => {
-  it("never saves over a built-in role and asks before updating a card", () => {
-    expect(saveTarget("개발자", ROLES)).toEqual({ kind: "builtin" });
-    expect(saveTarget("마케터", ROLES)).toEqual({ kind: "update", card: ROLES[2] });
-    expect(saveTarget("새 직무", ROLES)).toEqual({ kind: "new" });
+describe("formAsCard", () => {
+  const form = { role: "", role_emoji: "📣", persona: "p", routine: "r" };
+  it("edits the form's own card", () => {
+    expect(formAsCard({ ...form, role: "마케터" }, [1], ROLES)).toEqual({
+      card: ROLES[2],
+      initial: { name: "마케터", emoji: "📣", persona: "p", routine: "r", skills: [1] },
+    });
+  });
+  it("makes a new card from a built-in role under a free name, or from a role no longer listed", () => {
+    expect(formAsCard({ ...form, role: "QA" }, [], ROLES)).toMatchObject({ card: null, initial: { name: "내 QA" } });
+    expect(formAsCard({ ...form, role: "우주비행사" }, [], ROLES).initial.name).toBe("우주비행사");
+    expect(formAsCard({ ...form, role: "가".repeat(30) }, [], ROLES).initial.name).toBe(""); // too long: owner names it
   });
 });
 
