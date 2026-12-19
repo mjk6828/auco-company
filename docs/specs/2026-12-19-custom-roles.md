@@ -74,8 +74,11 @@ staff 컨텍스트 안에 애그리거트를 하나 더한다. 직무는 직원�
   - 에이전트 출력이라 믿지 않는다. 백엔드가 직무 카드와 같은 규칙으로 검사하고(길이, 한 줄 이모지, 빈 기본 업무 거부), `skills`는 **넘긴 목록에 있는 slug만** 남겨 id로 바꾸고 8개로 자른다. 모양이 틀리면 "초안을 만들지 못했어요. 다시 눌러 주세요."
   - **저장하지 않는다.** 초안은 응답으로만 돌려주고, 화면의 칸에 글자로 채운다(텍스트로만 렌더링). 사람이 저장을 눌러야 `CreateRole`/`UpdateRole`이 다시 같은 검사를 거쳐 저장한다.
   - 초안은 직원 실행 권한을 넓히지 않는다: 권한 모드·항상 허용·모델은 카드에 없고, 추천 스킬은 이미 검토를 마친 것 중에서만, 실제로 붙는 것은 채용 때 다시 검사한다.
-- **구조**: staff에 포트 `RoleDrafter`(Protocol)와 유스케이스 `DraftRole`. 구현 `ClaudeRoleDrafter`는 work의 `AgentRunner`를 받아 쓰는 어댑터로, `main.py`에서 연결한다(컨텍스트 간 연결은 어댑터로). 프롬프트·스키마·출력 검사는 staff 도메인 `role_draft.py`에 두고 단위 테스트한다.
+- **구조**: staff에 포트 `RoleWriter`(Protocol)와 유스케이스 `DraftRole`. 구현 `ClaudeRoleWriter`는 work의 유스케이스 `AskOnce`(`work/application/ask_once.py`, 한 번 묻고 끝나는 말만 하기 실행)를 부르는 어댑터로, `main.py`에서 연결한다(컨텍스트 간 연결은 어댑터로). 프롬프트·스키마·출력 검사는 staff 도메인 `role_draft.py`에 두고 단위 테스트한다. 실행 id는 음수(-1, -2 …)라 업무 id와 겹치지 않는다.
 - **API**: `POST /api/roles/draft` `{name, about?}` → `{emoji, persona, routine, skills}`. 화면을 닫거나 취소하면 요청을 끊고, 백엔드는 끊긴 요청의 claude를 끝낸다.
+  - 끊김은 0.1초마다 확인한다(`_unless_disconnected`). 서버를 끄는 중이면 uvicorn의 `--timeout-graceful-shutdown 5`(Makefile)가 지나 요청이 취소되며 claude도 끝난다.
+  - 남이 쓴 스킬 설명은 공백을 한 칸으로 합쳐 한 줄로만 넣는다(설명이 다른 스킬 줄이나 규칙처럼 보이지 않게).
+  - 초안과 직무 카드·직원의 업무 스타일·기본 업무에서 보이지 않는 제어·서식 문자(양방향 덮어쓰기, 폭 없는 공백 등)를 지운다(`shared/prompt_blocks.visible_text`). 화면에 보이는 글과 claude가 받는 글이 같아야 사람이 검토할 수 있다.
 - **테스트**: 자동 테스트는 `FakeRunner`(정해 둔 JSON 결과, 모양이 틀린 결과, 느린 실행·취소)로만. 실제 claude는 수동 확인에서 `haiku`로 한 번.
 
 ## 프론트 설계

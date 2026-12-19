@@ -150,3 +150,15 @@ def test_recommend_by_names_matches_slug_or_name_loosely():
     skills = [(1, "prd-development", "PRD Development"), (2, "x", "User Story"), (3, "story", "story")]
     assert recommend_by_names(["prd_development", "user-story"], skills) == [1, 2]
     assert recommend_by_names([], skills) == []
+
+
+def test_card_and_employee_texts_lose_hidden_characters():
+    from app.staff.domain.employee import AvatarLook, Employee, PermissionMode
+
+    c = card(persona="you \u202eare\u200b", routine="점검\x07해줘\n보고 👩\u200d💻")
+    assert (c.persona, c.routine) == ("you are", "점검해줘\n보고 👩\u200d💻")
+    e = Employee.hire(
+        1, set(), name="토리", role="QA", persona="a\u202eb", model="haiku",
+        permission_mode=PermissionMode.DEFAULT, look=AvatarLook(), routine="x\u2067y",
+    )  # fmt: skip
+    assert (e.persona, e.routine) == ("ab", "xy")

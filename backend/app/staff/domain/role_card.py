@@ -14,6 +14,7 @@ from datetime import datetime
 from typing import Optional
 
 from ...shared.domain import Conflict, Invalid, utcnow
+from ...shared.prompt_blocks import visible_text
 
 MAX_ROLE_NAME = 20
 MAX_EMOJI = 8
@@ -64,7 +65,7 @@ def role_emoji(text: str) -> str:
 
 
 def _text(value: str, limit: int, what: str) -> str:
-    value = value.strip()
+    value = visible_text(value).strip()
     if len(value) > limit:
         raise Invalid(f"{what}은(는) {limit}자까지 적을 수 있어요.")
     return value

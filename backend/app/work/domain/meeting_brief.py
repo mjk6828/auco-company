@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 from ...shared.domain import Invalid
-from ...shared.prompt_blocks import block, data  # noqa: F401  (data: re-exported for callers)
+from ...shared.prompt_blocks import block
 from .issue import MAX_PLAN_ITEMS, MAX_PLAN_PROMPT, Issue, MeetingNote, NoteKind, Plan
 from .ports import Member
 from .task import TaskKind

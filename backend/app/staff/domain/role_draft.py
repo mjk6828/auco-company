@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ...shared.domain import Invalid, Unavailable
-from ...shared.prompt_blocks import block
+from ...shared.prompt_blocks import block, visible_text
 from .ports import UsableSkill
 from .role_card import BUILTIN_ROLES, MAX_CARD_ROUTINE, MAX_CARD_SKILLS, MAX_PERSONA, role_emoji
 
@@ -51,8 +51,8 @@ SCHEMA = json.dumps(
         "type": "object",
         "properties": {
             "emoji": {"type": "string", "maxLength": 8},
-            "persona": {"type": "string", "maxLength": 1000},
-            "routine": {"type": "string", "maxLength": 2000},
+            "persona": {"type": "string", "maxLength": MAX_PERSONA},
+            "routine": {"type": "string", "maxLength": MAX_CARD_ROUTINE},
             "skills": {"type": "array", "items": {"type": "string"}, "maxItems": MAX_CARD_SKILLS},
         },
         "required": ["emoji", "persona", "routine", "skills"],
@@ -70,7 +70,10 @@ def about_text(text: str) -> str:
 
 def prompt(name: str, about: str, skills: Sequence[UsableSkill]) -> str:
     """`name` is a checked role name, `about` a checked line, the skills' descriptions come from strangers."""
-    lines = "\n".join(f"{s.slug}: {s.description}"[:MAX_SKILL_LINE] for s in skills[:MAX_SKILLS_SHOWN])
+    # one line per skill: a description can not start lines of its own (a fake skill or "rule")
+    lines = "\n".join(
+        f"{s.slug}: {' '.join(s.description.split())}"[:MAX_SKILL_LINE] for s in skills[:MAX_SKILLS_SHOWN]
+    )
     parts = [block("role", name, 100)]
     if about:
         parts.append(block("about", about, MAX_ABOUT + 50))
@@ -88,9 +91,10 @@ class Draft:
 
 
 def _string(value: Any, limit: int) -> str:
-    if not isinstance(value, str) or not value.strip() or len(value.strip()) > limit:
+    text = visible_text(value).strip() if isinstance(value, str) else ""
+    if not text or len(text) > limit:
         raise Unavailable(FAILED)
-    return value.strip()
+    return text
 
 
 def read(raw: str, skills: Sequence[UsableSkill]) -> Draft:

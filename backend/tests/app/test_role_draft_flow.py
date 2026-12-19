@@ -112,3 +112,24 @@ async def test_a_slow_or_cancelled_ask_stops_the_run_and_cleans_up(anyio_backend
     with pytest.raises(asyncio.CancelledError):
         await job
     assert runner.stopped == 2 and _gone(runner.requests[-1].workdir)
+
+
+@pytest.mark.anyio
+async def test_the_lock_is_free_after_a_timed_out_draft(anyio_backend):
+    from app.staff.application.roles import DraftRole
+    from app.staff.infrastructure.role_writer import ClaudeRoleWriter
+
+    class _NoSkills:
+        def usable(self, ids):  # type: ignore[no-untyped-def]
+            return set()
+
+        def usable_listing(self):  # type: ignore[no-untyped-def]
+            return []
+
+    runner = _Endless()
+    draft = DraftRole(ClaudeRoleWriter(AskOnce(runner, "haiku", timeout_s=0.05)), _NoSkills())  # type: ignore[arg-type]
+    with pytest.raises(Unavailable):
+        await draft("마케터")
+    with pytest.raises(Unavailable):  # not "이미 초안을 쓰고 있어요"
+        await draft("마케터")
+    assert runner.stopped == 2

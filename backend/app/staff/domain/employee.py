@@ -7,6 +7,7 @@ from enum import Enum
 from typing import Optional
 
 from ...shared.domain import Conflict, Invalid, utcnow
+from ...shared.prompt_blocks import visible_text
 from .role_card import DEFAULT_EMOJI, role_emoji, role_name
 
 MAX_DESKS = 8
@@ -62,7 +63,7 @@ def allocate_desk(taken: set[int]) -> int:
 
 
 def _routine(text: str) -> str:
-    text = text.strip()
+    text = visible_text(text).strip()
     if len(text) > MAX_ROUTINE:
         raise Invalid(f"기본 업무는 {MAX_ROUTINE}자까지 적을 수 있어요.")
     return text
@@ -126,7 +127,7 @@ class Employee:
             office_id=office_id,
             name=_required(name, "이름"),
             role=role_name(role),
-            persona=persona.strip(),
+            persona=visible_text(persona).strip(),
             model=_required(model, "모델"),
             permission_mode=permission_mode,
             look=look,
@@ -157,7 +158,7 @@ class Employee:
         if emoji is not None:
             self.role_emoji = role_emoji(emoji)
         if persona is not None:
-            self.persona = persona.strip()
+            self.persona = visible_text(persona).strip()
         if model is not None:
             self.model = _required(model, "모델")
         if permission_mode is not None:

@@ -78,7 +78,7 @@ async def _unless_disconnected(request: Request, work: Awaitable[T]) -> T:
     job = asyncio.ensure_future(work)
     try:
         while True:
-            done, _ = await asyncio.wait({job}, timeout=0.5)
+            done, _ = await asyncio.wait({job}, timeout=0.1)
             if done:
                 return job.result()
             if await request.is_disconnected():

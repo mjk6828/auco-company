@@ -32,3 +32,10 @@ def block(tag: str, text: str, limit: int, **attrs: str) -> str:
     clean = clean if len(clean) <= limit else clean[: limit - 1] + "…"
     head = " ".join(f'{k}="{_attr(v)}"' for k, v in attrs.items())
     return f"<{tag}{' ' + head if head else ''}>\n{clean}\n</{tag}>"
+
+
+def visible_text(text: str) -> str:
+    """Owner-reviewed text that becomes a prompt later (a role card's persona or routine): no control or format
+    characters (bidi overrides, zero-width marks) that would make it read differently on screen than to claude.
+    Line breaks, tabs and the emoji joiner stay."""
+    return "".join(c for c in text if c in "\n\t\u200d" or unicodedata.category(c) not in ("Cc", "Cf"))
