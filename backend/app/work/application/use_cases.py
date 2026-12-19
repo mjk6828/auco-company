@@ -537,8 +537,10 @@ class RequestApproval:
         waiter: ApprovalWaiter,
         bus: EventBus,
         wait: timedelta,
+        members: MemberDirectory,
     ) -> None:
         self.approvals, self.tasks, self.waiter, self.bus, self.wait = approvals, tasks, waiter, bus, wait
+        self.members = members
         # auto-refusals already written to a task's diary: an agent stuck in a loop gets one line, not hundreds
         self._noted: set[tuple[int, str]] = set()
 
@@ -560,6 +562,14 @@ class RequestApproval:
             tool_input=tool_input,
             wait=self.wait,
         )
+        # "항상 허용" saved while this claude was already running: its --allowedTools is from the start, so the rule
+        # is honoured here. The rule is recomputed from this very request, so it matches exactly what was saved.
+        member = self.members.find(task.employee_id) if ask.rule else None
+        if member is not None and ask.rule in member.allowed_tools:
+            if (task_id, f"rule:{ask.rule}") not in self._noted:
+                self._noted.add((task_id, f"rule:{ask.rule}"))
+                await _diary(self.tasks, self.bus, ask, f"✅ 항상 허용 목록에 있어 바로 허용했어요: {ask.rule}")
+            return Verdict(True)
         # The same question still waiting: claude dropped its earlier call (or retried it), so this one waits on the
         # request the owner already sees instead of adding a copy of it.
         waiting = self.approvals.list_pending_for_task(task_id)
@@ -638,9 +648,24 @@ class DecideApproval:
         except DomainError as exc:  # e.g. the list filled up in between: allowed once, not remembered
             log.warning("approval %s: could not remember %s: %s", a.id, a.rule, exc)
             text = f"{text} (항상 허용은 저장하지 못했어요)"
+            remember = False
         await _diary(self.tasks, self.bus, a, text)
         await self.bus.publish(ApprovalChanged(approval=a))
+        if remember:
+            await self._allow_the_same(a)
         return approval_view(a)
+
+    async def _allow_the_same(self, a: ApprovalRequest) -> None:
+        """The owner just said "always" for this rule: the same employee's other requests for it stop waiting."""
+        for other in self.approvals.list_pending(a.office_id):
+            if other.employee_id != a.employee_id or other.rule != a.rule or other.id == a.id:
+                continue
+            other.decide(True)
+            if not self.approvals.close(other):  # decided or closed in the meantime
+                continue
+            self.waiter.wake(other.id)  # type: ignore[arg-type]
+            await _diary(self.tasks, self.bus, other, f"✅ 허용됨 (항상 허용: {a.rule})")
+            await self.bus.publish(ApprovalChanged(approval=other))
 
 
 class ListApprovals:
