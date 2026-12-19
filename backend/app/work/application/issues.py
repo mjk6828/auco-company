@@ -34,6 +34,7 @@ class PlanItemView:
 class PlanView:
     summary: str
     tasks: list[PlanItemView]
+    key: str  # send back with ▶ 진행 (see Issue.ensure_plan_seen)
 
 
 @dataclass(frozen=True)
@@ -95,7 +96,9 @@ def plan_states(issue: Issue, made: dict[int, Task], present: set[int]) -> list[
 
 def issue_view(i: Issue) -> IssueView:
     plan = (
-        PlanView(i.plan.summary, [PlanItemView(t.assignee_id, t.prompt, list(t.after)) for t in i.plan.items])
+        PlanView(
+            i.plan.summary, [PlanItemView(t.assignee_id, t.prompt, list(t.after)) for t in i.plan.items], i.plan.key
+        )
         if i.plan
         else None
     )
@@ -530,8 +533,9 @@ STALLED = "진행하던 차례가 사라져 멈췄어요(서버 재시작이나 
 class RevisePlan(_Meeting):
     """✏️ 계획 고치기: the owner edits assignees, work orders, order or drops items before approving."""
 
-    async def __call__(self, issue_id: int, raw: dict) -> IssueView:  # type: ignore[type-arg]
+    async def __call__(self, issue_id: int, raw: dict, plan_key: str) -> IssueView:  # type: ignore[type-arg]
         issue = _load(self.issues, issue_id)
+        issue.ensure_plan_seen(plan_key)  # the edits start from the plan the owner saw, not one changed since
         issue.revise_plan(Plan.parse(raw, {m.id for m in self.members.members_of(issue.office_id)}))
         if not self.issues.save(issue, expect=IssueStatus.PLANNED):
             raise Conflict("이슈가 그사이 바뀌었어요. 다시 확인해 주세요.")
@@ -542,8 +546,9 @@ class RevisePlan(_Meeting):
 class ApprovePlan(_Meeting):
     """▶ 진행: the owner approved the plan; the first items start."""
 
-    async def __call__(self, issue_id: int) -> IssueView:
+    async def __call__(self, issue_id: int, plan_key: str) -> IssueView:
         issue = _load(self.issues, issue_id)
+        issue.ensure_plan_seen(plan_key)
         if issue.plan is not None:  # someone in the plan may have left since the meeting
             issue.revise_plan(
                 Plan.parse(issue.plan.to_dict(), {m.id for m in self.members.members_of(issue.office_id)})

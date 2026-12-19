@@ -201,3 +201,10 @@ def test_a_plan_that_could_not_be_read_is_not_approved():
     i.plan = None  # what a corrupt stored plan reads back as
     with pytest.raises(Conflict):
         i.approve_plan()
+
+
+def test_plan_key_names_the_exact_plan():
+    a = Plan.parse({"summary": "s", "tasks": [{"assignee_id": 1, "prompt": "일"}]}, {1, 2})
+    same = Plan.parse({"tasks": [{"prompt": "일", "assignee_id": 1, "after": []}], "summary": "s"}, {1, 2})
+    other = Plan.parse({"summary": "s", "tasks": [{"assignee_id": 2, "prompt": "일"}]}, {1, 2})
+    assert a.key == same.key != other.key

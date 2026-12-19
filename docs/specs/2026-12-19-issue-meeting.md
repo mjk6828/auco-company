@@ -142,8 +142,8 @@ open → meeting → planned → in_progress → reporting → review → done
 - `POST /api/offices/{id}/issues`, `GET /api/offices/{id}/issues?status=`, `PATCH /api/issues/{id}`(제목·설명·우선순위, `open`일 때만)
 - `POST /api/issues/{id}/start` `{rounds}` → 팀장 없음 400, 이미 진행 중 409
 - `GET /api/issues/{id}` → 이슈와 회의록, 연결된 업무 요약
-- `PUT /api/issues/{id}/plan` `{tasks}` → 사용자가 고친 계획(검증)
-- `POST /api/issues/{id}/plan/approve`, `POST /api/issues/{id}/rethink` `{note}`, `POST /api/issues/{id}/done`, `POST /api/issues/{id}/close`
+- `PUT /api/issues/{id}/plan` `{summary, tasks, plan_key}` → 사용자가 고친 계획(검증, `plan_key`는 고치기 시작한 계획의 키)
+- `POST /api/issues/{id}/plan/approve` `{plan_key}`(본 계획의 `plan.key`), `POST /api/issues/{id}/rethink` `{note}`, `POST /api/issues/{id}/done`, `POST /api/issues/{id}/close`
 - `POST /api/employees/{id}/lead` → 팀장 지정
 - WebSocket: `issue`(이슈 뷰), `meeting_note`(새 발언). 프론트 새 feature `issues`가 소유한다.
 
@@ -172,11 +172,18 @@ open → meeting → planned → in_progress → reporting → review → done
   - 계획 승인 후 담당자가 `calc.py`에 `sub`를 추가하고 `test_calc.py`를 만들었다(직접 pytest를 돌려 3개 통과).
   - 담당자가 테스트 실행(Bash)을 승인 요청하자 그 부분이 막혔다. 답하지 않은 요청은 약 5분 만에 claude CLI 쪽에서 "sent no response or progress"로 끝났다. `MCP_TOOL_TIMEOUT`을 대기 시간 + 60초로 넣었는데도 그랬다. 그 요청 줄은 화면 목록에서 대기 중으로 남았다.
   - 이것은 승인 요청 기능의 문제라 이 브랜치에서 고치지 않았다. 팀장 보고 단계는 실제 claude로는 확인하지 못했다(가짜 CLI로만 확인).
+  - 이슈 닫기는 실행 중인 업무 취소, 대기 승인 닫기, claude 프로세스 종료까지 정상이었다.
   - 이후 승인 쪽에서 고쳤다(`2026-12-19-approval.md`의 "승인 대기 5분 끊김 고침").
 - **팀장 보고까지 실제 haiku로 확인(2026-12-19, 승인 고친 뒤):** 팀장 1명과 문서 담당 1명, 바퀴 1, 스크래치 폴더, 이슈 "README.md 만들기".
   - 회의 → 계획(확인 업무 → 작성 업무, `after` 순서) → ▶ 진행 → 업무 2개 완료(승인 요청 3건 허용) → 팀장 보고 → `review`까지 이어졌다.
   - 보고 차례는 `Glob`·`Read`만 썼고 승인 요청이나 파일 변경은 없었다. 보고 글은 한 일, 검증, 사용자가 확인할 점(미리 있던 파일, 추측한 문장)을 실제 결과와 맞게 적었다.
-  - 이슈 닫기는 실행 중인 업무 취소, 대기 승인 닫기, claude 프로세스 종료까지 정상이었다.
+- **후속 수정(2026-12-19):**
+  - ▶ 진행은 사용자가 본 계획만 실행한다. 이슈 응답의 `plan.key`(계획 내용의 해시)를 `POST /plan/approve` `{plan_key}`로 돌려보내고, 그사이 계획이 바뀌었으면(다시 회의, 다른 탭에서 고침) 409로 거절한다. 계획 카드는 서버의 계획이 바뀌었을 때 손대지 않은 상태면 그것으로 바꿔 보여준다(자기가 저장한 뒤 실시간 알림이 오기 전에 옛 계획으로 되돌아가지 않게, 바뀐 순간에만 맞춘다).
+  - 고친 계획을 저장한 뒤 ▶ 진행이 실패해도, 저장된 계획을 바로 보드에 알린다(`onChanged`).
+  - ✏️ 저장(`PUT /plan`)도 고치기 시작한 계획의 `plan_key`를 받는다. 그사이 다른 곳에서 계획이 바뀌었으면 409로 거절해 덮어쓰지 않는다. 카드는 저장에서 409를 받으면 고치던 내용을 버리고 서버의 지금 계획을 다시 보여주며 그 이유를 적는다(받은 시점의 props가 아니라 그 뒤 실시간 알림까지 따라간다). 저장은 됐고 ▶ 진행에서 409가 나면(예: 이전 업무가 아직 안 끝남) 고친 계획을 그대로 두고 오류만 보여준다. 저장하는 동안에는 입력을 잠근다(그때 고친 내용이 저장된 계획에 덮여 사라지지 않게). (리뷰 반영)
+  - 브라우저 확인: 고치던 중 다른 곳에서 계획이 바뀐 뒤 ▶ 진행 → 저장 409, 진행 요청 없음, 서버 계획 그대로, 카드가 바뀐 계획을 보여줌 → 다시 ▶ 진행하면 그 계획이 실행됨. 저장 중 입력 잠김 확인. 저장 성공 뒤 진행 409 → 고친 계획 유지, 다시 진행하면 저장된 키로 실행.
+  - 브라우저 확인(실제 haiku 회의 1번): 고친 계획 저장 → 진행 실패(요청 가로채기)에도 고친 내용 유지·다시 열어도 유지, 진행은 새 키로 감. 다른 곳에서 계획을 바꾸면 카드가 바뀐 계획을 보여주고 진행은 그 키로 감.
+  - 이슈 상세는 가장 최근 불러오기를 시작한 뒤 실시간으로 들은 회의 발언을 따로 모아 두었다가, 불러온 회의록에 합친다. 불러오는 동안(처음 열 때 포함) 도착한 발언이 빠지지 않는다. 서버는 발언을 저장한 뒤 알리므로, 불러오기를 시작하기 전에 들은 것은 응답에 이미 들어 있다.
 
 ## 사용량
 

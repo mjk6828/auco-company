@@ -3,6 +3,8 @@ the plan, the team works, the lead reports, the owner reviews. See docs/specs/20
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -123,6 +125,12 @@ class Plan:
             "tasks": [{"assignee_id": i.assignee_id, "prompt": i.prompt, "after": list(i.after)} for i in self.items],
         }
 
+    @property
+    def key(self) -> str:
+        """Names this exact plan: the screen sends back the key of the plan the owner saw when approving it."""
+        raw = json.dumps(self.to_dict(), ensure_ascii=False, sort_keys=True)
+        return hashlib.sha256(raw.encode()).hexdigest()[:16]
+
 
 @dataclass
 class Issue:
@@ -228,6 +236,14 @@ class Issue:
     @property
     def report_step(self) -> int:
         return self.meetings * self.STEPS + self.STEPS - 1
+
+    def ensure_plan_seen(self, plan_key: str) -> None:
+        """The owner approves what they saw: a plan changed since (new meeting, edit elsewhere) is not run."""
+        self._require(IssueStatus.PLANNED)
+        if self.plan is None:
+            raise Conflict("업무 계획을 읽을 수 없어요. 다시 회의해 주세요.")
+        if plan_key != self.plan.key:
+            raise Conflict("업무 계획이 그사이 바뀌었어요. 바뀐 계획을 확인한 뒤 다시 진행해 주세요.")
 
     def approve_plan(self) -> Plan:
         self._require(IssueStatus.PLANNED)

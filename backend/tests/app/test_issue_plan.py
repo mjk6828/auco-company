@@ -27,6 +27,19 @@ def work(fail: set[str] | None = None) -> Callable[[AgentRequest], AgentOutcome]
     return answer
 
 
+def approve(api: Api, issue_id: int, status: int = 200) -> dict:
+    """▶ 진행 the way the screen does it: with the key of the plan it shows."""
+    key = detail(api, issue_id)["issue"]["plan"]["key"]
+    return api.call("POST", f"/api/issues/{issue_id}/plan/approve", status, json={"plan_key": key})
+
+
+def revise(api: Api, issue_id: int, plan: dict[str, Any], status: int = 200) -> dict:
+    """✏️ 저장 the way the screen does it: edits on top of the plan it shows."""
+    issue = detail(api, issue_id)["issue"]
+    key = issue["plan"]["key"] if issue["plan"] else ""
+    return api.call("PUT", f"/api/issues/{issue_id}/plan", status, json={**plan, "plan_key": key})
+
+
 def planned(api: Api, plan: dict[str, Any] | Callable[[list[dict]], dict[str, Any]], n: int = 2):  # type: ignore[no-untyped-def]
     office, lead, members = team(api, n)
     raw = plan(members) if callable(plan) else plan
@@ -42,7 +55,7 @@ def planned(api: Api, plan: dict[str, Any] | Callable[[list[dict]], dict[str, An
 def test_nothing_runs_until_the_owner_approves_then_after_order_and_report(api: Api):
     office, lead, (tori, momo), i = planned(api, lambda m: plan_for(m[0]["id"], m[1]["id"]))
     assert all(r.talk_only for r in api.runner.requests)  # only the meeting so far
-    approved = api.call("POST", f"/api/issues/{i['id']}/plan/approve")
+    approved = approve(api, i["id"])
     assert approved["status"] == "in_progress"
     d = wait_issue(api, i["id"], "review")
     work_runs = [r for r in api.runner.requests if not r.talk_only]
@@ -65,7 +78,7 @@ def test_items_without_order_start_together(api: Api):
 
     office, _, members, i = planned(api, parallel)
     api.runner.hold = True
-    api.call("POST", f"/api/issues/{i['id']}/plan/approve")
+    approve(api, i["id"])
     ids = detail(api, i["id"])["plan_tasks"]
     assert all(ids)
     for t in ids:
@@ -81,7 +94,7 @@ def test_a_failed_item_skips_what_comes_after_it_and_is_reported(api: Api):
     meeting = api.runner.outcome
     rest = work(fail={"0번 일"})
     api.runner.outcome = lambda r: meeting(r) if r.talk_only else rest(r)
-    api.call("POST", f"/api/issues/{i['id']}/plan/approve")
+    approve(api, i["id"])
     d = wait_issue(api, i["id"], "review")
     assert d["progress"] == ["failed", "skipped"]
     report = next(r for r in api.runner.requests if "Write the report" in r.prompt)
@@ -91,26 +104,26 @@ def test_a_failed_item_skips_what_comes_after_it_and_is_reported(api: Api):
 def test_the_owner_edits_the_plan_before_approving(api: Api):
     office, lead, (tori, momo), i = planned(api, lambda m: plan_for(m[0]["id"], m[1]["id"]))
     edited = {"summary": "모모 혼자", "tasks": [{"assignee_id": momo["id"], "prompt": "고친 일", "after": []}]}
-    view = api.call("PUT", f"/api/issues/{i['id']}/plan", json=edited)
+    view = revise(api, i["id"], edited)
     assert view["plan"]["tasks"] == [{"assignee_id": momo["id"], "prompt": "고친 일", "after": []}]
     bad = {"tasks": [{"assignee_id": 999, "prompt": "x", "after": []}]}
-    assert api.call("PUT", f"/api/issues/{i['id']}/plan", 400, json=bad)["detail"]
-    api.call("POST", f"/api/issues/{i['id']}/plan/approve")
+    assert revise(api, i["id"], bad, 400)["detail"]
+    approve(api, i["id"])
     wait_issue(api, i["id"], "review")
     assert [r.prompt for r in api.runner.requests if not r.talk_only][0] == "고친 일"
-    api.call("PUT", f"/api/issues/{i['id']}/plan", 409, json=edited)  # only while waiting for approval
+    revise(api, i["id"], edited, 409)  # only while waiting for approval
 
 
 def test_approving_a_plan_whose_assignee_left_is_refused(api: Api):
     office, lead, (tori, momo), i = planned(api, lambda m: plan_for(m[0]["id"], m[1]["id"]))
     api.call("DELETE", f"/api/employees/{momo['id']}", 204)
-    assert api.call("POST", f"/api/issues/{i['id']}/plan/approve", 400)["detail"]
+    assert approve(api, i["id"], 400)["detail"]
     assert detail(api, i["id"])["issue"]["status"] == "planned"
 
 
 def test_rethink_from_the_report_starts_a_new_round(api: Api):
     office, lead, (tori, momo), i = planned(api, lambda m: plan_for(m[0]["id"], m[1]["id"]))
-    api.call("POST", f"/api/issues/{i['id']}/plan/approve")
+    approve(api, i["id"])
     wait_issue(api, i["id"], "review")
     api.call("POST", f"/api/issues/{i['id']}/rethink", json={"note": "테스트도 해 주세요"})
     d = wait_issue(api, i["id"], "planned")
@@ -118,14 +131,14 @@ def test_rethink_from_the_report_starts_a_new_round(api: Api):
     assert d["progress"] == ["ready", "waiting"]  # the first round's tasks don't count for this one
     opening = [r for r in api.runner.requests if r.talk_only][-3 - 1]
     assert "테스트도 해 주세요" in opening.prompt
-    api.call("POST", f"/api/issues/{i['id']}/plan/approve")
+    approve(api, i["id"])
     assert wait_issue(api, i["id"], "review")["progress"] == ["done", "done"]
 
 
 def test_closing_a_running_plan_cancels_its_tasks(api: Api):
     office, lead, (tori, momo), i = planned(api, lambda m: plan_for(m[0]["id"], m[1]["id"]))
     api.runner.hold = True
-    api.call("POST", f"/api/issues/{i['id']}/plan/approve")
+    approve(api, i["id"])
     first = detail(api, i["id"])["plan_tasks"][0]
     api.wait_running(first)
     api.call("POST", f"/api/issues/{i['id']}/close")
@@ -146,7 +159,7 @@ def test_an_assignee_leaving_mid_plan_skips_their_item(api: Api):
         },
     )
     api.runner.hold = True
-    api.call("POST", f"/api/issues/{i['id']}/plan/approve")
+    approve(api, i["id"])
     first = detail(api, i["id"])["plan_tasks"][0]
     api.wait_running(first)
     api.call("DELETE", f"/api/employees/{momo['id']}", 204)  # idle, waiting for 토리
@@ -167,7 +180,7 @@ def test_a_failed_report_fails_the_issue(api: Api):
         return meeting(r) if r.talk_only else rest(r)
 
     api.runner.outcome = answer
-    api.call("POST", f"/api/issues/{i['id']}/plan/approve")
+    approve(api, i["id"])
     d = wait_issue(api, i["id"], "failed")
     assert "보고" in d["issue"]["failure"]
 
@@ -175,7 +188,7 @@ def test_a_failed_report_fails_the_issue(api: Api):
 def test_finished_work_of_someone_who_left_still_counts(api: Api):
     office, lead, (tori, momo), i = planned(api, lambda m: plan_for(m[0]["id"], m[1]["id"]))
     api.runner.hold = True
-    api.call("POST", f"/api/issues/{i['id']}/plan/approve")
+    approve(api, i["id"])
     first = detail(api, i["id"])["plan_tasks"][0]
     api.wait_running(first)
     api.release(first)
@@ -195,7 +208,7 @@ def test_the_report_neither_continues_nor_keeps_the_leads_session_and_cannot_wri
     work_ = api.order(lead["id"], "평소 업무")
     api.wait_status(lead["id"], work_["id"], "done")
     session = api.employee(office["id"], lead["id"])["session_id"]
-    api.call("POST", f"/api/issues/{i['id']}/plan/approve")
+    approve(api, i["id"])
     wait_issue(api, i["id"], "review")
     report = next(r for r in api.runner.requests if "Write the report" in r.prompt)
     assert report.resume_session is None and report.persist_session is False
@@ -216,7 +229,7 @@ def test_a_hostile_result_reaches_the_report_only_as_data(api: Api):
         return meeting(r) if r.talk_only else work()(r)
 
     api.runner.outcome = answer
-    api.call("POST", f"/api/issues/{i['id']}/plan/approve")
+    approve(api, i["id"])
     wait_issue(api, i["id"], "review")
     report = next(r for r in api.runner.requests if "Write the report" in r.prompt)
     assert "‹/result›" in report.prompt and report.prompt.count("</result>") == 3  # summary, order, answer
@@ -225,7 +238,7 @@ def test_a_hostile_result_reaches_the_report_only_as_data(api: Api):
 def test_cancelling_a_plan_task_skips_what_comes_after_it(api: Api):
     office, lead, (tori, momo), i = planned(api, lambda m: plan_for(m[0]["id"], m[1]["id"]))
     api.runner.hold = True
-    api.call("POST", f"/api/issues/{i['id']}/plan/approve")
+    approve(api, i["id"])
     first = detail(api, i["id"])["plan_tasks"][0]
     api.wait_running(first)
     api.call("POST", f"/api/tasks/{first}/cancel")  # from the employee's panel
@@ -240,7 +253,7 @@ def test_cancelling_a_plan_task_skips_what_comes_after_it(api: Api):
 def test_the_lead_leaving_before_the_report_fails_the_issue(api: Api):
     office, lead, (tori, _), i = planned(api, lambda m: plan_for(m[0]["id"]))
     api.runner.hold = True
-    api.call("POST", f"/api/issues/{i['id']}/plan/approve")
+    approve(api, i["id"])
     first = detail(api, i["id"])["plan_tasks"][0]
     api.wait_running(first)
     api.call("DELETE", f"/api/employees/{lead['id']}", 204)
@@ -262,7 +275,7 @@ def test_restart_mid_plan_goes_on_and_reports(tmp_path, workdir):  # type: ignor
         api = Api(client, runner, workdir)
         office, lead, (tori, momo), i = planned(api, lambda m: plan_for(m[0]["id"], m[1]["id"]))
         runner.hold = True
-        api.call("POST", f"/api/issues/{i['id']}/plan/approve")
+        approve(api, i["id"])
         api.wait_running(detail(api, i["id"])["plan_tasks"][0])
     runner2 = FakeRunner()
     runner2.outcome = work()
@@ -270,3 +283,28 @@ def test_restart_mid_plan_goes_on_and_reports(tmp_path, workdir):  # type: ignor
         api = Api(client, runner2, workdir)
         d = wait_issue(api, i["id"], "review")
         assert d["progress"] == ["failed", "skipped"]  # cut off by the restart; the lead still reports
+
+
+def test_a_plan_changed_since_the_owner_saw_it_is_not_run(api: Api):
+    office, lead, (tori, momo), i = planned(api, lambda m: plan_for(m[0]["id"], m[1]["id"]))
+    seen = detail(api, i["id"])["issue"]["plan"]
+    edited = {"summary": "다른 탭에서 고침", "tasks": [{"assignee_id": tori["id"], "prompt": "고친 일", "after": []}]}
+    changed = revise(api, i["id"], edited)  # another tab
+    assert changed["plan"]["key"] != seen["key"]
+    mine = {"summary": "이 탭에서 고침", "tasks": [{"assignee_id": momo["id"], "prompt": "내 일", "after": []}]}
+    stale = {**mine, "plan_key": seen["key"]}  # edits made on the plan seen before the other tab's
+    assert "바뀌었어요" in api.call("PUT", f"/api/issues/{i['id']}/plan", 409, json=stale)["detail"]
+    assert detail(api, i["id"])["issue"]["plan"]["key"] == changed["plan"]["key"]  # not overwritten
+
+    refused = api.call("POST", f"/api/issues/{i['id']}/plan/approve", 409, json={"plan_key": seen["key"]})
+    assert "바뀌었어요" in refused["detail"]
+    assert detail(api, i["id"])["issue"]["status"] == "planned"
+    assert all(r.talk_only for r in api.runner.requests)  # nothing ran
+
+    assert approve(api, i["id"])["status"] == "in_progress"  # the plan now shown runs
+
+
+def test_approving_needs_the_plan_key(api: Api):
+    office, lead, members, i = planned(api, lambda m: plan_for(m[0]["id"], m[1]["id"]))
+    api.call("POST", f"/api/issues/{i['id']}/plan/approve", 422)
+    assert detail(api, i["id"])["issue"]["status"] == "planned"

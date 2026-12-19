@@ -13,6 +13,7 @@ import {
   planProblem,
   removeItem,
   toggleAfter,
+  withHeard,
 } from "./board";
 
 function issue(id: number, over: Partial<Issue> = {}): Issue {
@@ -28,6 +29,7 @@ function note(id: number, meeting = 1): MeetingNote {
 }
 
 const plan: Plan = {
+  key: "k",
   summary: "s",
   tasks: [
     { assignee_id: 2, prompt: "a", after: [] },
@@ -69,6 +71,12 @@ describe("board", () => {
     m = applyNote(m, note(3));
     expect(m.map((n) => n.id)).toEqual([1, 2, 3]);
     expect(meetingsOf(m).map((g) => [g.meeting, g.notes.map((n) => n.id)])).toEqual([[2, [2]], [1, [1, 3]]]);
+  });
+
+  it("keeps notes heard while the minutes were loading", () => {
+    // the fetch answered with notes 1-2; note 3 arrived live before the answer, note 2 was heard and fetched
+    expect(withHeard([note(1), note(2)], [note(3), note(2)]).map((n) => n.id)).toEqual([1, 2, 3]);
+    expect(withHeard([note(1)], []).map((n) => n.id)).toEqual([1]);
   });
 
   it("offers the right buttons", () => {

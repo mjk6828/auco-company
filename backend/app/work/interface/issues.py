@@ -45,6 +45,11 @@ class PlanItemIn(BaseModel):
 class PlanIn(BaseModel):
     summary: str = ""
     tasks: list[PlanItemIn]
+    plan_key: str  # `plan.key` of the plan these edits started from
+
+
+class ApproveIn(BaseModel):
+    plan_key: str  # the `plan.key` of the plan the owner saw
 
 
 class IssuePatch(BaseModel):
@@ -95,12 +100,12 @@ def build_router(
     @r.put("/issues/{issue_id}/plan")
     async def revise_(issue_id: int, body: PlanIn) -> dict[str, Any]:
         """✏️ the owner's edit of the plan (checked like the lead's)."""
-        return asdict(await revise(issue_id, body.model_dump()))
+        return asdict(await revise(issue_id, body.model_dump(exclude={"plan_key"}), body.plan_key))
 
     @r.post("/issues/{issue_id}/plan/approve")
-    async def approve_(issue_id: int) -> dict[str, Any]:
-        """▶ 진행: the plan runs only after this."""
-        return asdict(await approve(issue_id))
+    async def approve_(issue_id: int, body: ApproveIn) -> dict[str, Any]:
+        """▶ 진행: the plan runs only after this, and only if it is still the plan the owner saw."""
+        return asdict(await approve(issue_id, body.plan_key))
 
     @r.post("/issues/{issue_id}/done")
     async def done_(issue_id: int) -> dict[str, Any]:

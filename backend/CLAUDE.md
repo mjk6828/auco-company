@@ -29,7 +29,7 @@
 | `staff` | `Employee` | 책상은 사무실당 최대 8개(`MAX_DESKS`). 일하는 중에는 내보낼 수 없음. "항상 허용" 규칙(`allowed_tools`)은 최대 50개. 👑 팀장(`is_lead`)은 사무실당 한 명(`AppointLead`가 기존 팀장을 내림) |
 | `work` | `Task` (자식 엔티티 `TaskEvent`) | 상태 전이 `queued→running→done/failed/cancelled`. 한 직원은 한 번에 한 업무 |
 | `skill` | `Skill` | 앱 전용 스킬 보관함. 들여오면 `pending`(검토 대기)이고 `approve` 전에는 쓸 수 없음. 파일은 `<data>/skills/<id>/<해시>/`의 읽기 전용 복사본. SKILL.md 머리말은 `name`·`description`만 남김. 이 컴퓨터에서 가져올 때는 `~/.claude/skills`와 `installed_plugins.json`의 `installPath`(plugins 폴더 안)만 보고, 화면은 키로만 고름. 버전을 바꾸는 일(새 버전 확인·받아들이기·버리기·지우기)은 스킬마다 `SkillLocks`로 하나씩. 직원에는 사용 중인 스킬만 최대 8개(`Employee.skills`), 스킬을 지우면 직원에게서도 뗌 |
-| `work` | `Issue` (자식 엔티티 `MeetingNote`) | `open→meeting→planned→in_progress→reporting→review→done`, 언제든 `closed`, 회의·보고 실패는 `failed`(다시 회의 가능). 업무 계획(`Plan`)은 에이전트 출력이라 `Plan.parse`로 검증하고 사용자가 확인한 뒤에만 실행. 이슈를 닫으면 그 이슈의 업무(`Task.issue_id`)를 취소. 설계: `docs/specs/2026-12-19-issue-meeting.md` |
+| `work` | `Issue` (자식 엔티티 `MeetingNote`) | `open→meeting→planned→in_progress→reporting→review→done`, 언제든 `closed`, 회의·보고 실패는 `failed`(다시 회의 가능). 업무 계획(`Plan`)은 에이전트 출력이라 `Plan.parse`로 검증하고 사용자가 확인한 뒤에만 실행(✏️ 저장·▶ 진행은 사용자가 본 계획의 `plan.key`를 받아 그사이 바뀐 계획이면 409). 이슈를 닫으면 그 이슈의 업무(`Task.issue_id`)를 취소. 설계: `docs/specs/2026-12-19-issue-meeting.md` |
 | `work` | `ApprovalRequest` | `pending→approved/denied/expired/cancelled`, 결정은 한 번(저장소 `close()`가 조건부 UPDATE). 업무가 끝나면 cancelled, 재시작하면 expired, 앱 종료 시 기다리던 요청을 모두 닫음. 위험한 명령은 "항상 허용" 불가(`is_risky`) |
 
 ## 폴더 구조
