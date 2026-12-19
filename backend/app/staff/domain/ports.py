@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Optional, Protocol
 
 from .employee import Employee
@@ -23,11 +24,22 @@ class RoleCardRepository(Protocol):
     def delete(self, card_id: int) -> None: ...
 
 
+@dataclass(frozen=True)
+class UsableSkill:
+    id: int
+    slug: str
+    name: str
+
+
 class SkillLibrary(Protocol):
     """What the staff context needs from the skill context."""
 
     def usable(self, skill_ids: list[int]) -> set[int]:
         """Those of `skill_ids` that are reviewed and in use."""
+        ...
+
+    def usable_listing(self) -> list[UsableSkill]:
+        """Every reviewed skill in use, in the library's order."""
         ...
 
 

@@ -35,12 +35,14 @@ from .skill.infrastructure.local_catalog import ClaudeHomeSkillCatalog
 from .skill.infrastructure.repository import SqlSkillRepository
 from .skill.interface.router import SkillUses
 from .skill.interface.router import build_router as skill_router
+from .staff.application import roles as staff_roles
 from .staff.application import use_cases as staff
 from .staff.domain.events import EmployeeRemoved
 from .staff.infrastructure.live import publish_staff_to_live
 from .staff.infrastructure.office_directory import OfficeDirectoryAdapter
-from .staff.infrastructure.repository import SqlEmployeeRepository
+from .staff.infrastructure.repository import SqlEmployeeRepository, SqlRoleCardRepository
 from .staff.infrastructure.skill_library import SkillLibraryAdapter
+from .staff.interface.router import build_roles_router
 from .staff.interface.router import build_router as staff_router
 from .work.application import issues as issue_cases
 from .work.application import use_cases as work
@@ -114,6 +116,12 @@ def create_app(
     hire = staff.HireEmployee(employee_repo, OfficeDirectoryAdapter(get_office), skill_library, bus)
     update_employee = staff.UpdateEmployee(employee_repo, skill_library, bus)
     detach_skill = staff.DetachSkill(employee_repo, bus)
+    role_repo = SqlRoleCardRepository(db)
+    list_roles = staff_roles.ListRoles(role_repo, skill_library)
+    create_role = staff_roles.CreateRole(role_repo, skill_library, bus)
+    update_role = staff_roles.UpdateRole(role_repo, skill_library, bus)
+    delete_role = staff_roles.DeleteRole(role_repo, bus)
+    detach_skill_from_roles = staff_roles.DetachSkillFromRoles(role_repo, bus)
     fire = staff.FireEmployee(employee_repo, bus)
     allow_tool = staff.AllowTool(employee_repo, bus)
     appoint_lead = staff.AppointLead(employee_repo, bus)
@@ -183,6 +191,7 @@ def create_app(
 
     async def _skill_removed(ev: SkillRemoved) -> None:
         await detach_skill(ev.skill_id)
+        await detach_skill_from_roles(ev.skill_id)
 
     async def _session_seen(ev: AgentSessionSeen) -> None:
         await track_work.session_seen(ev.employee_id, ev.session_id)
@@ -197,7 +206,7 @@ def create_app(
     bus.subscribe(TaskFinished, _task_finished)
     bus.subscribe(AgentSessionSeen, _session_seen)
     bus.subscribe(SkillRemoved, _skill_removed)
-    publish_staff_to_live(bus, hub)
+    publish_staff_to_live(bus, hub, skill_library)
     publish_work_to_live(bus, hub)
     publish_skills_to_live(bus, hub)
 
@@ -232,6 +241,7 @@ def create_app(
         office_router(open_office, get_office, list_offices, update_office, close_office, browse_folders)
     )
     app.include_router(staff_router(hire, update_employee, fire, list_employees, appoint_lead))
+    app.include_router(build_roles_router(list_roles, create_role, update_role, delete_role))
     app.include_router(
         work_router(
             assign,

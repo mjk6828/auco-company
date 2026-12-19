@@ -142,3 +142,11 @@ def test_edit_without_changes_keeps_updated_at():
     stamp = c.updated_at
     c.edit(name=c.name, persona=c.persona, others=[])
     assert c.updated_at == stamp
+
+
+def test_recommend_by_names_matches_slug_or_name_loosely():
+    from app.staff.domain.role_card import recommend_by_names
+
+    skills = [(1, "prd-development", "PRD Development"), (2, "x", "User Story"), (3, "story", "story")]
+    assert recommend_by_names(["prd_development", "user-story"], skills) == [1, 2]
+    assert recommend_by_names([], skills) == []

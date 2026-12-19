@@ -6,6 +6,7 @@ Docs: docs/specs/2026-12-19-custom-roles.md
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -243,3 +244,18 @@ class RoleCard:
         self.skills = [i for i in self.skills if i != skill_id]
         self.updated_at = utcnow()
         return True
+
+
+_NOT_WORD = re.compile(r"[^a-z0-9가-힣]+")
+
+
+def _loose(text: str) -> str:
+    return _NOT_WORD.sub("-", text.lower()).strip("-")
+
+
+def recommend_by_names(names: Iterable[str], skills: Iterable[tuple[int, str, str]]) -> list[int]:
+    """Domain service: the ids of `skills` (id, slug, name) whose slug or name loosely matches one of `names`."""
+    wanted = {_loose(n) for n in names}
+    if not wanted:
+        return []
+    return [i for i, slug, name in skills if _loose(slug) in wanted or _loose(name) in wanted]

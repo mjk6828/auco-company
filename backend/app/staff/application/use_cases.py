@@ -27,6 +27,7 @@ class EmployeeView:
     shirt: str
     desk: int
     routine: str
+    role_emoji: str
     allowed_tools: list[str]
     skills: list[int]
     is_lead: bool
@@ -50,6 +51,7 @@ def to_view(e: Employee) -> EmployeeView:
         shirt=e.look.shirt,
         desk=e.desk,
         routine=e.routine,
+        role_emoji=e.role_emoji,
         allowed_tools=list(e.allowed_tools),
         skills=list(e.skills),
         is_lead=e.is_lead,
@@ -72,6 +74,7 @@ class Profile:
     shirt: str = "#7CC6FE"
     routine: str = ""
     skills: tuple[int, ...] = ()
+    role_emoji: str = ""
 
 
 @dataclass(frozen=True)
@@ -89,6 +92,7 @@ class ProfilePatch:
     routine: Optional[str] = None
     allowed_tools: Optional[list[str]] = None
     skills: Optional[list[int]] = None
+    role_emoji: Optional[str] = None
 
 
 def _load(repo: EmployeeRepository, employee_id: int) -> Employee:
@@ -116,6 +120,7 @@ class HireEmployee:
             permission_mode=PermissionMode.parse(p.permission_mode),
             look=AvatarLook(p.skin, p.hair, p.hair_style, p.shirt),
             routine=p.routine,
+            emoji=p.role_emoji,
         )
         if p.skills:
             emp.set_skills(list(p.skills), self.skills.usable(list(p.skills)))
@@ -142,6 +147,7 @@ class UpdateEmployee:
         emp.update_profile(
             name=p.name,
             role=p.role,
+            emoji=p.role_emoji,
             persona=p.persona,
             model=p.model,
             permission_mode=PermissionMode.parse(p.permission_mode) if p.permission_mode is not None else None,
