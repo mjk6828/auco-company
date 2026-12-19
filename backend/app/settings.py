@@ -21,6 +21,7 @@ class Settings:
     mcp_url: str = DEFAULT_MCP_URL
     claude_home: Path = DEFAULT_CLAUDE_HOME
     draft_model: str = "sonnet"  # ✨ AI로 채우기 (role card drafts)
+    gh_bin: str = "gh"  # 🐙 GitHub issues, through the owner's own `gh auth login`
     schedule_tick_s: float = 30.0  # ⏰ how often due schedules are looked for (0: never; tests tick by hand)
 
     @classmethod
@@ -32,4 +33,5 @@ class Settings:
             mcp_url=os.environ.get("AUTOCO_MCP_URL", DEFAULT_MCP_URL),
             claude_home=Path(os.environ.get("AUTOCO_CLAUDE_HOME", DEFAULT_CLAUDE_HOME)).expanduser(),
             draft_model=os.environ.get("AUTOCO_DRAFT_MODEL", "sonnet"),
+            gh_bin=os.environ.get("AUTOCO_GH_BIN", "gh"),
         )

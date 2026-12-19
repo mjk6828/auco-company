@@ -7,6 +7,7 @@ from enum import Enum
 from typing import Optional, Protocol
 
 from .approval import ApprovalRequest
+from .github import TrackerIssue
 from .issue import Issue, IssueStatus, MeetingNote
 from .schedule import Schedule
 from .task import LogEntry, LogKind, Task, TaskStatus
@@ -304,3 +305,25 @@ class AgentRunner(Protocol):
         ...
 
     async def shutdown(self) -> None: ...
+
+
+@dataclass(frozen=True)
+class TrackerStatus:
+    """Can the office read GitHub issues now? `reason` (Korean) says why not."""
+
+    ok: bool
+    reason: str = ""
+
+
+class IssueTracker(Protocol):
+    """🐙 GitHub issues through the owner's own `gh` login (read only for now). Errors are Unavailable (Korean)."""
+
+    async def repo_of(self, workdir: str) -> Optional[str]:
+        """`owner/name` of the folder's github.com `origin`, None if it has none."""
+        ...
+
+    async def status(self) -> TrackerStatus: ...
+    async def list_open(self, repo: str, search: str, limit: int) -> list[TrackerIssue]: ...
+    async def get(self, repo: str, number: int) -> Optional[TrackerIssue]:
+        """None when the repository has no such issue (or it is a pull request)."""
+        ...

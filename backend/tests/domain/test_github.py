@@ -34,7 +34,16 @@ def test_only_github_com_remotes_name_a_repository(url: str, repo: str | None):
 def test_a_link_is_checked_and_makes_its_own_url():
     link = GitHubLink("o/r", 12)
     assert link.url == "https://github.com/o/r/issues/12" and link.ref == "o/r#12"
-    for repo, number in (("o/r/x", 1), ("o", 1), ("o/r", 0), ("o/r", True), ("o r/x", 1), ("o/..", 1)):
+    for repo, number in (
+        ("o/r/x", 1),
+        ("o", 1),
+        ("o/r", 0),
+        ("o/r", True),
+        ("o r/x", 1),
+        ("o/..", 1),
+        ("-R/x", 1),
+        ("o/-r", 1),
+    ):
         with pytest.raises(Invalid):
             GitHubLink(repo, number)  # type: ignore[arg-type]
 

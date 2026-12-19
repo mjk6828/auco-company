@@ -12,13 +12,14 @@ from typing import Any
 import pytest
 
 # Importing app.main also builds the uvicorn `app` from the environment. Point it at a throwaway folder and a
-# claude that does not exist, so tests can never touch backend/data or start the real CLI.
+# claude (and gh) that do not exist, so tests can never touch backend/data or start the real CLIs.
 _IMPORT_DATA_DIR = tempfile.mkdtemp(prefix="auco-test-")
 atexit.register(shutil.rmtree, _IMPORT_DATA_DIR, ignore_errors=True)
 NO_CLAUDE = "/nonexistent/claude"
 os.environ["AUTOCO_DATA_DIR"] = _IMPORT_DATA_DIR
 os.environ["AUTOCO_CLAUDE_BIN"] = NO_CLAUDE
 os.environ["AUTOCO_CLAUDE_HOME"] = os.path.join(_IMPORT_DATA_DIR, "no-claude-home")
+os.environ["AUTOCO_GH_BIN"] = "/nonexistent/gh"  # 🐙 never the real GitHub
 
 from fastapi.testclient import TestClient  # noqa: E402
 
