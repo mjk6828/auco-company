@@ -18,9 +18,10 @@ import {
   problems as problemsOf,
   removeNode,
 } from "../model/graph";
-import type { Workflow, WorkflowDraft, WorkflowRun } from "../types";
+import type { Schedule, Workflow, WorkflowDraft, WorkflowRun } from "../types";
 import { NodeInspector } from "./NodeInspector";
 import { RunDialog } from "./RunDialog";
+import { ScheduleDialog } from "./ScheduleDialog";
 import { EMPLOYEE_DRAG, type Selection, WorkflowCanvas } from "./WorkflowCanvas";
 
 /** Unsaved changes, and the version they were made on (null: a new workflow). */
@@ -35,6 +36,11 @@ export function WorkflowEditor({
   onRemoved,
   onStarted,
   onDirty,
+  schedules = [],
+  onScheduleSaved,
+  onScheduleRemoved,
+  onOpenRun,
+  showSchedules = false,
 }: {
   officeId: number;
   /** null: a new one. */
@@ -45,6 +51,13 @@ export function WorkflowEditor({
   onStarted: (run: WorkflowRun) => void;
   /** Whether there are unsaved changes (the studio asks before leaving them). */
   onDirty?: (dirty: boolean) => void;
+  /** ⏰ this workflow's schedules. */
+  schedules?: Schedule[];
+  onScheduleSaved?: (s: Schedule) => void;
+  onScheduleRemoved?: (id: number) => void;
+  onOpenRun?: (runId: number) => void;
+  /** Open the ⏰ window right away (came here from the office's board). */
+  showSchedules?: boolean;
 }) {
   // what is on screen: the saved picture, or the owner's changes on top of it
   const [edits, setEdits] = useState<Edits | null>(null);
@@ -53,6 +66,7 @@ export function WorkflowEditor({
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [running, setRunning] = useState(false);
+  const [scheduling, setScheduling] = useState(showSchedules && workflow !== null);
   const sending = useRef(false);
 
   const latest = useRef<Edits | null>(null); // the newest edits, set in event handlers (read after awaits)
@@ -164,6 +178,16 @@ export function WorkflowEditor({
             ▶ 실행
           </button>
         )}
+        {workflow && (
+          <button
+            type="button"
+            className="btn btn-ghost"
+            title="정한 요일·시각에 자동으로 실행해요"
+            onClick={() => setScheduling(true)}
+          >
+            ⏰ 예약{schedules.length > 0 && ` ${schedules.filter((s) => s.enabled).length}/${schedules.length}`}
+          </button>
+        )}
         {workflow &&
           (deleting ? (
             <span className="flex items-center gap-1 text-sm">
@@ -270,6 +294,17 @@ export function WorkflowEditor({
         )}
       </div>
 
+      {scheduling && workflow && (
+        <ScheduleDialog
+          workflow={workflow}
+          schedules={schedules}
+          unsaved={edits !== null}
+          onSaved={(s) => onScheduleSaved?.(s)}
+          onRemoved={(id) => onScheduleRemoved?.(id)}
+          onOpenRun={onOpenRun}
+          onClose={() => setScheduling(false)}
+        />
+      )}
       {running && workflow && (
         <RunDialog title={workflow.title} blanks={blanks} onRun={start} onClose={() => setRunning(false)} />
       )}

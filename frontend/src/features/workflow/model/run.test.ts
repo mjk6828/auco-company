@@ -20,6 +20,7 @@ function run(states: Record<string, WorkflowRun["states"][string]>, status: Work
     inputs: {},
     states,
     status,
+    schedule_id: null,
     failure: null,
     version,
     created_at: "",

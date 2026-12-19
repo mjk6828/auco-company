@@ -1,5 +1,5 @@
 import { json, req } from "@/shared/api";
-import type { RunDetail, Workflow, WorkflowDraft, WorkflowRun } from "./types";
+import type { RunDetail, Schedule, ScheduleDraft, Workflow, WorkflowDraft, WorkflowRun } from "./types";
 
 export const workflowApi = {
   list: (officeId: number) => req<Workflow[]>(`/api/offices/${officeId}/workflows`),
@@ -21,4 +21,12 @@ export const workflowApi = {
   retry: (runId: number) => req<WorkflowRun>(`/api/runs/${runId}/retry`, { method: "POST" }),
   /** ■ 그만하기. */
   cancel: (runId: number) => req<WorkflowRun>(`/api/runs/${runId}/cancel`, { method: "POST" }),
+  /** ⏰ every schedule of the office. */
+  schedules: (officeId: number) => req<Schedule[]>(`/api/offices/${officeId}/schedules`),
+  addSchedule: (workflowId: number, draft: ScheduleDraft) =>
+    req<Schedule>(`/api/workflows/${workflowId}/schedules`, { method: "POST", body: json(draft) }),
+  /** Refused (409) if it changed since `version`. */
+  updateSchedule: (id: number, version: number, draft: ScheduleDraft) =>
+    req<Schedule>(`/api/schedules/${id}`, { method: "PUT", body: json({ ...draft, version }) }),
+  removeSchedule: (id: number) => req<void>(`/api/schedules/${id}`, { method: "DELETE" }),
 };
