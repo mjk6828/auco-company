@@ -60,6 +60,10 @@ describe("run", () => {
     ]);
     expect(runPasses(seen, run({ a: "done", b: "done", c: "running", d: "pending" }))).toEqual([]);
     expect(runPasses(seen, run({ a: "done", b: "done", c: "done", d: "running" }))).toEqual([{ from: 3, to: 4 }]);
+    // a retried node is a new try: the 📄 is brought again
+    expect(runPasses(seen, run({ a: "done", b: "done", c: "failed", d: "pending" }, "failed"))).toEqual([]);
+    expect(runPasses(seen, run({ a: "done", b: "done", c: "running", d: "pending" }))).toEqual([{ from: 1, to: 3 }]);
+    expect(runPasses(seen, run({ a: "done", b: "done", c: "running", d: "pending" }, "cancelled"))).toEqual([]);
     const late = new Map<number, Record<string, string>>();
     expect(runPasses(late, run({ a: "done", b: "running", c: "running", d: "pending" }))).toEqual([]);
   });
