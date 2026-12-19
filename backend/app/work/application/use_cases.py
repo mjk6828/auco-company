@@ -69,6 +69,7 @@ class TaskView:
     finished_at: Optional[str]
     relay_id: Optional[int] = None
     relay_step: Optional[int] = None
+    issue_id: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -95,6 +96,7 @@ def task_view(t: Task) -> TaskView:
         finished_at=iso(t.finished_at),
         relay_id=t.relay_id,
         relay_step=t.relay_step,
+        issue_id=t.issue_id,
     )
 
 
@@ -406,7 +408,7 @@ class ListTasks:
 
 
 class ListReports:
-    """📥 보고함: the office's finished work (done or failed), newest first, across all employees."""
+    """📥 보고함: the office's final reports (issue and relay ends) that ended, newest first."""
 
     def __init__(self, repo: TaskRepository) -> None:
         self.repo = repo

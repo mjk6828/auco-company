@@ -5,7 +5,7 @@ export { useApprovals } from "./hooks/useApprovals";
 export { useEmployeeTasks } from "./hooks/useEmployeeTasks";
 export { useReports } from "./hooks/useReports";
 export { type Bubble, TASK_STATUS, bubbleFromEvent, clockTime, kindTag, parseServerTime } from "./model/display";
-export { reportTime } from "./model/reports";
+export { ownerTodos, reportSource, reportTime, reportTitle } from "./model/reports";
 export { activeRoutine } from "./model/routine";
 export type {
   Approval,

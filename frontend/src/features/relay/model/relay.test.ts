@@ -8,6 +8,7 @@ import {
   canRetry,
   draftFrom,
   draftProblem,
+  finalReport,
   emptyDraft,
   mergeSnapshot,
   moveStep,
@@ -38,7 +39,7 @@ const relay = (id: number, patch: Partial<Relay> = {}): Relay => ({
 
 const task = (id: number, step: number, status: Task["status"], relayId = 1): Task => ({
   id, office_id: 1, employee_id: 1, prompt: "", kind: "relay", status, result: null, cost_usd: null,
-  created_at: "", started_at: null, finished_at: null, relay_id: relayId, relay_step: step,
+  created_at: "", started_at: null, finished_at: null, relay_id: relayId, relay_step: step, issue_id: null,
 });
 
 describe("list", () => {
@@ -120,5 +121,13 @@ describe("steps", () => {
   it("shows steps without a task as to do, or skipped once cancelled", () => {
     expect(stepState(relay(1), [], 1)).toBe("todo");
     expect(stepState(relay(1, { status: "cancelled" }), [], 1)).toBe("skipped");
+  });
+});
+
+describe("finalReport", () => {
+  it("is the relay's report task, not a step", () => {
+    const report = { ...task(9, 0, "done"), kind: "report" as const, relay_step: null };
+    expect(finalReport([task(1, 0, "done"), report, { ...report, id: 10, relay_id: 2 }], 1)?.id).toBe(9);
+    expect(finalReport([task(1, 0, "done")], 1)).toBeUndefined();
   });
 });

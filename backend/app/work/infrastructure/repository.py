@@ -7,7 +7,7 @@ from sqlmodel import Field, Session, SQLModel, col, delete, select
 
 from ...shared.domain import utcnow
 from ...shared.infrastructure.db import Database
-from ..domain.task import REPORTED_STATUSES, TALK_KINDS, LogEntry, LogKind, Task, TaskKind, TaskStatus
+from ..domain.task import REPORT_KINDS, REPORTED_STATUSES, LogEntry, LogKind, Task, TaskKind, TaskStatus
 
 
 class TaskRow(SQLModel, table=True):
@@ -142,7 +142,7 @@ class SqlTaskRepository:
                 .where(
                     TaskRow.office_id == office_id,
                     col(TaskRow.status).in_([x.value for x in REPORTED_STATUSES]),
-                    col(TaskRow.kind).not_in([k.value for k in TALK_KINDS]),
+                    col(TaskRow.kind).in_([k.value for k in REPORT_KINDS]),
                 )
                 .order_by(col(TaskRow.id).desc())
                 .limit(limit)
