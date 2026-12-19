@@ -69,6 +69,7 @@ class TaskView:
     finished_at: Optional[str]
     run_id: Optional[int] = None
     node_id: Optional[str] = None
+    issue_id: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -95,6 +96,7 @@ def task_view(t: Task) -> TaskView:
         finished_at=iso(t.finished_at),
         run_id=t.run_id,
         node_id=t.node_id,
+        issue_id=t.issue_id,
     )
 
 
@@ -405,6 +407,16 @@ class ListTasks:
 
     def __call__(self, employee_id: int, limit: int = 30) -> list[TaskView]:
         return [task_view(t) for t in self.repo.list_by_employee(employee_id, max(1, min(limit, 200)))]
+
+
+class ListReports:
+    """📥 보고함: the office's final reports (issue and workflow run ends) that ended, newest first."""
+
+    def __init__(self, repo: TaskRepository) -> None:
+        self.repo = repo
+
+    def __call__(self, office_id: int, limit: int = 30) -> list[TaskView]:
+        return [task_view(t) for t in self.repo.list_reports(office_id, max(1, min(limit, 100)))]
 
 
 class ListTaskLogs:

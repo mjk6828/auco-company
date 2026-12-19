@@ -352,7 +352,27 @@ class _Runs:
         if not self.runs.save(run, expect=version):
             return _Changes()
         more = self._advance(run)
-        return _Changes(run=run, tasks=more.tasks)
+        return _Changes(run=run, tasks=more.tasks + self._final_report(run))
+
+    def _final_report(self, run: WorkflowRun) -> list[Task]:
+        """The run just became done (stored; a run is done once): the 👑 lead writes its final report for the
+        📥 보고함 (no lead → none). Not a node (no node_id): it never moves the run."""
+        if run.status is not RunStatus.DONE:
+            return []
+        writer = next((m for m in self.members.members_of(run.office_id) if m.is_lead), None)
+        if writer is None:
+            return []
+        done = [t for t in self.tasks.list_by_run(run.id) if t.status is TaskStatus.DONE]  # type: ignore[arg-type]
+        order = run.order()
+        steps = []
+        for node_id in order:
+            last = [t for t in done if t.node_id == node_id][-1:]
+            who = self.members.find(last[0].employee_id) if last else None
+            after = tuple(order.index(p) + 1 for p in run.parents(node_id))
+            result = (last[0].result or "") if last else ""
+            steps.append(brief.StepReport(who.name if who else "?", run.node(node_id).prompt, result, after))
+        prompt = brief.workflow_report_prompt(run, steps)
+        return [self.tasks.add(Task.assign(run.office_id, writer.id, prompt, TaskKind.REPORT, run_id=run.id))]
 
     async def _announce(self, done: _Changes) -> None:
         events: list[DomainEvent] = []
@@ -453,7 +473,7 @@ class HandOffNode(_Runs):
         if not self.runs.save(run, expect=version):
             raise Conflict(CHANGED)
         done = self._advance(run)
-        await self._announce(_Changes(run=run, tasks=done.tasks))
+        await self._announce(_Changes(run=run, tasks=done.tasks + self._final_report(run)))
         return run_view(run)
 
 

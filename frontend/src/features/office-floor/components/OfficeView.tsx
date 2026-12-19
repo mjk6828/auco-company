@@ -16,11 +16,14 @@ import { DESK_COUNT } from "../model/layout";
 import { EmployeePanel } from "./EmployeePanel";
 import { MorningDialog } from "./MorningDialog";
 import { OfficeMap } from "./OfficeMap";
+import { ReportDialog } from "./ReportDialog";
 
 /** The office screen: header, floor map, roster chips, employee drawer and dialogs. */
 export function OfficeView({ officeId }: { officeId: number }) {
   const [selected, setSelected] = useState<number | null>(null);
-  const [dialog, setDialog] = useState<"hire" | "edit" | "morning" | null>(null);
+  const [dialog, setDialog] = useState<"hire" | "edit" | "morning" | "reports" | null>(null);
+  // a task picked in the 📥 보고함: the drawer opens on it
+  const [focusTask, setFocusTask] = useState<number | null>(null);
   const { office, employees, setEmployees, error, online } = useOfficeRoster(officeId, (id) =>
     setSelected((s) => (s === id ? null : s)),
   );
@@ -35,6 +38,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
   // one side panel at a time: picking an employee closes the board and the other way round
   const pick = (id: number | null) => {
     setSelected(id);
+    setFocusTask(null);
     if (id !== null) setPanel(null);
   };
   const openBoard = () => {
@@ -129,6 +133,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
             issues={issues}
             waitingIssues={waitingIssues}
             onBoard={openBoard}
+            onReports={() => setDialog("reports")}
             selectedId={selected}
             onSelect={pick}
           />
@@ -162,12 +167,13 @@ export function OfficeView({ officeId }: { officeId: number }) {
         {current && (
           <div className="h-[calc(100vh-140px)] min-h-[520px] lg:sticky lg:top-4">
             <EmployeePanel
-              key={current.id}
+              key={`${current.id}:${focusTask ?? ""}`}
+              focusTaskId={focusTask}
               employee={current}
               workdir={office.workdir}
               approvals={approvals.filter((a) => a.employee_id === current.id)}
               onDecided={resolved}
-              onClose={() => setSelected(null)}
+              onClose={() => pick(null)}
               onEdit={() => setDialog("edit")}
             />
           </div>
@@ -194,7 +200,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
           onSaved={(e) => {
             setEmployees((es) => (es.some((x) => x.id === e.id) ? es : [...es, e]));
             setDialog(null);
-            setSelected(e.id);
+            pick(e.id);
             say(e.id, { text: "👋 안녕하세요! 잘 부탁드려요", tone: "done" }, 5000);
           }}
         />
@@ -204,6 +210,18 @@ export function OfficeView({ officeId }: { officeId: number }) {
           officeId={officeId}
           employees={employees}
           onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog === "reports" && (
+        <ReportDialog
+          officeId={officeId}
+          employees={employees}
+          onClose={() => setDialog(null)}
+          onOpenTask={(employeeId, taskId) => {
+            setDialog(null);
+            pick(employeeId);
+            setFocusTask(taskId);
+          }}
         />
       )}
       {dialog === "edit" && current && (

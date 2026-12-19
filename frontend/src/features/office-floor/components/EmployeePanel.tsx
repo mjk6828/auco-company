@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Avatar, MODELS, PERMISSIONS, staffApi, type Employee } from "@/features/staff";
 import { type Approval, ApprovalCard, TaskCard, activeRoutine, useEmployeeTasks, workApi } from "@/features/work";
 
-/** Side drawer for one employee: open questions first, then profile, work order form, work log. Keyed by employee id. */
+/** Side drawer for one employee: open questions first, then profile, work order form, work log. Keyed by employee id and focus task. */
 export function EmployeePanel({
   employee,
   workdir,
@@ -12,6 +12,7 @@ export function EmployeePanel({
   onDecided,
   onClose,
   onEdit,
+  focusTaskId = null,
 }: {
   employee: Employee;
   /** The office folder (for "outside the folder" hints on approval requests). */
@@ -21,8 +22,10 @@ export function EmployeePanel({
   onDecided: (approvalId: number) => void;
   onClose: () => void;
   onEdit: () => void;
+  /** Opened from the 📥 보고함: open this task in the work log first. */
+  focusTaskId?: number | null;
 }) {
-  const { tasks, openId, setOpenId, liveEvents } = useEmployeeTasks(employee.id);
+  const { tasks, openId, setOpenId, liveEvents } = useEmployeeTasks(employee.id, focusTaskId);
   const [prompt, setPrompt] = useState("");
   const [fresh, setFresh] = useState(false);
   const [busy, setBusy] = useState(false);

@@ -4,7 +4,7 @@ import { activeRoutine } from "./routine";
 
 const task = (id: number, kind: Task["kind"], status: Task["status"]): Task => ({
   id, office_id: 1, employee_id: 1, prompt: "", kind, status, result: null, cost_usd: null,
-  created_at: "", started_at: null, finished_at: null, run_id: null, node_id: null,
+  created_at: "", started_at: null, finished_at: null, run_id: null, node_id: null, issue_id: null,
 });
 
 describe("activeRoutine", () => {

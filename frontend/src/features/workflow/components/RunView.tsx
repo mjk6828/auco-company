@@ -2,10 +2,10 @@
 
 import { useRef, useState } from "react";
 import type { Employee } from "@/features/staff";
-import { TASK_STATUS } from "@/features/work";
+import { TASK_STATUS, type Task } from "@/features/work";
 import { workflowApi } from "../api";
 import { useRunDetail } from "../hooks/useRunDetail";
-import { RUN_STATUS, canCancel, canHandOff, newer, nodeTasks } from "../model/run";
+import { RUN_STATUS, canCancel, canHandOff, finalReport, newer, nodeTasks } from "../model/run";
 import type { WorkflowRun } from "../types";
 import { STATE_LOOK, type Selection, WorkflowCanvas } from "./WorkflowCanvas";
 
@@ -103,6 +103,13 @@ export function RunView({
         </p>
       )}
       {note && <p className="text-sm text-[#d14b4b]">{note}</p>}
+      {run.status === "done" && detail && (
+        <FinalReport
+          report={finalReport(detail.tasks)}
+          nameOf={nameOf}
+          hasLead={employees.some((e) => e.is_lead)}
+        />
+      )}
 
       <div className={`grid min-h-0 flex-1 gap-3 ${node ? "lg:grid-cols-[1fr_360px]" : ""}`}>
         <div className="min-h-[420px] min-w-0">
@@ -152,5 +159,42 @@ export function RunView({
         )}
       </div>
     </div>
+  );
+}
+
+/** 📝 the 👑 lead's final report once every node ended (agent output: plain text only). */
+function FinalReport({
+  report,
+  nameOf,
+  hasLead,
+}: {
+  report: Task | undefined;
+  nameOf: (id: number | null) => string;
+  hasLead: boolean;
+}) {
+  // with a lead the report task may just not have arrived yet (the run's own message comes first): say nothing
+  if (!report)
+    return hasLead ? null : (
+      <p className="rounded-2xl bg-cream px-3 py-2 text-xs text-ink-soft">
+        📝 최종 보고가 없어요. 끝날 때 👑 팀장이 있으면 팀장이 최종 보고를 써요.
+      </p>
+    );
+  if (report.status === "queued" || report.status === "running")
+    return (
+      <p className="rounded-2xl bg-[#e3f1ff] px-3 py-2 text-sm text-[#2f7fc1]">
+        ✍️ {nameOf(report.employee_id)} 팀장이 최종 보고를 쓰는 중이에요…
+      </p>
+    );
+  if (report.status === "cancelled")
+    return <p className="rounded-2xl bg-cream px-3 py-2 text-xs text-ink-soft">📝 최종 보고가 취소됐어요.</p>;
+  return (
+    <details className="rounded-2xl border-2 border-[#ffd59a] bg-white p-3 text-[13px]" open>
+      <summary className="cursor-pointer font-display text-sm">
+        📝 최종 보고 <span className="text-xs text-ink-soft">— {nameOf(report.employee_id)}</span>
+      </summary>
+      <pre className="mt-2 max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-cream p-2 font-sans">
+        {report.result || (report.status === "failed" ? "보고를 쓰지 못했어요." : "보고 내용이 비어 있어요.")}
+      </pre>
+    </details>
   );
 }

@@ -34,6 +34,11 @@ export function nodeTasks(tasks: Task[], nodeId: string): Task[] {
   return tasks.filter((t) => t.node_id === nodeId);
 }
 
+/** The 👑 lead's final report of the run (not a node: no node_id), the latest if there are several. */
+export function finalReport(tasks: Task[]): Task | undefined {
+  return tasks.filter((t) => t.node_id === null && t.kind === "report").at(-1);
+}
+
 export function newer(a: WorkflowRun | null | undefined, b: WorkflowRun | null | undefined): WorkflowRun | null {
   if (!a) return b ?? null;
   if (!b) return a;

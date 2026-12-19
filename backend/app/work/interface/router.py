@@ -13,6 +13,7 @@ from ..application.use_cases import (
     CheckAgent,
     DecideApproval,
     ListApprovals,
+    ListReports,
     ListTaskLogs,
     ListTasks,
     StartOfficeRoutines,
@@ -39,6 +40,7 @@ def build_router(
     start_office_routines: StartOfficeRoutines,
     cancel: CancelTask,
     list_tasks: ListTasks,
+    list_reports: ListReports,
     list_logs: ListTaskLogs,
     check_agent: CheckAgent,
     list_approvals: ListApprovals,
@@ -62,6 +64,11 @@ def build_router(
     @r.get("/employees/{employee_id}/tasks")
     def list_(employee_id: int, limit: int = 30) -> list[dict[str, Any]]:
         return [asdict(t) for t in list_tasks(employee_id, limit)]
+
+    @r.get("/offices/{office_id}/reports")
+    def reports(office_id: int, limit: int = 30) -> list[dict[str, Any]]:
+        """📥 보고함: finished work of everyone in the office, newest first."""
+        return [asdict(t) for t in list_reports(office_id, limit)]
 
     @r.post("/employees/{employee_id}/tasks", status_code=201)
     async def create(employee_id: int, body: TaskIn) -> dict[str, Any]:

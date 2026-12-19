@@ -45,6 +45,12 @@ class TaskKind(str, Enum):
         return self in (TaskKind.MEETING_OPEN, TaskKind.MEETING_OPINION, TaskKind.MEETING_CLOSE)
 
 
+# 📥 보고함: the lead's final reports (an issue's or a workflow run's end) that ended, written for the owner to read.
+# Other work's results stay in each employee's work log. docs/specs/2026-12-19-final-report.md
+REPORTED_STATUSES = (TaskStatus.DONE, TaskStatus.FAILED)
+REPORT_KINDS = (TaskKind.REPORT,)
+
+
 class LogKind(str, Enum):
     TEXT = "text"
     TOOL = "tool"

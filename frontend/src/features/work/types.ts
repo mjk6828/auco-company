@@ -30,6 +30,8 @@ export interface Task {
   /** A 🧩 workflow node: which run, which node. */
   run_id: number | null;
   node_id: string | null;
+  /** 📋 issue work (its plan's tasks, meeting turns, the lead's report). */
+  issue_id: number | null;
 }
 
 export interface TaskEvent {

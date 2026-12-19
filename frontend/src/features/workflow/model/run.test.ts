@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Task } from "@/features/work";
 import type { WorkflowRun } from "../types";
-import { canCancel, canHandOff, needsOwner, newer, nodeTasks, runPasses } from "./run";
+import { canCancel, canHandOff, finalReport, needsOwner, newer, nodeTasks, runPasses } from "./run";
 
 function run(states: Record<string, WorkflowRun["states"][string]>, status: WorkflowRun["status"] = "running", version = 1): WorkflowRun {
   const node = (id: string, who: number) => ({ id, employee_id: who, prompt: id, confirm: false, x: 0, y: 0 });
@@ -49,6 +49,12 @@ describe("run", () => {
   it("finds a node's tries", () => {
     const t = (id: number, node: string) => ({ id, node_id: node }) as Task;
     expect(nodeTasks([t(1, "a"), t(2, "b"), t(3, "a")], "a").map((x) => x.id)).toEqual([1, 3]);
+  });
+
+  it("finds the lead's final report: a report that is no node", () => {
+    const t = (id: number, node: string | null, kind = "workflow") => ({ id, node_id: node, kind }) as Task;
+    expect(finalReport([t(1, "a"), t(2, null, "report"), t(3, null, "report")])?.id).toBe(3);
+    expect(finalReport([t(1, "a"), t(4, "a", "report")])).toBeUndefined();
   });
 
   it("passes the 📄 when nodes start, only for runs seen before", () => {

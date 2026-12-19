@@ -419,6 +419,12 @@ def test_0009_turns_each_relay_into_a_one_line_workflow_and_a_run(tmp_path: Path
                 {"st": status, "r": relay, "step": step},
             )
         c.execute(text("insert into taskevent (task_id, kind, summary, created_at) values (5, 'text', 'x', '2026')"))
+        c.execute(  # the lead's final report of relay 1 (no step)
+            text(
+                "insert into task (office_id, employee_id, prompt, status, created_at, kind, relay_id)"
+                " values (1, 1, '보고', 'done', '2026-01-01', 'report', 1)"
+            )
+        )
         c.execute(  # relay work whose relay is gone: nothing reads kind 'relay' any more
             text(
                 "insert into task (office_id, employee_id, prompt, status, created_at, kind)"
@@ -456,6 +462,7 @@ def test_0009_turns_each_relay_into_a_one_line_workflow_and_a_run(tmp_path: Path
         ("workflow", runs[1].id, "n2"),
         ("workflow", runs[2].id, "n1"),
         ("workflow", runs[2].id, "n2"),
+        ("report", runs[0].id, None),  # the final report stays a report, of the run
     ]
     alembic(db, command.downgrade, "0008")  # the converted relays stay workflows
     assert "relay" in inspect(db.engine).get_table_names()

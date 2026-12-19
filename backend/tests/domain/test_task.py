@@ -1,7 +1,7 @@
 import pytest
 
 from app.shared.domain import Conflict, Invalid
-from app.work.domain.task import LogKind, Task, TaskKind, TaskStatus
+from app.work.domain.task import REPORT_KINDS, REPORTED_STATUSES, LogKind, Task, TaskKind, TaskStatus
 
 
 def test_assign_strips_prompt_and_defaults_to_order():
@@ -61,3 +61,8 @@ def test_new_logs_are_pulled_once():
     t.log(LogKind.TOOL, "b")
     assert [e.summary for e in t.pull_new_logs()] == ["a", "b"]
     assert t.pull_new_logs() == []
+
+
+def test_report_box_takes_the_leads_final_reports_that_ended():
+    assert set(REPORTED_STATUSES) == {TaskStatus.DONE, TaskStatus.FAILED}
+    assert REPORT_KINDS == (TaskKind.REPORT,)

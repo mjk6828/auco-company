@@ -17,12 +17,12 @@ src/
 ├─ app/                        라우트만. 페이지는 feature의 공개 컴포넌트를 조립하는 얇은 껍데기
 ├─ features/
 │  ├─ office/                  로비(Lobby), 사무실 만들기/닫기, 바닥 테마, 헬스 체크
-│  ├─ office-floor/            사무실 화면(OfficeView): 맵·캐릭터 이동·말풍선, 직원 패널(EmployeePanel),
+│  ├─ office-floor/            사무실 화면(OfficeView): 맵·캐릭터 이동·말풍선, 직원 패널(EmployeePanel), 📥 보고함 창(ReportDialog),
 │  │                           연출 감독(hooks/useDirector)과 대본(model/choreography)
 │  │                           — office·staff·work를 조립하는 유일한 feature
 │  ├─ staff/                   직원 타입, 채용/수정 다이얼로그, 아바타(Avatar), 외모·모델·권한 프리셋,
 │  │                           📇 직무(useRoles, RoleCardDialog, ✨ AI 초안 useRoleDraft). 직무 목록은 백엔드 `/api/roles`
-│  ├─ work/                    업무 타입, 업무 일지 카드(TaskCard), 업무 훅, 이벤트→말풍선 변환
+│  ├─ work/                    업무 타입, 업무 일지 카드(TaskCard), 업무 훅(📥 보고함 `useReports` 포함), 이벤트→말풍선 변환
 │  ├─ issues/                  📌 이슈 보드(IssueBoard)·상세·회의록·업무 계획 카드, 이슈 훅, 보드 계산
 │  ├─ workflow/                🧩 워크플로우 화면(WorkflowStudio: 목록·캔버스 그리기·실행 보기), WorkflowCanvas(SVG 화살표 + 노드 카드,
 │  │                           포인터 이벤트로 끌기·잇기), model/graph·geometry·run, useWorkflows·useRuns·useRunDetail

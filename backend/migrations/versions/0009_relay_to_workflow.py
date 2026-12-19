@@ -111,8 +111,11 @@ def upgrade() -> None:
         ).lastrowid
         conn.execute(
             sa.text(
-                "UPDATE task SET kind = 'workflow', run_id = :run, node_id = 'n' || (relay_step + 1),"
-                " relay_id = NULL WHERE relay_id = :relay"
+                # a step becomes a node's work; the lead's final report (no step) stays a report of the run
+                "UPDATE task SET run_id = :run, relay_id = NULL,"
+                " kind = CASE WHEN relay_step IS NULL THEN kind ELSE 'workflow' END,"
+                " node_id = CASE WHEN relay_step IS NULL THEN NULL ELSE 'n' || (relay_step + 1) END"
+                " WHERE relay_id = :relay"
             ),
             {"run": run_id, "relay": r["id"]},
         )
