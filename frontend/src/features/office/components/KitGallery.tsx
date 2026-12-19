@@ -2,12 +2,20 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { workflowApi } from "@/features/workflow";
 import { Modal } from "@/shared/ui";
 import { officeApi } from "../api";
+import { useAccess } from "../hooks/useAccess";
 import { useKits } from "../hooks/useKits";
+import { docToInstall, recipeBlanks, scheduleInputs, scheduleInputsProblem } from "../model/kitDraft";
 import { MAX_BRIEF, kitSummary, suggestedFolder } from "../model/kits";
-import type { Kit } from "../types";
+import type { AccessKit, Kit, KitDoc, KitDraft, KitMade } from "../types";
+import { DraftRecipe, DraftSchedule, DraftTeam } from "./KitDraftParts";
 import { FolderPicker } from "./FolderPicker";
+
+/** How long "팀은 만들었어요…" stays before going to the team when the schedule could not be made. */
+const SCHEDULE_NOTE_MS = 3000;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** 🎁 the example kits as cards; picking one opens its preview (nothing is made before 만들기). */
 export function KitGallery() {
@@ -45,8 +53,25 @@ export function KitGallery() {
   );
 }
 
-/** 🎁 미리 보기: change the name, icon, 일 메모 and folder, see who is hired and which recipes come, then 만들기. */
-function KitPreviewDialog({ kit, onClose, onMade }: { kit: Kit; onClose: () => void; onMade: (officeId: number) => void }) {
+/**
+ * 🎁 미리 보기: change the name, icon, 일 메모 and folder, see who is hired and which recipes come, then 만들기.
+ * With `draft` (✨ 말로 만들기) the employees, steps and the suggested schedule are shown unfolded and editable too,
+ * and the changed kit document is what gets made.
+ */
+export function KitPreviewDialog({
+  kit,
+  draft,
+  onRedo,
+  onClose,
+  onMade,
+}: {
+  kit: Kit;
+  draft?: KitDraft;
+  /** ✨ back to the wish window (draft only). */
+  onRedo?: () => void;
+  onClose: () => void;
+  onMade: (officeId: number) => void;
+}) {
   const [name, setName] = useState(kit.name);
   const [icon, setIcon] = useState(kit.icon);
   const [brief, setBrief] = useState(kit.brief);
@@ -55,34 +80,68 @@ function KitPreviewDialog({ kit, onClose, onMade }: { kit: Kit; onClose: () => v
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  // ✨ draft only: the document the owner is changing, and the suggested schedule (off until ticked)
+  const [doc, setDoc] = useState<KitDoc | null>(draft?.kit.doc ?? null);
+  const [planOn, setPlanOn] = useState(false);
+  const [inputs, setInputs] = useState<Record<string, string>>({});
+  const access = useAccess();
   const folder = workdir ?? suggestedFolder(kit, name);
   const missingFolder = kit.own_folder && !workdir;
+  const plan = draft?.schedule ?? null;
+  const planBlanks = doc && doc.recipes[0] ? recipeBlanks(doc.recipes[0]) : [];
+  const planProblem = plan && planOn ? scheduleInputsProblem(planBlanks, inputs) : null;
+  const blocked = missingFolder ? "폴더를 먼저 골라 주세요" : planProblem;
 
   async function make(e: React.FormEvent) {
     e.preventDefault();
-    if (busy || missingFolder) return;
+    if (busy || blocked) return;
     setBusy(true);
     setError(null);
+    const basics = { name: name.trim(), icon: icon.trim(), brief: brief === kit.brief ? null : brief, workdir };
+    let made: KitMade;
     try {
-      const made = await officeApi.installKit(kit.id, {
-        name: name.trim(),
-        icon: icon.trim(),
-        brief: brief === kit.brief ? null : brief,
-        workdir,
-      });
-      onMade(made.office_id);
+      made = doc ? await officeApi.installDoc(docToInstall(doc), basics) : await officeApi.installKit(kit.id, basics);
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
+      return;
     }
+    if (plan && planOn) {
+      // the team is made either way; a schedule that fails is said here, then we still go to the team
+      try {
+        const recipe = made.workflow_ids[0];
+        if (recipe === undefined) throw new Error("no recipe");
+        await workflowApi.addSchedule(recipe, {
+          days: plan.days,
+          at: plan.at,
+          inputs: scheduleInputs(planBlanks, inputs),
+          enabled: true,
+        });
+      } catch {
+        setNote("팀은 만들었어요. 예약은 레시피 화면에서 다시 해 주세요. 곧 팀 화면으로 가요…");
+        await sleep(SCHEDULE_NOTE_MS);
+      }
+    }
+    onMade(made.office_id);
   }
 
   return (
-    <Modal title={`🎁 ${kit.name} 미리 보기`} onClose={busy ? () => {} : onClose} width={620}>
+    <Modal title={draft ? `✨ ${kit.name} 초안` : `🎁 ${kit.name} 미리 보기`} onClose={busy ? () => {} : onClose} width={draft ? 720 : 620}>
       <form onSubmit={make} className="space-y-4">
         <p className="text-sm text-ink-soft">
           {kit.goal}. 아래를 고친 뒤 <b>만들기</b>를 누르면 사무실·직원·레시피가 한 번에 생겨요. 그 전에는 아무것도 만들지 않아요.
         </p>
+        {draft && (
+          <p className="rounded-xl bg-[#fff3d6] px-3 py-2 text-sm">
+            🤖 AI가 쓴 초안이에요. 직원에게 그대로 지시가 되니 한 번 읽어 봐 주세요.
+          </p>
+        )}
+        {draft?.advice && (
+          <p className="rounded-xl bg-cream px-3 py-2 text-sm">
+            💬 {draft.advice}
+          </p>
+        )}
         <div className="flex gap-2">
           <div className="w-20 shrink-0">
             <label className="label" htmlFor="kit-icon">아이콘</label>
@@ -137,39 +196,44 @@ function KitPreviewDialog({ kit, onClose, onMade }: { kit: Kit; onClose: () => v
           </div>
         </div>
 
-        <div>
-          <span className="label">🙋 채용할 직원 {kit.roles.length}명</span>
-          <ul className="space-y-1">
-            {kit.roles.map((r) => (
-              <li key={r.name} className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-1.5 text-sm shadow-sm">
-                <span aria-hidden>{r.emoji}</span>
-                <span className="font-display">{r.name}</span>
-                <span className="text-ink-soft">{r.role}</span>
-                <span className="ml-auto rounded-full bg-[#eef6ff] px-2 text-xs text-[#2f7fc1]" title="채용한 뒤 ✏️ 정보 수정에서 바꿀 수 있어요">
-                  🔑 {r.access_label}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-
-        <div>
-          <span className="label">📋 레시피 {kit.recipes.length}개</span>
-          <ul className="space-y-1">
-            {kit.recipes.map((r) => (
-              <li key={r.title} className="rounded-xl bg-white px-3 py-1.5 text-sm shadow-sm">
-                <span className="font-display">{r.title}</span>
-                <span className="ml-2 text-xs text-ink-soft">{r.steps}단계</span>
-                {r.about && <span className="block text-xs text-ink-soft">{r.about}</span>}
-              </li>
-            ))}
-          </ul>
-        </div>
+        {doc ? (
+          <>
+            <DraftTeam doc={doc} access={access.length ? access : accessFallback(kit)} onChange={setDoc} />
+            <div>
+              <span className="label">📋 레시피 {doc.recipes.length}개</span>
+              <div className="space-y-3">
+                {doc.recipes.map((_, i) => (
+                  <DraftRecipe key={i} doc={doc} index={i} onChange={setDoc} />
+                ))}
+              </div>
+            </div>
+            {plan && doc.recipes[0] && (
+              <DraftSchedule
+                schedule={plan}
+                on={planOn}
+                onToggle={setPlanOn}
+                blanks={planBlanks}
+                fields={doc.recipes[0].fields}
+                inputs={inputs}
+                onInput={(b, v) => setInputs((had) => ({ ...had, [b]: v }))}
+              />
+            )}
+          </>
+        ) : (
+          <KitContents kit={kit} />
+        )}
 
         {error && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-600">{error}</p>}
-        <div className="flex justify-end gap-2 pt-1">
+        {note && <p className="rounded-xl bg-[#fff3d6] px-3 py-2 text-sm" role="status">{note}</p>}
+        {planProblem && <p className="text-right text-xs text-ink-soft">{planProblem}</p>}
+        <div className="flex flex-wrap justify-end gap-2 pt-1">
+          {onRedo && (
+            <button type="button" className="btn btn-ghost mr-auto" onClick={onRedo} disabled={busy}>
+              ↩ 다시 만들기
+            </button>
+          )}
           <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>취소</button>
-          <button className="btn btn-primary" disabled={busy || missingFolder} title={missingFolder ? "폴더를 먼저 골라 주세요" : undefined}>
+          <button className="btn btn-primary" disabled={busy || !!blocked} title={blocked ?? undefined}>
             {busy ? "만드는 중…" : "🎁 만들기"}
           </button>
         </div>
@@ -185,5 +249,47 @@ function KitPreviewDialog({ kit, onClose, onMade }: { kit: Kit; onClose: () => v
         />
       )}
     </Modal>
+  );
+}
+
+/** Before /api/access answers: the labels the preview already has. */
+function accessFallback(kit: Kit): AccessKit[] {
+  const seen = new Map(kit.roles.map((r) => [r.access, { key: r.access, label: r.access_label, about: "" }]));
+  return [...seen.values()];
+}
+
+/** An app kit's people and recipes, as a short list (a kit file was written by the app's makers). */
+function KitContents({ kit }: { kit: Kit }) {
+  return (
+    <>
+      <div>
+        <span className="label">🙋 채용할 직원 {kit.roles.length}명</span>
+        <ul className="space-y-1">
+          {kit.roles.map((r) => (
+            <li key={r.name} className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-1.5 text-sm shadow-sm">
+              <span aria-hidden>{r.emoji}</span>
+              <span className="font-display">{r.name}</span>
+              <span className="text-ink-soft">{r.role}</span>
+              <span className="ml-auto rounded-full bg-[#eef6ff] px-2 text-xs text-[#2f7fc1]" title="채용한 뒤 ✏️ 정보 수정에서 바꿀 수 있어요">
+                🔑 {r.access_label}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <div>
+        <span className="label">📋 레시피 {kit.recipes.length}개</span>
+        <ul className="space-y-1">
+          {kit.recipes.map((r) => (
+            <li key={r.title} className="rounded-xl bg-white px-3 py-1.5 text-sm shadow-sm">
+              <span className="font-display">{r.title}</span>
+              <span className="ml-2 text-xs text-ink-soft">{r.steps}단계</span>
+              {r.about && <span className="block text-xs text-ink-soft">{r.about}</span>}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </>
   );
 }

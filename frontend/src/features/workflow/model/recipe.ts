@@ -8,7 +8,7 @@ export const MAX_HINT = 60;
 export const MAX_EXAMPLE = 100;
 
 /** Node ids with every arrow pointing forward, like the backend's `topological` (picture order on a loop). */
-export function nodeOrder(nodes: WorkflowNode[], edges: WorkflowEdge[]): string[] {
+export function nodeOrder(nodes: Pick<WorkflowNode, "id">[], edges: WorkflowEdge[]): string[] {
   const ids = nodes.map((n) => n.id);
   const before = new Map(ids.map((id) => [id, edges.filter((e) => e.target === id).length]));
   const ready = ids.filter((id) => before.get(id) === 0);
