@@ -7,7 +7,7 @@ import type { Approval, Bubble } from "@/features/work";
 import { type ActorView, useDirector } from "../hooks/useDirector";
 import { askBubble, pickBubble } from "../model/choreography";
 import type { Issue } from "@/features/issues";
-import { BOARD, DESKS, DOOR, H, MEETING_SEATS, MEETING_TABLE, REPORT_BOX, TILE, W, WALL } from "../model/layout";
+import { BOARD, DESKS, DOOR, H, MEETING_SEATS, MEETING_TABLE, REPORT_BOX, TILE, W, WALL, WHITEBOARD } from "../model/layout";
 
 /* ---------- one character (the director in useDirector moves it; this only draws) ---------- */
 
@@ -204,6 +204,41 @@ function IssueBoardPin({ waiting, onOpen }: { waiting: number; onOpen?: () => vo
   );
 }
 
+/** 🧩 the workflow whiteboard on the back wall: a doodle of nodes once there are workflows; opens the list. */
+function Whiteboard({ count, waiting, onOpen }: { count: number; waiting: number; onOpen?: () => void }) {
+  return (
+    <button
+      type="button"
+      className="absolute flex flex-col items-center rounded-lg border-4 border-[#b9c7d8] bg-white shadow-sm transition hover:-translate-y-0.5"
+      style={{ left: WHITEBOARD.x, top: WHITEBOARD.y, width: WHITEBOARD.w, height: WHITEBOARD.h, zIndex: 5 }}
+      onClick={onOpen}
+      aria-label={`워크플로우 보드 열기 (${count}개${waiting ? `, 확인할 실행 ${waiting}개` : ""})`}
+    >
+      <svg viewBox="0 0 100 36" className="mt-1 h-9 w-[92px]" aria-hidden>
+        {count > 0 ? (
+          <g fill="none" strokeWidth="2.5" strokeLinecap="round">
+            <path d="M24 18 C36 18 38 9 50 9 M24 18 C36 18 38 27 50 27 M62 9 C72 9 72 18 80 18 M62 27 C72 27 72 18 80 18" stroke="#9fb6d6" />
+            <rect x="8" y="12" width="16" height="12" rx="4" fill="#ffd59a" stroke="none" />
+            <rect x="48" y="3" width="15" height="12" rx="4" fill="#bfe6d4" stroke="none" />
+            <rect x="48" y="21" width="15" height="12" rx="4" fill="#ffc6d6" stroke="none" />
+            <rect x="80" y="12" width="14" height="12" rx="4" fill="#c9d8ff" stroke="none" />
+          </g>
+        ) : (
+          <path d="M14 22 q10 -12 20 0 t20 0 t20 0" fill="none" stroke="#d5deea" strokeWidth="2.5" strokeLinecap="round" />
+        )}
+      </svg>
+      <span className="font-display text-[10px] leading-3 text-[#6f86a6]">🧩 워크플로우</span>
+      {waiting > 0 && (
+        <span className="absolute -right-2 -top-2 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#ff7a59] px-1 text-[10px] font-bold text-white">
+          {waiting}
+        </span>
+      )}
+      {/* marker tray */}
+      <span className="absolute -bottom-2 left-1/2 h-1.5 w-16 -translate-x-1/2 rounded-full bg-[#b9c7d8]" />
+    </button>
+  );
+}
+
 function Lounge() {
   return (
     <>
@@ -246,6 +281,9 @@ export function OfficeMap({
   issues = [],
   waitingIssues = 0,
   onBoard,
+  workflowCount = 0,
+  waitingRuns = 0,
+  onWorkflows,
   onReports,
   selectedId,
   onSelect,
@@ -263,6 +301,10 @@ export function OfficeMap({
   /** Issues waiting for the owner (badge on the 📌 board). */
   waitingIssues?: number;
   onBoard?: () => void;
+  /** 🧩 how many saved workflows, how many runs wait for the owner; the whiteboard opens the list. */
+  workflowCount?: number;
+  waitingRuns?: number;
+  onWorkflows?: () => void;
   /** 📥 보고함 clicked */
   onReports?: () => void;
   selectedId: number | null;
@@ -330,6 +372,7 @@ export function OfficeMap({
           <Lounge />
           <ReportBox onOpen={onReports} />
           <IssueBoardPin waiting={waitingIssues} onOpen={onBoard} />
+          <Whiteboard count={workflowCount} waiting={waitingRuns} onOpen={onWorkflows} />
           {/* people */}
           {cast.map((a) => (
             <Walker

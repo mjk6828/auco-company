@@ -1,14 +1,26 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { useRef, useState } from "react";
 import type { Employee } from "@/features/staff";
 import { useRuns } from "../hooks/useRuns";
+import { useSchedules } from "../hooks/useSchedules";
 import { useWorkflows } from "../hooks/useWorkflows";
 import { RUN_STATUS } from "../model/run";
+import { schedulesOf } from "../model/schedule";
 import { RunView } from "./RunView";
 import { WorkflowEditor } from "./WorkflowEditor";
 
-type View = { kind: "workflow"; id: number } | { kind: "new" } | { kind: "run"; id: number } | null;
+type View = { kind: "workflow"; id: number; schedules?: boolean } | { kind: "new" } | { kind: "run"; id: number } | null;
+
+/** Where the screen opens: `?w=<id>` a workflow (`&schedule=1` with its ⏰ window), `?run=<id>` a run. */
+function viewFrom(params: URLSearchParams): View {
+  const w = Number(params.get("w"));
+  if (Number.isInteger(w) && w > 0) return { kind: "workflow", id: w, schedules: params.get("schedule") === "1" };
+  const run = Number(params.get("run"));
+  if (Number.isInteger(run) && run > 0) return { kind: "run", id: run };
+  return null;
+}
 
 /** 🧩 워크플로우 screen: saved workflows on the left, the canvas in the middle. */
 export function WorkflowStudio({
@@ -21,7 +33,9 @@ export function WorkflowStudio({
   lessMotion?: boolean;
 }) {
   const { workflows, loaded, error, saved, removed } = useWorkflows(officeId);
-  const [view, setView] = useState<View>(null);
+  const params = useSearchParams();
+  const [view, setView] = useState<View>(() => viewFrom(params));
+  const sched = useSchedules(officeId);
   const { runs, error: runsError, changed } = useRuns(officeId);
   // the open editor has unsaved changes: leaving it asks first
   const dirty = useRef(false);
@@ -63,6 +77,7 @@ export function WorkflowStudio({
                 🧩 {w.title}
                 <span className="block text-[11px] text-ink-soft">
                   노드 {w.nodes.length}개{w.blanks.length > 0 && ` · 빈칸 ${w.blanks.join(", ")}`}
+                  {schedulesOf(sched.schedules, w.id).some((s) => s.enabled) && " · ⏰"}
                 </span>
               </button>
             </li>
@@ -86,7 +101,10 @@ export function WorkflowStudio({
                 <span className={`mt-0.5 inline-block rounded-full px-2 text-[11px] ${RUN_STATUS[r.status].cls}`}>
                   {RUN_STATUS[r.status].label}
                 </span>
-                <span className="ml-1 text-[11px] text-ink-soft">#{r.id}</span>
+                <span className="ml-1 text-[11px] text-ink-soft">
+                  #{r.id}
+                  {r.schedule_id !== null && " ⏰"}
+                </span>
               </button>
             </li>
           ))}
@@ -131,6 +149,11 @@ export function WorkflowStudio({
             employees={employees}
             onDirty={markDirty}
             onSaved={saved}
+            schedules={schedulesOf(sched.schedules, open.id)}
+            onScheduleSaved={sched.saved}
+            onScheduleRemoved={sched.removed}
+            onOpenRun={(id) => go({ kind: "run", id })}
+            showSchedules={shown.schedules}
             onRemoved={(id) => {
               removed(id);
               leave(null);

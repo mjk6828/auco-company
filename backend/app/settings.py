@@ -21,6 +21,7 @@ class Settings:
     mcp_url: str = DEFAULT_MCP_URL
     claude_home: Path = DEFAULT_CLAUDE_HOME
     draft_model: str = "sonnet"  # ✨ AI로 채우기 (role card drafts)
+    schedule_tick_s: float = 30.0  # ⏰ how often due schedules are looked for (0: never; tests tick by hand)
 
     @classmethod
     def from_env(cls) -> Settings:

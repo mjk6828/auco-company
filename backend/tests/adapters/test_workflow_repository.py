@@ -132,3 +132,59 @@ def test_a_save_without_expectation_still_writes_and_a_missing_row_is_false(db):
     assert repo.get(run.id).version == run.version
     run.id = 999
     assert not repo.save(run)
+
+
+def test_schedule_round_trip_due_list_and_version_check(db):
+    from datetime import UTC, datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from app.work.domain.schedule import Schedule
+    from app.work.infrastructure.workflows import ScheduleRow, SqlScheduleRepository
+
+    repo = SqlScheduleRepository(db)
+    now = datetime(2026, 12, 21, 0, tzinfo=UTC)
+    tz = ZoneInfo("Asia/Seoul")
+    s = repo.add(Schedule.create(1, 7, [0, 2], "09:00", {"주제": "날씨"}, ["주제"], True, now, tz))
+    off = repo.add(Schedule.create(1, 8, [1], "10:00", {}, [], False, now, tz))
+    repo.add(Schedule.create(2, 9, [6], "10:00", {}, [], True, now, tz))  # comes round later
+    got = repo.get(s.id)
+    assert (got.days, got.at, got.inputs, got.next_at, got.enabled) == (
+        frozenset({0, 2}),
+        "09:00",
+        {"주제": "날씨"},
+        s.next_at,
+        True,
+    )
+    assert [x.id for x in repo.list_by_office(1)] == [s.id, off.id]
+    assert [x.id for x in repo.list_by_workflow(7)] == [s.id]
+    assert repo.list_due(s.next_at - timedelta(seconds=1)) == []
+    assert [x.id for x in repo.list_due(s.next_at)] == [s.id]  # the turned-off one is never due
+    first, second = repo.get(s.id), repo.get(s.id)
+    first.came_round(s.next_at, tz)
+    assert repo.save(first, expect=1)
+    second.came_round(s.next_at, tz)
+    assert not repo.save(second, expect=1)  # a second tick can't fire it again
+    with db.session() as x:
+        x.add(ScheduleRow(office_id=1, workflow_id=7, at="09:00", days="[9]"))
+        x.add(ScheduleRow(office_id=1, workflow_id=7, at="9am", days="[1]"))
+        x.add(ScheduleRow(office_id=1, workflow_id=7, at="09:00", days="[true]"))
+        x.commit()
+    assert len(repo.list_by_workflow(7)) == 1  # an unreadable row is skipped
+    repo.delete_by_workflow(7)
+    assert repo.list_by_workflow(7) == []
+    repo.delete(off.id)
+    repo.delete_by_office(2)
+    assert repo.list_by_office(1) == [] and repo.list_by_office(2) == []
+
+
+def test_unfinished_runs_of_a_workflow(db):
+    runs = SqlRunRepository(db)
+    wf = SqlWorkflowRepository(db).add(make())
+    picture = Workflow.create(1, "t", [Node.of("a", 1, "일")], [])
+    picture.id = wf.id
+    run = runs.add(WorkflowRun.start(picture, {}, {1}, schedule_id=3))
+    assert runs.get(run.id).schedule_id == 3
+    assert runs.unfinished(wf.id) and not runs.unfinished(wf.id + 1)
+    run.cancel()
+    runs.save(run)
+    assert not runs.unfinished(wf.id)

@@ -62,6 +62,11 @@ export function RunView({
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="min-w-0 truncate font-display text-xl">🧩 {run.title}</h2>
         <span className={`rounded-full px-2.5 py-0.5 text-sm ${status.cls}`}>{status.label}</span>
+        {run.schedule_id !== null && (
+          <span className="rounded-full bg-[#eef6ff] px-2.5 py-0.5 text-sm" title="예약으로 시작한 실행이에요">
+            ⏰ 예약 실행
+          </span>
+        )}
         {run.workflow_id !== null && onOpenWorkflow && (
           <button type="button" className="text-sm text-ink-soft underline" onClick={() => onOpenWorkflow(run.workflow_id!)}>
             그림 열기

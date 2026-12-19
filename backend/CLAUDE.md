@@ -32,7 +32,8 @@
 | `skill` | `Skill` | 앱 전용 스킬 보관함. 들여오면 `pending`(검토 대기)이고 `approve` 전에는 쓸 수 없음. 파일은 `<data>/skills/<id>/<해시>/`의 읽기 전용 복사본. SKILL.md 머리말은 `name`·`description`만 남김. 이 컴퓨터에서 가져올 때는 `~/.claude/skills`와 `installed_plugins.json`의 `installPath`(plugins 폴더 안)만 보고, 화면은 키로만 고름. 버전을 바꾸는 일(새 버전 확인·받아들이기·버리기·지우기)은 스킬마다 `SkillLocks`로 하나씩. 직원에는 사용 중인 스킬만 최대 8개(`Employee.skills`), 스킬을 지우면 직원에게서도 뗌 |
 | `work` | `Issue` (자식 엔티티 `MeetingNote`) | `open→meeting→planned→in_progress→reporting→review→done`, 언제든 `closed`, 회의·보고 실패는 `failed`(다시 회의 가능). 업무 계획(`Plan`)은 에이전트 출력이라 `Plan.parse`로 검증하고 사용자가 확인한 뒤에만 실행(✏️ 저장·▶ 진행은 사용자가 본 계획의 `plan.key`를 받아 그사이 바뀐 계획이면 409). 이슈를 닫으면 그 이슈의 업무(`Task.issue_id`)를 취소. 설계: `docs/specs/2026-12-19-issue-meeting.md` |
 | `work` | `Workflow` | 🧩 저장된 그림: 노드(직원·사용자 지시·✋ 확인·위치) 1~8개와 화살표 0~16개, 고리 금지, 빈칸 `{이름}` 5개까지. 미완성도 저장(직원 없음·빈 지시), 실행은 `problems()`가 비어야. 고치기는 `version`이 같을 때만(409). 직원이 나가면 그 노드는 `employee_id=None`. 설계: `docs/specs/2026-12-19-workflow.md` |
-| `work` | `WorkflowRun` | 한 번의 실행: 그림을 복사(빈칸 채움, 채운 지시 8000자까지). 노드 `pending→running→(waiting→)done`, `failed`, `skipped`(그만함). 앞 노드가 모두 `done`이면 시작. 노드가 실패하면 새 노드는 시작하지 않고 일하던 것이 끝나면 실행 `failed`(실패한 노드만 다시). 상태는 노드에서 계산(`_settle`). 저장은 `version` 조건부 UPDATE 한 번. 노드 업무(`Task.run_id/node_id`)는 직원이 나가도 남고 사무실을 닫으면 지운다 |
+| `work` | `WorkflowRun` | 한 번의 실행: 그림을 복사(빈칸 채움, 채운 지시 8000자까지). 노드 `pending→running→(waiting→)done`, `failed`, `skipped`(그만함). 앞 노드가 모두 `done`이면 시작. 노드가 실패하면 새 노드는 시작하지 않고 일하던 것이 끝나면 실행 `failed`(실패한 노드만 다시). 상태는 노드에서 계산(`_settle`). 저장은 `version` 조건부 UPDATE 한 번. 노드 업무(`Task.run_id/node_id`)는 직원이 나가도 남고 사무실을 닫으면 지운다. ⏰ 예약으로 시작한 실행은 `schedule_id`를 가진다 |
+| `work` | `Schedule` | ⏰ 워크플로우 예약: 요일(0=월, 하나 이상)·시각(`HH:MM`, 5분 단위, 이 컴퓨터 시간)·빈칸 값, 워크플로우마다 5개까지. `next_at`(UTC)은 지금보다 뒤의 다음 시각(서머타임으로 없는 시각은 건너뜀). 켠 예약만 빈칸 값이 모두 있어야 한다. 실행기(`infrastructure/scheduler.Ticker`, `Settings.schedule_tick_s`초마다, 테스트는 0으로 끄고 `app.state.fire_schedules.tick`을 직접 부름)가 때가 된 예약을 `version` 조건부 저장으로 먼저 차지한 뒤 실행한다: 2분 넘게 늦으면 놓침(따라잡지 않음), 같은 워크플로우에 돌거나 확인을 기다리거나 멈춘 실행이 있으면 건너뜀. 워크플로우를 지우거나 사무실을 닫으면 같이 지운다 |
 | `work` | `ApprovalRequest` | `pending→approved/denied/expired/cancelled`, 결정은 한 번(저장소 `close()`가 조건부 UPDATE). 업무가 끝나면 cancelled, 재시작하면 expired, 앱 종료 시 기다리던 요청을 모두 닫음. 위험한 명령은 "항상 허용" 불가(`is_risky`) |
 
 ## 폴더 구조
@@ -92,7 +93,7 @@ migrations/                    Alembic env.py와 versions/000N_*.py
 - 직원마다 `asyncio.Queue` 하나와 워커 하나를 둔다(`work/infrastructure/queue.py`). 업무 하나의 실패가 워커를 죽이지 않도록 `RunTask`가 예외를 삼키고 업무를 실패 처리한다.
 - 시작 순서: `RecoverWork`(실행 중이던 업무 실패 처리, 대기 업무 재등록) 다음에 `ResetStaffAfterRestart`. 순서를 바꾸면 복구가 직원을 오류 상태로 만든다.
 - stream-json 이벤트는 `TaskEvent`(text/tool/tool_result/result/error/system)로 짧게 요약해 저장한다. 원문 JSON 전체를 DB나 WebSocket으로 보내지 않는다.
-- WebSocket 메시지 형식(`employee`, `employee_removed`, `role`, `role_removed`, `task`, `task_event`, `approval`, `issue`, `meeting_note`, `workflow`, `workflow_removed`, `run`, `skill`, `skill_removed`)을 바꾸면 프론트 타입도 같이 고친다. 응답 스키마 필드도 마찬가지다.
+- WebSocket 메시지 형식(`employee`, `employee_removed`, `role`, `role_removed`, `task`, `task_event`, `approval`, `issue`, `meeting_note`, `workflow`, `workflow_removed`, `run`, `schedule`, `schedule_removed`, `skill`, `skill_removed`)을 바꾸면 프론트 타입도 같이 고친다. 응답 스키마 필드도 마찬가지다.
 
 ## DB 규칙 (SQLite + Alembic)
 

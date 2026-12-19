@@ -6,6 +6,7 @@ from typing import Optional
 from ...shared.domain import DomainEvent
 from .approval import ApprovalRequest
 from .issue import Issue, MeetingNote
+from .schedule import Schedule
 from .task import LogEntry, Task, TaskStatus
 from .workflow import Workflow
 from .workflow_run import WorkflowRun
@@ -79,6 +80,20 @@ class WorkflowSaved(DomainEvent):
 class WorkflowRemoved(DomainEvent):
     office_id: int
     workflow_id: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class ScheduleSaved(DomainEvent):
+    """A ⏰ schedule was made or changed, or its time came round (run, skipped or missed)."""
+
+    schedule: Schedule
+
+
+@dataclass(frozen=True, kw_only=True)
+class ScheduleRemoved(DomainEvent):
+    office_id: int
+    workflow_id: int
+    schedule_id: int
 
 
 @dataclass(frozen=True, kw_only=True)

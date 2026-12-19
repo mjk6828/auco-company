@@ -48,6 +48,8 @@ export interface WorkflowRun {
   states: Record<string, NodeState>;
   status: RunStatus;
   failure: string | null;
+  /** ⏰ started by this schedule (null: by the owner's ▶). */
+  schedule_id: number | null;
   version: number;
   created_at: string;
   updated_at: string;
@@ -57,6 +59,36 @@ export interface RunDetail {
   run: WorkflowRun;
   /** Every task the run made, oldest first (a retried node has more than one). Results are agent output. */
   tasks: Task[];
+}
+
+/** ⏰ a workflow's schedule (backend work/application/schedules.py `ScheduleView`). Times: this computer's. */
+export interface Schedule {
+  id: number;
+  office_id: number;
+  workflow_id: number;
+  /** 0 = Monday … 6 = Sunday. */
+  days: number[];
+  /** "HH:MM", local time. */
+  at: string;
+  /** "평일 09:00" */
+  label: string;
+  /** Values for the picture's blanks (the owner's own words). */
+  inputs: Record<string, string>;
+  enabled: boolean;
+  /** When it runs next (ISO, UTC); null while turned off. */
+  next_at: string | null;
+  /** The last time it came round, and the run it started then or why it didn't. */
+  last_at: string | null;
+  last_run_id: number | null;
+  last_note: string | null;
+  version: number;
+}
+
+export interface ScheduleDraft {
+  days: number[];
+  at: string;
+  inputs: Record<string, string>;
+  enabled: boolean;
 }
 
 /** What the editor holds. */
@@ -70,4 +102,6 @@ export interface WorkflowDraft {
 export type WorkflowLiveMessage =
   | { type: "workflow"; workflow: Workflow }
   | { type: "workflow_removed"; office_id: number; workflow_id: number }
-  | { type: "run"; run: WorkflowRun };
+  | { type: "run"; run: WorkflowRun }
+  | { type: "schedule"; schedule: Schedule }
+  | { type: "schedule_removed"; office_id: number; workflow_id: number; schedule_id: number };

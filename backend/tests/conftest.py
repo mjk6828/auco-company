@@ -32,7 +32,7 @@ def make_app(data_dir: Path, runner: FakeRunner, claude_home: Path | None = None
     """The only way tests build an app: always a temp data folder, always a fake runner, never a real claude,
     never the real ~/.claude (skills are copied from `claude_home`, a temp folder) and never the internet."""
     home = claude_home or data_dir.parent / "claude-home"
-    settings = Settings(data_dir=data_dir, claude_bin=NO_CLAUDE, claude_home=home)
+    settings = Settings(data_dir=data_dir, claude_bin=NO_CLAUDE, claude_home=home, schedule_tick_s=0)
     return create_app(settings, runner=runner, skill_fetcher=fetcher or FakeFetcher())
 
 

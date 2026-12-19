@@ -52,13 +52,16 @@ class WorkflowRun:
     states: dict[str, NodeState] = field(default_factory=dict)
     status: RunStatus = RunStatus.RUNNING
     failure: Optional[str] = None
+    schedule_id: Optional[int] = None  # ⏰ started by this schedule (None: by the owner's ▶)
     version: int = 1  # bumped by every change: the repository's conditional save checks it
     id: Optional[int] = None
     created_at: datetime = field(default_factory=utcnow)
     updated_at: datetime = field(default_factory=utcnow)
 
     @classmethod
-    def start(cls, workflow: Workflow, inputs: Mapping[str, str], members: set[int]) -> WorkflowRun:
+    def start(
+        cls, workflow: Workflow, inputs: Mapping[str, str], members: set[int], schedule_id: Optional[int] = None
+    ) -> WorkflowRun:
         nodes, values = workflow.filled(inputs, members)  # the values as cleaned and checked, not as sent
         run = cls(
             office_id=workflow.office_id,
@@ -68,6 +71,7 @@ class WorkflowRun:
             edges=workflow.edges,
             inputs=values,
             states={n.id: NodeState.PENDING for n in nodes},
+            schedule_id=schedule_id,
         )
         run._settle()
         return run

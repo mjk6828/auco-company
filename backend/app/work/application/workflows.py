@@ -15,6 +15,7 @@ from ..domain.events import RunChanged, TaskChanged, WorkflowRemoved, WorkflowSa
 from ..domain.ports import (
     MemberDirectory,
     RunRepository,
+    ScheduleRepository,
     TaskQueue,
     TaskRepository,
     WorkflowRepository,
@@ -79,6 +80,7 @@ class RunView:
     states: dict[str, str]
     status: str
     failure: Optional[str]
+    schedule_id: Optional[int]  # ⏰ started by a schedule
     version: int
     created_at: Optional[str]
     updated_at: Optional[str]
@@ -128,6 +130,7 @@ def run_view(r: WorkflowRun) -> RunView:
         states={k: v.value for k, v in r.states.items()},
         status=r.status.value,
         failure=r.failure,
+        schedule_id=r.schedule_id,
         version=r.version,
         created_at=iso(r.created_at),
         updated_at=iso(r.updated_at),
@@ -217,14 +220,17 @@ class UpdateWorkflow(_Workflows):
 
 
 class DeleteWorkflow:
-    """🗑️: the picture goes; its runs stay as records (they keep their own copy)."""
+    """🗑️: the picture and its ⏰ schedules go; its runs stay as records (they keep their own copy)."""
 
-    def __init__(self, workflows: WorkflowRepository, runs: RunRepository, bus: EventBus) -> None:
-        self.workflows, self.runs, self.bus = workflows, runs, bus
+    def __init__(
+        self, workflows: WorkflowRepository, runs: RunRepository, schedules: ScheduleRepository, bus: EventBus
+    ) -> None:
+        self.workflows, self.runs, self.schedules, self.bus = workflows, runs, schedules, bus
 
     async def __call__(self, workflow_id: int) -> None:
         wf = _load_workflow(self.workflows, workflow_id)
         self.workflows.delete(workflow_id)
+        self.schedules.delete_by_workflow(workflow_id)  # the screen drops them with the workflow
         self.runs.forget_workflow(workflow_id)
         await self.bus.publish(WorkflowRemoved(office_id=wf.office_id, workflow_id=workflow_id))
 
@@ -403,10 +409,10 @@ class StartRun(_Runs):
         super().__init__(runs, tasks, members, queue, bus)
         self.workflows = workflows
 
-    async def __call__(self, workflow_id: int, inputs: Mapping[str, str]) -> RunView:
+    async def __call__(self, workflow_id: int, inputs: Mapping[str, str], schedule_id: Optional[int] = None) -> RunView:
         wf = _load_workflow(self.workflows, workflow_id)
         present = {m.id for m in self.members.members_of(wf.office_id)}
-        run = self.runs.add(WorkflowRun.start(wf, inputs, present))
+        run = self.runs.add(WorkflowRun.start(wf, inputs, present, schedule_id))
         done = self._advance(run)
         await self._announce(_Changes(run=run, tasks=done.tasks))
         return run_view(run)
@@ -539,12 +545,15 @@ class GetRun:
 
 
 class ClearOfficeWorkflows:
-    """The office closed: its workflows, runs and their work go."""
+    """The office closed: its workflows, schedules, runs and their work go."""
 
-    def __init__(self, workflows: WorkflowRepository, runs: RunRepository, tasks: TaskRepository) -> None:
-        self.workflows, self.runs, self.tasks = workflows, runs, tasks
+    def __init__(
+        self, workflows: WorkflowRepository, runs: RunRepository, tasks: TaskRepository, schedules: ScheduleRepository
+    ) -> None:
+        self.workflows, self.runs, self.tasks, self.schedules = workflows, runs, tasks, schedules
 
     def __call__(self, office_id: int) -> None:
+        self.schedules.delete_by_office(office_id)
         self.workflows.delete_by_office(office_id)
         self.runs.delete_by_office(office_id)
         self.tasks.delete_run_work(office_id)

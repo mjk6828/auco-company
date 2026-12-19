@@ -3,6 +3,7 @@ from dataclasses import asdict
 from ...shared.events import EventBus
 from ...shared.infrastructure.live import Hub
 from ..application.issues import issue_view, note_view
+from ..application.schedules import schedule_view
 from ..application.use_cases import approval_view, log_view, task_view
 from ..application.workflows import run_view, workflow_view
 from ..domain.events import (
@@ -10,6 +11,8 @@ from ..domain.events import (
     IssueChanged,
     MeetingNoted,
     RunChanged,
+    ScheduleRemoved,
+    ScheduleSaved,
     TaskChanged,
     TaskLogged,
     WorkflowRemoved,
@@ -52,6 +55,22 @@ def publish_work_to_live(bus: EventBus, hub: Hub) -> None:
     bus.subscribe(WorkflowSaved, workflow)
     bus.subscribe(WorkflowRemoved, workflow_removed)
     bus.subscribe(RunChanged, run)
+
+    async def schedule(ev: ScheduleSaved) -> None:
+        await hub.publish({"type": "schedule", "schedule": asdict(schedule_view(ev.schedule))})
+
+    async def schedule_removed(ev: ScheduleRemoved) -> None:
+        await hub.publish(
+            {
+                "type": "schedule_removed",
+                "office_id": ev.office_id,
+                "workflow_id": ev.workflow_id,
+                "schedule_id": ev.schedule_id,
+            }
+        )
+
+    bus.subscribe(ScheduleSaved, schedule)
+    bus.subscribe(ScheduleRemoved, schedule_removed)
     bus.subscribe(IssueChanged, issue)
     bus.subscribe(MeetingNoted, noted)
     bus.subscribe(TaskChanged, changed)

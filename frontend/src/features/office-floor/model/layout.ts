@@ -27,6 +27,8 @@ export const MEETING_SEATS = [
 /** 📌 the issue board on the back wall, and where the lead stops to read it. */
 export const BOARD = { x: 290, y: 22 };
 export const BOARD_SPOT = { x: 290, y: 132 };
+/** 🧩 the workflow whiteboard on the back wall, right of the clock (its top-left corner). */
+export const WHITEBOARD = { x: 690, y: 14, w: 112, h: 66 };
 export const DOOR = { x: 96, y: H - 20 };
 
 /** 📥 report box by the door (bottom centre of the furniture), and where a reporting employee stands. */

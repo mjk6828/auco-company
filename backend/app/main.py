@@ -20,6 +20,7 @@ from .office.infrastructure.repository import SqlOfficeRepository
 from .office.infrastructure.staff_directory import StaffDirectoryAdapter
 from .office.interface.router import build_router as office_router
 from .settings import Settings
+from .shared.domain import utcnow
 from .shared.events import EventBus
 from .shared.infrastructure.db import Database
 from .shared.infrastructure.live import Hub
@@ -46,6 +47,7 @@ from .staff.infrastructure.skill_library import SkillLibraryAdapter
 from .staff.interface.router import build_roles_router
 from .staff.interface.router import build_router as staff_router
 from .work.application import issues as issue_cases
+from .work.application import schedules as schedule_cases
 from .work.application import use_cases as work
 from .work.application import workflows as workflow_cases
 from .work.application.ask_once import AskOnce
@@ -63,13 +65,15 @@ from .work.infrastructure.issues import SqlIssueRepository
 from .work.infrastructure.live import publish_work_to_live
 from .work.infrastructure.queue import AsyncioTaskQueue
 from .work.infrastructure.repository import SqlTaskRepository
+from .work.infrastructure.scheduler import Ticker
 from .work.infrastructure.skill_shelf import SkillShelfAdapter
 from .work.infrastructure.tokens import InMemoryRunTokens
-from .work.infrastructure.workflows import SqlRunRepository, SqlWorkflowRepository
+from .work.infrastructure.workflows import SqlRunRepository, SqlScheduleRepository, SqlWorkflowRepository
 from .work.interface.issues import build_router as issues_router
 from .work.interface.mcp import PATH as MCP_PATH
 from .work.interface.mcp import build_mcp
 from .work.interface.router import build_router as work_router
+from .work.interface.schedules import build_router as schedules_router
 from .work.interface.workflows import build_router as workflows_router
 
 
@@ -177,10 +181,10 @@ def create_app(
     advance_issue = issue_cases.AdvanceIssue(*meeting_deps)
     revise_plan, approve_plan = issue_cases.RevisePlan(*meeting_deps), issue_cases.ApprovePlan(*meeting_deps)
     finish_issue = issue_cases.FinishIssue(issue_repo, bus)
-    workflow_repo, run_repo = SqlWorkflowRepository(db), SqlRunRepository(db)
+    workflow_repo, run_repo, schedule_repo = SqlWorkflowRepository(db), SqlRunRepository(db), SqlScheduleRepository(db)
     create_workflow = workflow_cases.CreateWorkflow(workflow_repo, members, bus, workplaces)
     update_workflow = workflow_cases.UpdateWorkflow(workflow_repo, members, bus)
-    delete_workflow = workflow_cases.DeleteWorkflow(workflow_repo, run_repo, bus)
+    delete_workflow = workflow_cases.DeleteWorkflow(workflow_repo, run_repo, schedule_repo, bus)
     list_workflows, get_workflow = (
         workflow_cases.ListWorkflows(workflow_repo),
         workflow_cases.GetWorkflow(workflow_repo),
@@ -191,7 +195,18 @@ def create_app(
     hand_off_node, retry_run = workflow_cases.HandOffNode(*run_deps), workflow_cases.RetryRun(*run_deps)
     cancel_run = workflow_cases.CancelRun(run_repo, task_repo, cancel, bus)
     list_runs, get_run = workflow_cases.ListRuns(run_repo), workflow_cases.GetRun(run_repo, task_repo)
-    clear_office_workflows = workflow_cases.ClearOfficeWorkflows(workflow_repo, run_repo, task_repo)
+    clear_office_workflows = workflow_cases.ClearOfficeWorkflows(workflow_repo, run_repo, task_repo, schedule_repo)
+    schedule_deps = (schedule_repo, workflow_repo, bus, utcnow)
+    create_schedule, update_schedule = (
+        schedule_cases.CreateSchedule(*schedule_deps),
+        schedule_cases.UpdateSchedule(*schedule_deps),
+    )
+    delete_schedule, list_schedules = (
+        schedule_cases.DeleteSchedule(schedule_repo, bus),
+        schedule_cases.ListSchedules(schedule_repo),
+    )
+    fire_schedules = schedule_cases.FireSchedules(schedule_repo, run_repo, start_run, bus)
+    ticker = Ticker(fire_schedules.tick, utcnow, settings.schedule_tick_s)
     recover_work = work.RecoverWork(task_repo, queue, approval_repo)
     clear_employee_work = work.ClearEmployeeWork(task_repo, queue, approval_repo)
 
@@ -248,8 +263,10 @@ def create_app(
                 queue.submit(t.employee_id, t.id)  # type: ignore[arg-type]
             reset_staff()
             async with mcp_server.session_manager.run():
+                ticker.start()  # ⏰ after recovery: a time missed while off is found late and only noted
                 yield
                 try:
+                    await ticker.stop()
                     await close_task_approvals.all()  # release callers still waiting before /mcp stops
                     await queue.shutdown()
                 finally:
@@ -314,9 +331,11 @@ def create_app(
             cancel_run,
         )
     )
+    app.include_router(schedules_router(create_schedule, update_schedule, delete_schedule, list_schedules))
     app.include_router(live_router(hub))
     app.router.add_route(MCP_PATH, mcp_app, methods=["GET", "POST", "DELETE"], include_in_schema=False)
     app.state.request_approval = request_approval  # tests ask approvals directly through this
+    app.state.fire_schedules = fire_schedules  # and tick the schedules at a time of their choosing
     return app
 
 
