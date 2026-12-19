@@ -6,12 +6,22 @@ import type { Employee } from "@/features/staff";
 import { useRuns } from "../hooks/useRuns";
 import { useSchedules } from "../hooks/useSchedules";
 import { useWorkflows } from "../hooks/useWorkflows";
+import { pictureOf } from "../model/aiDraft";
 import { RUN_STATUS } from "../model/run";
 import { schedulesOf } from "../model/schedule";
+import type { WorkflowDraft } from "../types";
+import { DraftDialog } from "./DraftDialog";
 import { RunView } from "./RunView";
 import { WorkflowEditor } from "./WorkflowEditor";
 
-type View = { kind: "workflow"; id: number; schedules?: boolean } | { kind: "new" } | { kind: "run"; id: number } | null;
+type View =
+  | { kind: "workflow"; id: number; schedules?: boolean }
+  // `start`: a ✨ AI draft to begin from (each draft opens a fresh editor: `n`)
+  | { kind: "new"; start?: WorkflowDraft; advice?: string; n?: number }
+  | { kind: "run"; id: number }
+  | null;
+
+let drafts = 0;
 
 /** Where the screen opens: `?w=<id>` a workflow (`&schedule=1` with its ⏰ window), `?run=<id>` a run. */
 function viewFrom(params: URLSearchParams): View {
@@ -40,18 +50,21 @@ export function WorkflowStudio({
   // the open editor has unsaved changes: leaving it asks first
   const dirty = useRef(false);
   const [leaving, setLeaving] = useState<View | undefined>(undefined);
+  const [drawing, setDrawing] = useState(false);
   const markDirty = (d: boolean) => {
     dirty.current = d;
   };
   function go(next: View) {
     if (dirty.current) return setLeaving(next);
-    setView(next);
+    leave(next);
   }
   function leave(next: View) {
-    dirty.current = false;
+    // a ✨ draft is unsaved from the start: leaving it asks first even before any change
+    dirty.current = next?.kind === "new" && next.start !== undefined;
     setLeaving(undefined);
     setView(next);
   }
+  const arriving = leaving?.kind === "new" && leaving.start !== undefined;
   const open = view?.kind === "workflow" ? (workflows.find((w) => w.id === view.id) ?? null) : null;
   const shown: View = view?.kind === "workflow" && !open && loaded ? null : view;
 
@@ -60,6 +73,14 @@ export function WorkflowStudio({
       <aside className="card flex min-h-0 flex-col gap-3 overflow-y-auto p-3">
         <button type="button" className="btn btn-primary" onClick={() => go({ kind: "new" })}>
           ＋ 새 워크플로우
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={() => setDrawing(true)}
+          title="하고 싶은 일을 한 줄로 적으면 지금 직원들로 초안을 그려요"
+        >
+          ✨ AI로 그리기
         </button>
         <h2 className="px-1 font-display text-sm text-ink-soft">저장한 워크플로우</h2>
         {error && <p className="text-sm text-[#d14b4b]">{error}</p>}
@@ -114,20 +135,24 @@ export function WorkflowStudio({
       <section className="flex min-h-0 min-w-0 flex-col gap-3">
         {leaving !== undefined && (
           <p className="flex flex-wrap items-center gap-2 rounded-2xl bg-[#fff3d6] px-3 py-2 text-sm" role="alert">
-            저장하지 않은 그림이 있어요. 버리고 이동할까요?
+            {arriving
+              ? "✨ 초안이 왔어요. 저장하지 않은 지금 그림을 버리고 초안을 열까요?"
+              : "저장하지 않은 그림이 있어요. 버리고 이동할까요?"}
             <button type="button" className="btn btn-danger !py-1" onClick={() => leave(leaving)}>
-              버리고 이동
+              {arriving ? "버리고 초안 열기" : "버리고 이동"}
             </button>
             <button type="button" className="btn btn-ghost !py-1" onClick={() => setLeaving(undefined)}>
-              계속 그리기
+              {arriving ? "초안 버리기" : "계속 그리기"}
             </button>
           </p>
         )}
         {shown?.kind === "new" && (
           <WorkflowEditor
-            key="new"
+            key={`new-${shown.n ?? 0}`}
             officeId={officeId}
             workflow={null}
+            initial={shown.start}
+            advice={shown.advice}
             employees={employees}
             onDirty={markDirty}
             onSaved={(w) => {
@@ -182,6 +207,17 @@ export function WorkflowStudio({
           </div>
         )}
       </section>
+      {drawing && (
+        <DraftDialog
+          officeId={officeId}
+          employees={employees.length}
+          onClose={() => setDrawing(false)}
+          onDrawn={(d) => {
+            setDrawing(false);
+            go({ kind: "new", start: pictureOf(d), advice: d.advice, n: ++drafts });
+          }}
+        />
+      )}
     </div>
   );
 }

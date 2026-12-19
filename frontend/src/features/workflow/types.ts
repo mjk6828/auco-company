@@ -98,6 +98,16 @@ export interface WorkflowDraft {
   edges: WorkflowEdge[];
 }
 
+/** ✨ AI로 그리기's answer (backend work/application/workflow_draft.py): never saved; agent output, text only. */
+export interface AiWorkflowDraft {
+  title: string;
+  nodes: WorkflowNode[];
+  edges: WorkflowEdge[];
+  blanks: string[];
+  /** Empty, or a line or two about a step no employee really fits. */
+  advice: string;
+}
+
 /** Live messages owned by workflow (see backend work/infrastructure/live.py). */
 export type WorkflowLiveMessage =
   | { type: "workflow"; workflow: Workflow }

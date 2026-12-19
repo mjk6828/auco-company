@@ -1,15 +1,12 @@
 from __future__ import annotations
 
-import asyncio
-from collections.abc import Awaitable
-from contextlib import suppress
 from dataclasses import asdict
-from typing import Any, Optional, TypeVar
+from typing import Any, Optional
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
-from ...shared.domain import Conflict
+from ...shared.interface.http import unless_disconnected
 from ..application.roles import CreateRole, DeleteRole, DraftRole, ListRoles, RoleDraft, RolePatch, UpdateRole
 from ..application.use_cases import (
     AppointLead,
@@ -20,8 +17,6 @@ from ..application.use_cases import (
     ProfilePatch,
     UpdateEmployee,
 )
-
-T = TypeVar("T")
 
 
 class EmployeeIn(BaseModel):
@@ -71,23 +66,6 @@ class RoleIn(BaseModel):  # sizes a bit above the domain's limits: the domain gi
 class DraftIn(BaseModel):
     name: str = Field(max_length=200)
     about: str = Field(default="", max_length=1000)
-
-
-async def _unless_disconnected(request: Request, work: Awaitable[T]) -> T:
-    """Run `work`, but stop it (and so its claude process) when the browser goes away: the draft is unwanted."""
-    job = asyncio.ensure_future(work)
-    try:
-        while True:
-            done, _ = await asyncio.wait({job}, timeout=0.1)
-            if done:
-                return job.result()
-            if await request.is_disconnected():
-                raise Conflict("초안 쓰기를 멈췄어요.")
-    finally:
-        if not job.done():
-            job.cancel()
-            with suppress(asyncio.CancelledError):
-                await job
 
 
 class RolePatchIn(BaseModel):
@@ -152,7 +130,7 @@ def build_roles_router(
     @r.post("/draft")
     async def draft_(body: DraftIn, request: Request) -> dict[str, Any]:
         """✨ AI로 채우기: a draft for the card form. Nothing is saved."""
-        return asdict(await _unless_disconnected(request, draft(body.name, body.about)))
+        return asdict(await unless_disconnected(request, draft(body.name, body.about), "초안 쓰기를 멈췄어요."))
 
     @r.patch("/{role_id}")
     async def patch(role_id: int, body: RolePatchIn) -> dict[str, Any]:

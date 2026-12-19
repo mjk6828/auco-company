@@ -5,9 +5,11 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import Any, Optional
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field
 
+from ...shared.interface.http import unless_disconnected
+from ..application.workflow_draft import DraftWorkflow
 from ..application.workflows import (
     CancelRun,
     CreateWorkflow,
@@ -66,7 +68,12 @@ def _picture(body: WorkflowBody) -> tuple[list[NodeIn], list[EdgeIn]]:
     )
 
 
+class DraftBody(BaseModel):
+    goal: str = Field(max_length=1000)  # above the domain's limit: the domain gives the friendly message
+
+
 def build_router(
+    draft: DraftWorkflow,
     create: CreateWorkflow,
     update: UpdateWorkflow,
     delete: DeleteWorkflow,
@@ -84,6 +91,11 @@ def build_router(
     @r.get("/offices/{office_id}/workflows")
     def list_(office_id: int) -> list[dict[str, Any]]:
         return [asdict(x) for x in list_workflows(office_id)]
+
+    @r.post("/offices/{office_id}/workflows/draft")
+    async def draft_(office_id: int, body: DraftBody, request: Request) -> dict[str, Any]:
+        """✨ AI로 그리기: a draft for the editor. Nothing is saved."""
+        return asdict(await unless_disconnected(request, draft(office_id, body.goal), "초안 그리기를 멈췄어요."))
 
     @r.post("/offices/{office_id}/workflows", status_code=201)
     async def create_(office_id: int, body: WorkflowBody) -> dict[str, Any]:

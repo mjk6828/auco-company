@@ -52,6 +52,7 @@ from .work.application import schedules as schedule_cases
 from .work.application import use_cases as work
 from .work.application import workflows as workflow_cases
 from .work.application.ask_once import AskOnce
+from .work.application.workflow_draft import DraftWorkflow
 from .work.domain.events import AgentSessionSeen, TaskChanged, TaskFinished, TaskStarted
 from .work.domain.ports import AgentRunner, IssueTracker
 from .work.domain.task import TaskStatus
@@ -196,6 +197,8 @@ def create_app(
     finish_issue = issue_cases.FinishIssue(issue_repo, bus)
     workflow_repo, run_repo, schedule_repo = SqlWorkflowRepository(db), SqlRunRepository(db), SqlScheduleRepository(db)
     create_workflow = workflow_cases.CreateWorkflow(workflow_repo, members, bus, workplaces)
+    # its own AskOnce and lock: a role draft and a workflow draft may run at once (two talk-only claude runs at most)
+    draft_workflow = DraftWorkflow(AskOnce(runner, settings.draft_model), members, workplaces)
     update_workflow = workflow_cases.UpdateWorkflow(workflow_repo, members, bus)
     delete_workflow = workflow_cases.DeleteWorkflow(workflow_repo, run_repo, schedule_repo, bus)
     list_workflows, get_workflow = (
@@ -334,6 +337,7 @@ def create_app(
     )
     app.include_router(
         workflows_router(
+            draft_workflow,
             create_workflow,
             update_workflow,
             delete_workflow,
