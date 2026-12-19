@@ -5,12 +5,14 @@ import {
   MAX_STEPS,
   addStep,
   applyRelay,
+  canRetry,
   draftFrom,
   draftProblem,
   emptyDraft,
   mergeSnapshot,
   moveStep,
   needsOwner,
+  newer,
   removeStep,
   setStep,
   stepState,
@@ -95,6 +97,24 @@ describe("steps", () => {
     expect(stepTask(tasks, 1, 1)?.id).toBe(3);
     const r = relay(1, { at: 1 });
     expect([0, 1].map((i) => stepState(r, tasks, i))).toEqual(["done", "running"]);
+  });
+
+  it("a step started again does not show its old try", () => {
+    const tasks = [task(1, 0, "done"), task(2, 1, "failed")];
+    expect(stepState(relay(1, { at: 1, status: "failed" }), tasks, 1)).toBe("failed");
+    expect(stepState(relay(1, { at: 1, status: "running" }), tasks, 1)).toBe("queued");
+  });
+
+  it("knows the newer snapshot and when a retry can work", () => {
+    const old = relay(1, { updated_at: "2026-12-19T01:00:00Z" });
+    const fresh = relay(1, { updated_at: "2026-12-19T01:00:05Z", at: 1 });
+    expect(newer(old, fresh)?.at).toBe(1);
+    expect(newer(fresh, old)?.at).toBe(1);
+    expect(newer(undefined, old)).toBe(old);
+    const failed = relay(1, { status: "failed", at: 1 });
+    expect(canRetry(failed, [2])).toBe(true);
+    expect(canRetry(failed, [1])).toBe(false);
+    expect(canRetry(relay(1), [1, 2])).toBe(false);
   });
 
   it("shows steps without a task as to do, or skipped once cancelled", () => {

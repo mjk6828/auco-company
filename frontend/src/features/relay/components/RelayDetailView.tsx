@@ -1,29 +1,54 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Employee } from "@/features/staff";
+import type { Task } from "@/features/work";
 import { relayApi } from "../api";
 import { useRelayDetail } from "../hooks/useRelayDetail";
-import { STATUS_LABEL, STEP_LABEL, isActive, stepState, stepTask } from "../model/relay";
+import { STATUS_LABEL, STEP_LABEL, canRetry, isActive, newer, stepState, stepTask } from "../model/relay";
 import type { Relay } from "../types";
 
 /** One relay: each step with its employee, order, state and result; hand off, retry, stop, run again. */
 export function RelayDetailView({
+  relayId,
+  listed,
+  employees,
+  onChanged,
+  onRunAgain,
+}: {
+  relayId: number;
+  /** From the office's list (live); an older relay may not be in it any more: the fetched one is used then. */
+  listed: Relay | undefined;
+  employees: Employee[];
+  onChanged: (relay: Relay) => void;
+  onRunAgain: (relay: Relay) => void;
+}) {
+  const { detail, error: loadError } = useRelayDetail(relayId);
+  const relay = newer(listed, detail?.relay);
+  if (!relay) return <p className="text-sm text-ink-soft" role={loadError ? "alert" : "status"}>{loadError ?? "불러오는 중…"}</p>;
+  return <Detail key={relay.status} relay={relay} tasks={detail?.tasks ?? []} loadError={loadError} employees={employees} onChanged={onChanged} onRunAgain={onRunAgain} />;
+}
+
+/** Keyed by status: a pending "그만할까요?" does not outlive the state it was asked in. */
+function Detail({
   relay,
+  tasks,
+  loadError,
   employees,
   onChanged,
   onRunAgain,
 }: {
   relay: Relay;
+  tasks: Task[];
+  loadError: string | null;
   employees: Employee[];
   onChanged: (relay: Relay) => void;
-  onRunAgain: () => void;
+  onRunAgain: (relay: Relay) => void;
 }) {
-  const { detail, error: loadError } = useRelayDetail(relay.id);
   const [busy, setBusy] = useState(false);
+  const sending = useRef(false); // a double click before React re-renders must not send twice
   const [error, setError] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
-  const tasks = detail?.tasks ?? [];
   const s = STATUS_LABEL[relay.status];
   const name = (id: number) => {
     const e = employees.find((x) => x.id === id);
@@ -32,6 +57,8 @@ export function RelayDetailView({
   const next = relay.steps[relay.at + 1];
 
   async function act(call: () => Promise<Relay>) {
+    if (sending.current) return;
+    sending.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -40,6 +67,7 @@ export function RelayDetailView({
     } catch (err) {
       setError(err instanceof Error ? err.message : "하지 못했어요.");
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   }
@@ -87,13 +115,16 @@ export function RelayDetailView({
             ▶ {name(next.employee_id)}에게 넘기기
           </button>
         )}
-        {relay.status === "failed" && (
-          <button className="btn btn-primary" disabled={busy} onClick={() => act(() => relayApi.retry(relay.id))}>
-            🔁 {relay.at + 1}단계부터 다시
-          </button>
-        )}
+        {relay.status === "failed" &&
+          (canRetry(relay, employees.map((e) => e.id)) ? (
+            <button className="btn btn-primary" disabled={busy} onClick={() => act(() => relayApi.retry(relay.id))}>
+              🔁 {relay.at + 1}단계부터 다시
+            </button>
+          ) : (
+            <p className="w-full text-xs text-ink-soft">남은 단계의 직원이 사무실에 없어요. 🔁 다시 달리기로 직원을 바꿔 새로 출발해 주세요.</p>
+          ))}
         {relay.status !== "running" && relay.status !== "waiting" && (
-          <button className="btn btn-ghost" disabled={busy} onClick={onRunAgain} title="같은 단계를 새 이어 달리기 창에 채워요">
+          <button className="btn btn-ghost" disabled={busy} onClick={() => onRunAgain(relay)} title="같은 단계를 새 이어 달리기 창에 채워요">
             🔁 다시 달리기
           </button>
         )}

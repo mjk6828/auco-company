@@ -87,6 +87,17 @@ export function draftProblem(d: RelayDraft, employeeIds: number[]): string | nul
 
 // ---------- the run ----------
 
+/** The newer of two snapshots of one relay (a live message and a fetched detail may arrive in any order). */
+export function newer(a: Relay | undefined, b: Relay | undefined): Relay | undefined {
+  if (!a || !b) return a ?? b;
+  return b.updated_at > a.updated_at ? b : a;
+}
+
+/** 🔁 이 단계부터 다시 needs everyone from the current step on still in the office (the backend says the same). */
+export function canRetry(relay: Relay, employeeIds: number[]): boolean {
+  return relay.status === "failed" && relay.steps.slice(relay.at).every((s) => employeeIds.includes(s.employee_id));
+}
+
 /** Where one step stands, for the detail view. */
 export type StepState = "todo" | "queued" | "running" | "done" | "failed" | "cancelled" | "skipped";
 
@@ -97,6 +108,9 @@ export function stepTask(tasks: Task[], relayId: number, i: number): Task | unde
 
 export function stepState(relay: Relay, tasks: Task[], i: number): StepState {
   const task = stepTask(tasks, relay.id, i);
+  // the relay just went (back) to this step and its new task is not loaded yet: not the old try's state
+  if (relay.status === "running" && i === relay.at && task && task.status !== "queued" && task.status !== "running")
+    return "queued";
   if (task) return task.status;
   return relay.status === "cancelled" ? "skipped" : "todo";
 }

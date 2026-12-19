@@ -28,7 +28,6 @@ export function RelayPanel({
 }) {
   const [view, setView] = useState<View>({ kind: "list" });
   const ids = employees.map((e) => e.id);
-  const open = view.kind === "open" ? relays.find((r) => r.id === view.id) : undefined;
 
   return (
     <aside className="drawer-in card flex h-full flex-col overflow-hidden">
@@ -56,13 +55,14 @@ export function RelayPanel({
               setView({ kind: "open", id: relay.id });
             }}
           />
-        ) : open ? (
+        ) : view.kind === "open" ? (
           <RelayDetailView
-            key={open.id}
-            relay={open}
+            key={view.id}
+            relayId={view.id}
+            listed={relays.find((r) => r.id === view.id)}
             employees={employees}
             onChanged={onChanged}
-            onRunAgain={() => setView({ kind: "new", draft: draftFrom(open, ids) })}
+            onRunAgain={(r) => setView({ kind: "new", draft: draftFrom(r, ids) })}
           />
         ) : (
           <div className="space-y-4">

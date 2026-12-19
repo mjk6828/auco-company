@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Employee } from "@/features/staff";
 import { MAX_PROMPT, MAX_STEPS, MAX_TITLE, MIN_STEPS, addStep, draftProblem, moveStep, removeStep, setStep } from "../model/relay";
 import type { RelayDraft } from "../types";
@@ -19,18 +19,21 @@ export function RelayForm({
 }) {
   const [draft, setDraft] = useState(initial);
   const [busy, setBusy] = useState(false);
+  const sending = useRef(false); // a double Enter before React re-renders must not start two relays
   const [error, setError] = useState<string | null>(null);
   const problem = draftProblem(draft, employees.map((e) => e.id));
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (problem || busy) return;
+    if (problem || sending.current) return;
+    sending.current = true;
     setBusy(true);
     setError(null);
     try {
       await onStart({ ...draft, title: draft.title.trim(), steps: draft.steps.map((s) => ({ ...s, prompt: s.prompt.trim() })) });
     } catch (err) {
       setError(err instanceof Error ? err.message : "출발하지 못했어요.");
+      sending.current = false;
       setBusy(false);
     }
   }
