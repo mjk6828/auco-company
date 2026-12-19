@@ -96,3 +96,65 @@ export interface KitMade {
   employee_ids: number[];
   workflow_ids: number[];
 }
+
+/** 🎁 a kit in its file's shape (backend kit/domain/kit.py `kit_doc`): a ✨ draft is changed and sent back as this. */
+export interface KitDoc {
+  id: string;
+  icon: string;
+  name: string;
+  goal: string;
+  brief: string;
+  theme: string;
+  own_folder: boolean;
+  roles: KitDocRole[];
+  recipes: KitDocRecipe[];
+}
+
+export interface KitDocRole {
+  /** What the recipe steps point at; never changed. */
+  key: string;
+  name: string;
+  role: string;
+  emoji: string;
+  /** 업무 스타일: becomes the employee's standing instructions. */
+  persona: string;
+  model: string;
+  /** 📋 권한 묶음 key. */
+  access: string;
+  look: { skin: string; hair: string; hair_style: number; shirt: string };
+}
+
+export interface KitDocRecipe {
+  title: string;
+  about: string;
+  /** blank → its guide on the run form. */
+  fields: Record<string, { hint: string; example: string }>;
+  nodes: KitDocNode[];
+  edges: { source: string; target: string }[];
+  deliverable: string | null;
+}
+
+export interface KitDocNode {
+  id: string;
+  /** A KitDocRole key. */
+  role: string;
+  prompt: string;
+  confirm: boolean;
+  x: number;
+  y: number;
+}
+
+/** ✨ 말로 만들기's answer: nothing is made yet. */
+export interface KitDraft {
+  kit: Kit & { doc: KitDoc };
+  /** A suggested weekly time (0 = Monday), or null. Only made if the owner ticks it. */
+  schedule: { days: number[]; at: string } | null;
+  advice: string;
+}
+
+/** 📋 권한 묶음 (GET /api/access). */
+export interface AccessKit {
+  key: string;
+  label: string;
+  about: string;
+}

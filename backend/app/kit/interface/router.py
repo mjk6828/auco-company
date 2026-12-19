@@ -8,7 +8,8 @@ from typing import Any, Optional
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from ..application.use_cases import InstallKit, KitPreview, ListKits
+from ..application.use_cases import DraftKit, InstallKit, KitPreview, ListKits
+from ..domain.kit import kit_doc
 
 
 class InstallBody(BaseModel):
@@ -18,7 +19,15 @@ class InstallBody(BaseModel):
     workdir: Optional[str] = Field(default=None, max_length=4000)  # null: a new folder under the work root
 
 
-def kit_json(p: KitPreview) -> dict[str, Any]:
+class DocInstallBody(InstallBody):
+    kit: dict[str, Any]  # the kit as the preview shows it, changed by the owner (a ✨ draft)
+
+
+class DraftBody(BaseModel):
+    goal: str = Field(max_length=2000)
+
+
+def kit_json(p: KitPreview, with_doc: bool = False) -> dict[str, Any]:
     k = p.kit
     return {
         "id": k.id,
@@ -42,15 +51,31 @@ def kit_json(p: KitPreview) -> dict[str, Any]:
         "recipes": [
             {"title": r.title, "about": r.about, "steps": len(r.nodes), "fields": list(r.fields)} for r in k.recipes
         ],
+        **({"doc": kit_doc(k)} if with_doc else {}),
     }
 
 
-def build_router(list_kits: ListKits, install: InstallKit) -> APIRouter:
+def build_router(list_kits: ListKits, install: InstallKit, draft: DraftKit) -> APIRouter:
     r = APIRouter(prefix="/api/kits", tags=["kit"])
 
     @r.get("")
     def list_() -> list[dict[str, Any]]:
         return [kit_json(p) for p in list_kits()]
+
+    @r.post("/draft")
+    async def draft_(body: DraftBody) -> dict[str, Any]:
+        """✨ 말로 만들기: a draft for the preview; nothing is made."""
+        d = await draft(body.goal)
+        return {
+            "kit": kit_json(d.preview, with_doc=True),
+            "schedule": {"days": d.schedule[0], "at": d.schedule[1]} if d.schedule else None,
+            "advice": d.advice,
+        }
+
+    @r.post("/install", status_code=201)
+    async def install_doc(body: DocInstallBody) -> dict[str, Any]:
+        """만들기 for a kit the owner saw and changed in the preview: checked like a kit file."""
+        return asdict(await install.from_doc(body.kit, body.name, body.icon or None, body.brief, body.workdir))
 
     @r.post("/{kit_id}/install", status_code=201)
     async def install_(kit_id: str, body: InstallBody) -> dict[str, Any]:

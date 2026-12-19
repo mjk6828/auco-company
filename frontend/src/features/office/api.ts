@@ -1,5 +1,17 @@
 import { json, req } from "@/shared/api";
-import type { Division, FolderListing, Health, Kit, KitInstall, KitMade, Office, OfficeSummary } from "./types";
+import type {
+  AccessKit,
+  Division,
+  FolderListing,
+  Health,
+  Kit,
+  KitDoc,
+  KitDraft,
+  KitInstall,
+  KitMade,
+  Office,
+  OfficeSummary,
+} from "./types";
 
 export const officeApi = {
   health: () => req<Health>("/api/health"),
@@ -18,6 +30,14 @@ export const officeApi = {
   /** 🎁 만들기: office, employees and recipes at once (undone on failure). */
   installKit: (id: string, body: KitInstall) =>
     req<KitMade>(`/api/kits/${encodeURIComponent(id)}/install`, { method: "POST", body: json(body) }),
+  /** ✨ 말로 만들기: a draft kit from one or two sentences (30s–3min; aborting stops claude). Nothing is made. */
+  draftKit: (goal: string, signal?: AbortSignal) =>
+    req<KitDraft>("/api/kits/draft", { method: "POST", body: json({ goal }), signal }),
+  /** ✨ 만들기 for a draft the owner read and changed: checked like a kit file, undone on failure. */
+  installDoc: (kit: KitDoc, body: KitInstall) =>
+    req<KitMade>("/api/kits/install", { method: "POST", body: json({ ...body, kit }) }),
+  /** 📋 the three 권한 묶음 an employee can have. */
+  access: () => req<AccessKit[]>("/api/access"),
   /** 🏢 put an office in a division, or take it out (null). */
   move: (id: number, divisionId: number | null) =>
     req<Office>(`/api/offices/${id}/division`, { method: "PUT", body: json({ division_id: divisionId }) }),

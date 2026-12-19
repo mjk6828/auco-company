@@ -10,10 +10,11 @@ import { officeApi } from "../api";
 import { useOffices } from "../hooks/useOffices";
 import { MAX_DIVISIONS, groupOffices } from "../model/divisions";
 import { theme } from "../model/themes";
-import type { Division, Health, OfficeSummary } from "../types";
+import type { Division, Health, KitDraft, OfficeSummary } from "../types";
 import { CreateOfficeDialog } from "./CreateOfficeDialog";
 import { DivisionHeader, DivisionPicker, NewDivision } from "./DivisionPanel";
-import { KitGallery } from "./KitGallery";
+import { KitGallery, KitPreviewDialog } from "./KitGallery";
+import { KitWishDialog } from "./KitWishDialog";
 
 function HealthBadge({ health, error }: { health: Health | null; error: string | null }) {
   if (error) return <span className="rounded-full bg-[#ffeaea] px-3 py-1 text-sm text-[#d14b4b]">🔌 백엔드 꺼짐</span>;
@@ -109,6 +110,9 @@ export function Lobby() {
   const [creating, setCreating] = useState(false);
   const [library, setLibrary] = useState(false);
   const [gallery, setGallery] = useState(false);
+  // ✨ 말로 만들기: the wish window (its text, kept for 다시 만들기), then the draft's preview
+  const [wish, setWish] = useState<string | null>(null);
+  const [drafted, setDrafted] = useState<{ draft: KitDraft; goal: string } | null>(null);
   const empty = offices !== null && offices.length === 0;
 
   const total = offices?.reduce((n, o) => n + o.headcount, 0) ?? 0;
@@ -151,12 +155,14 @@ export function Lobby() {
             <button type="button" className="btn btn-primary" onClick={() => setGallery(true)}>
               🎁 예시에서 시작
             </button>
-            <span className="flex flex-col items-center">
-              <button type="button" className="btn btn-ghost" disabled title="한두 문장으로 사무실·직원·레시피 초안을 만들어요">
-                ✨ 말로 만들기
-              </button>
-              <span className="mt-0.5 text-[11px] text-ink-soft">곧 나와요</span>
-            </span>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => setWish("")}
+              title="한두 문장으로 사무실·직원·레시피 초안을 만들어요"
+            >
+              ✨ 말로 만들기
+            </button>
             <button type="button" className="btn btn-ghost" onClick={() => setCreating(true)}>
               ＋ 빈 사무실
             </button>
@@ -217,6 +223,28 @@ export function Lobby() {
           <p className="mb-4 text-sm text-ink-soft">고르면 미리 보기가 열려요. 이름·메모·폴더를 고친 뒤 만들기를 눌러야 생겨요.</p>
           <KitGallery />
         </Modal>
+      )}
+      {wish !== null && (
+        <KitWishDialog
+          initialGoal={wish}
+          onClose={() => setWish(null)}
+          onDrafted={(draft, goal) => {
+            setWish(null);
+            setDrafted({ draft, goal });
+          }}
+        />
+      )}
+      {drafted && (
+        <KitPreviewDialog
+          kit={drafted.draft.kit}
+          draft={drafted.draft}
+          onRedo={() => {
+            setWish(drafted.goal);
+            setDrafted(null);
+          }}
+          onClose={() => setDrafted(null)}
+          onMade={(id) => router.push(`/office/${id}`)}
+        />
       )}
       {creating && (
         <CreateOfficeDialog onClose={() => setCreating(false)} onCreated={(id) => router.push(`/office/${id}`)} />

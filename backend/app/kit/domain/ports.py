@@ -25,3 +25,9 @@ class Staff(Protocol):
 
 class Recipes(Protocol):
     async def create(self, office_id: int, recipe: KitRecipe, employees: dict[str, int]) -> int: ...
+
+
+class Ask(Protocol):
+    """One question to the local claude with no tools, answered as JSON text (✨ drafts)."""
+
+    async def __call__(self, system: str, prompt: str, schema: str) -> str: ...
