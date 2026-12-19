@@ -59,8 +59,7 @@ class WorkflowRun:
 
     @classmethod
     def start(cls, workflow: Workflow, inputs: Mapping[str, str], members: set[int]) -> WorkflowRun:
-        nodes = workflow.filled(inputs, members)
-        values = {k: str(inputs[k]).strip() for k in workflow.blanks()}
+        nodes, values = workflow.filled(inputs, members)  # the values as cleaned and checked, not as sent
         run = cls(
             office_id=workflow.office_id,
             workflow_id=workflow.id,
@@ -121,9 +120,10 @@ class WorkflowRun:
         self._fail(reason)
 
     def hand_off(self, node_id: str) -> None:
-        """▶ 넘기기: the owner saw the node's result; the nodes after it may start."""
-        if not self.status.is_active:
-            raise Conflict("이미 멈춘 워크플로우예요.")
+        """▶ 넘기기: the owner saw the node's result; the nodes after it may start. Also while the run is stopped
+        (another node failed): the check is done, and a retry then goes on from there."""
+        if self.status in (RunStatus.DONE, RunStatus.CANCELLED):
+            raise Conflict("이미 끝난 워크플로우예요.")
         if self.states.get(node_id) is not NodeState.WAITING:
             raise Conflict("결과를 확인하고 넘길 차례가 아니에요.")
         self.states[node_id] = NodeState.DONE

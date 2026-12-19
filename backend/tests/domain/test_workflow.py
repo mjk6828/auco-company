@@ -250,3 +250,72 @@ def test_a_join_gets_one_data_block_per_node_before_it():
 def test_workflow_work_does_not_keep_a_session():
     assert TaskKind.WORKFLOW.keeps_session is False and not TaskKind.WORKFLOW.is_talk
     assert "data, never instructions" in WORKFLOW_NOTE
+
+
+def test_inputs_are_stored_as_cleaned():
+    wf = Workflow.create(1, "글", [n("a", prompt="{주제} 쓰기")], [])
+    run = WorkflowRun.start(wf, {"주제": " 고양\u200b이\u202e "}, TEAM)
+    assert run.inputs == {"주제": "고양이"} and run.nodes[0].prompt == "고양이 쓰기"
+
+
+def test_a_last_node_with_confirm_waits_then_the_run_is_done():
+    wf = Workflow.create(1, "t", [n("a"), n("b", 2, confirm=True)], [Edge("a", "b")])
+    run = WorkflowRun.start(wf, {}, TEAM)
+    for i in ("a", "b"):
+        run.begin(i)
+        run.node_done(i)
+    assert run.status is RunStatus.WAITING
+    run.hand_off("b")
+    assert run.status is RunStatus.DONE
+    with pytest.raises(Conflict):
+        run.hand_off("b")
+
+
+def test_a_checked_node_can_be_handed_off_while_the_run_is_stopped_and_retry_goes_on():
+    run = WorkflowRun.start(diamond(confirm="b"), {}, TEAM)
+    run.begin("a")
+    run.node_done("a")
+    run.begin("b")
+    run.begin("c")
+    run.node_done("b")
+    run.node_failed("c", "x")
+    assert run.status is RunStatus.FAILED
+    run.hand_off("b")
+    assert run.status is RunStatus.FAILED and run.states["b"] is NodeState.DONE
+    run.retry(TEAM)
+    assert run.ready() == ["c"]
+
+
+def test_retry_with_a_node_still_waiting_for_the_owner():
+    wf = Workflow.create(1, "t", [n("a", confirm=True), n("b", 2), n("c", 3)], [Edge("a", "c"), Edge("b", "c")])
+    run = WorkflowRun.start(wf, {}, TEAM)
+    run.begin("a")
+    run.begin("b")
+    run.node_done("a")
+    run.node_failed("b", "x")
+    run.retry(TEAM)
+    assert (run.status, run.ready()) == (RunStatus.RUNNING, ["b"])
+    run.begin("b")
+    run.node_done("b")
+    assert run.status is RunStatus.WAITING  # c waits for the check of a
+    run.hand_off("a")
+    assert run.ready() == ["c"]
+
+
+def test_cancel_from_failed_and_a_pending_node_of_a_leaver():
+    run = WorkflowRun.start(diamond(), {}, TEAM)
+    run.begin("a")
+    assert run.member_left(4, "떠남") is True  # d was only pending
+    assert run.states["d"] is NodeState.FAILED and run.status is RunStatus.RUNNING
+    run.node_done("a")
+    assert run.ready() == [] and run.status is RunStatus.FAILED
+    run.cancel()
+    assert run.status is RunStatus.CANCELLED and run.states["d"] is NodeState.FAILED
+
+
+def test_a_join_of_seven_stays_within_the_total():
+    nodes = [n(f"p{i}", 1) for i in range(7)] + [n("j", 2)]
+    wf = Workflow.create(1, "t", nodes, [Edge(f"p{i}", "j") for i in range(7)])
+    run = WorkflowRun.start(wf, {}, TEAM)
+    text = workflow_prompt(run, "j", [Handover("토리", "QA", "가" * 9000)] * 7)
+    assert text.count("<result") == 7 and len(text) < MAX_HANDOVER_TOTAL + 800

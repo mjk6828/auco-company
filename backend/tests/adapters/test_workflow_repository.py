@@ -122,3 +122,13 @@ def test_run_work_stays_when_its_employee_leaves_and_goes_with_the_office(db):
     assert tasks.get(mine.id) is None and tasks.get(node.id) is not None
     tasks.delete_run_work(1)
     assert tasks.get(node.id) is None
+
+
+def test_a_save_without_expectation_still_writes_and_a_missing_row_is_false(db):
+    repo = SqlRunRepository(db)
+    run = start(db)
+    run.begin("a")
+    assert repo.save(run)
+    assert repo.get(run.id).version == run.version
+    run.id = 999
+    assert not repo.save(run)

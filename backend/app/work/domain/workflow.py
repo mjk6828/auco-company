@@ -198,8 +198,9 @@ class Workflow:
             out.append("화살표로 이어지지 않은 노드가 있어요.")
         return out
 
-    def filled(self, inputs: Mapping[str, str], members: set[int]) -> tuple[Node, ...]:
-        """The nodes as they run: blanks filled in with the owner's values. Refuses a picture that can't run."""
+    def filled(self, inputs: Mapping[str, str], members: set[int]) -> tuple[tuple[Node, ...], dict[str, str]]:
+        """The nodes as they run (blanks filled in) and the cleaned values used. Refuses a picture that can't
+        run."""
         problems = self.problems(members)
         if problems:
             raise Invalid(problems[0])
@@ -211,7 +212,7 @@ class Workflow:
             if len(value) > MAX_BLANK_VALUE:
                 raise Invalid(f"빈칸 '{name}'은(는) {MAX_BLANK_VALUE}자까지 적을 수 있어요.")
             values[name] = value
-        return tuple(replace(n, prompt=fill(n.prompt, values)) for n in self.nodes)
+        return tuple(replace(n, prompt=fill(n.prompt, values)) for n in self.nodes), values
 
     def forget(self, employee_id: int) -> bool:
         """The employee left the office: their nodes wait for someone else. True if any node changed."""

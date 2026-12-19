@@ -165,6 +165,19 @@ def _first(found: list[Any]) -> Any:
     return found[0] if found else None
 
 
+def _save(db: Database, table: type[Row], row_id: Optional[int], row: Row, expect: Optional[int]) -> bool:
+    """One UPDATE: with `expect`, only where the stored version is still that one (the check and the write can't
+    be split, whoever else writes)."""
+    values = row.model_dump(exclude={"id"})
+    q = update(table).where(col(table.id) == row_id)
+    if expect is not None:
+        q = q.where(col(table.version) == expect)
+    with db.session() as s:
+        done = s.exec(q.values(**values))  # type: ignore[call-overload]
+        s.commit()
+        return bool(done.rowcount)
+
+
 # ---------- repositories ----------
 
 
@@ -187,14 +200,9 @@ class SqlWorkflowRepository:
             return _first(_readable([row], _workflow)) if row else None
 
     def save(self, workflow: Workflow, expect: Optional[int] = None) -> bool:
-        with self.db.session() as s:
-            row = s.get(WorkflowRow, workflow.id)
-            if row is None or (expect is not None and row.version != expect):
-                return False
-            _write_workflow(row, workflow)
-            s.add(row)
-            s.commit()  # one process, one event loop, no await in here: the check and the write can't interleave
-            return True
+        row = WorkflowRow(office_id=workflow.office_id, title=workflow.title)
+        _write_workflow(row, workflow)
+        return _save(self.db, WorkflowRow, workflow.id, row, expect)
 
     def list_by_office(self, office_id: int) -> list[Workflow]:
         with self.db.session() as s:
@@ -231,14 +239,9 @@ class SqlRunRepository:
             return _first(_readable([row], _run)) if row else None
 
     def save(self, run: WorkflowRun, expect: Optional[int] = None) -> bool:
-        with self.db.session() as s:
-            row = s.get(WorkflowRunRow, run.id)
-            if row is None or (expect is not None and row.version != expect):
-                return False
-            _write_run(row, run)
-            s.add(row)
-            s.commit()
-            return True
+        row = WorkflowRunRow(office_id=run.office_id, title=run.title)
+        _write_run(row, run)
+        return _save(self.db, WorkflowRunRow, run.id, row, expect)
 
     def list_by_office(self, office_id: int, limit: int) -> list[WorkflowRun]:
         with self.db.session() as s:
