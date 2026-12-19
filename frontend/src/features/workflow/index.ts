@@ -1,4 +1,5 @@
 export { workflowApi } from "./api";
+export { WorkflowBoard } from "./components/WorkflowBoard";
 export { WorkflowStudio } from "./components/WorkflowStudio";
 export { useRuns } from "./hooks/useRuns";
 export { useWorkflows } from "./hooks/useWorkflows";

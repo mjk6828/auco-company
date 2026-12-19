@@ -7,7 +7,7 @@ import { Avatar, EmployeeDialog } from "@/features/staff";
 import { IssueBoard, needsOwner, useIssues } from "@/features/issues";
 import { SkillLibrary } from "@/features/skill";
 import { useApprovals } from "@/features/work";
-import { runNeedsOwner, useRuns } from "@/features/workflow";
+import { WorkflowBoard, runNeedsOwner, useRuns, useWorkflows } from "@/features/workflow";
 import { useBubbles } from "../hooks/useBubbles";
 import { useLessMotion } from "../hooks/useLessMotion";
 import { useOfficeRoster } from "../hooks/useOfficeRoster";
@@ -31,11 +31,12 @@ export function OfficeView({ officeId }: { officeId: number }) {
   const { approvals, resolved } = useApprovals(officeId);
   const [lessMotion, toggleMotion] = useLessMotion();
   const { issues, error: issuesError, changed: issueChanged } = useIssues(officeId);
-  const { runs } = useRuns(officeId);
-  const [panel, setPanel] = useState<"board" | null>(null);
+  const { runs, changed: runChanged } = useRuns(officeId);
+  const flows = useWorkflows(officeId);
+  const [panel, setPanel] = useState<"board" | "workflows" | null>(null);
   const board = panel === "board";
   const [library, setLibrary] = useState(false);
-  // one side panel at a time: picking an employee closes the board and the other way round
+  // one side panel at a time: picking an employee closes the boards and the other way round
   const pick = (id: number | null) => {
     setSelected(id);
     setFocusTask(null);
@@ -44,6 +45,10 @@ export function OfficeView({ officeId }: { officeId: number }) {
   const openBoard = () => {
     setSelected(null);
     setPanel("board");
+  };
+  const openWorkflows = () => {
+    setSelected(null);
+    setPanel("workflows");
   };
 
   if (error)
@@ -110,9 +115,9 @@ export function OfficeView({ officeId }: { officeId: number }) {
         <button className="btn btn-ghost" onClick={openBoard} title="이슈 등록하고 팀에 맡기기">
           📌 이슈{waitingIssues > 0 && <span className="ml-1 rounded-full bg-[#ff7a59] px-1.5 text-xs text-white">확인 {waitingIssues}</span>}
         </button>
-        <Link href={`/office/${officeId}/workflows`} className="btn btn-ghost" title="직원 노드를 화살표로 이어 일을 흘려보내기">
+        <button className="btn btn-ghost" onClick={openWorkflows} title="워크플로우 목록: 바로 실행하고 예약을 확인해요">
           🧩 워크플로우{waitingRuns > 0 && <span className="ml-1 rounded-full bg-[#ff7a59] px-1.5 text-xs text-white">확인 {waitingRuns}</span>}
-        </Link>
+        </button>
         <button className="btn btn-ghost" onClick={() => setDialog("morning")} disabled={employees.length === 0} title="쉬고 있는 직원 모두 기본 업무 시작">
           ☀️ 모두 출근
         </button>
@@ -133,6 +138,9 @@ export function OfficeView({ officeId }: { officeId: number }) {
             issues={issues}
             waitingIssues={waitingIssues}
             onBoard={openBoard}
+            workflowCount={flows.workflows.length}
+            waitingRuns={waitingRuns}
+            onWorkflows={openWorkflows}
             onReports={() => setDialog("reports")}
             selectedId={selected}
             onSelect={pick}
@@ -175,6 +183,21 @@ export function OfficeView({ officeId }: { officeId: number }) {
               onDecided={resolved}
               onClose={() => pick(null)}
               onEdit={() => setDialog("edit")}
+            />
+          </div>
+        )}
+        {panel === "workflows" && !current && (
+          <div className="h-[calc(100vh-140px)] min-h-[520px] lg:sticky lg:top-4">
+            <WorkflowBoard
+              officeId={officeId}
+              employees={employees}
+              workflows={flows.workflows}
+              loaded={flows.loaded}
+              error={flows.error}
+              runs={runs}
+              screen={`/office/${officeId}/workflows`}
+              onRunChanged={runChanged}
+              onClose={() => setPanel(null)}
             />
           </div>
         )}
