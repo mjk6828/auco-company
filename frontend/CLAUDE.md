@@ -25,7 +25,8 @@ src/
 │  ├─ work/                    업무 타입, 업무 일지 카드(TaskCard), 업무 훅(📥 보고함 `useReports` 포함), 이벤트→말풍선 변환
 │  ├─ issues/                  📌 이슈 보드(IssueBoard)·상세·회의록·업무 계획 카드, 🐙 GitHub 가져오기(GitHubImport)·보고 올리기(GitHubReportPost: 미리 보기에서 고친 글만, 경고 문구), ✅ 완료의 GitHub 닫기 체크(기본 꺼짐), model/github: 링크는 github.com 이슈·댓글 주소만 href, 이슈 훅, 보드 계산
 │  ├─ workflow/                🧩 워크플로우 화면(WorkflowStudio: 목록·캔버스 그리기·실행 보기), WorkflowCanvas(SVG 화살표 + 노드 카드,
-│  │                           포인터 이벤트로 끌기·잇기), model/graph·geometry·run·schedule, useWorkflows·useRuns·useRunDetail·useSchedules,
+│  │                           포인터 이벤트로 끌기·잇기), model/graph·geometry·run·schedule·aiDraft, useWorkflows·useRuns·useRunDetail·useSchedules·useWorkflowDraft,
+│  │                           DraftDialog(✨ AI로 그리기),
 │  │                           ScheduleDialog(⏰ 예약), WorkflowBoard(사무실 화이트보드에서 여는 옆 패널)
 │  └─ skill/                   🧰 스킬 보관함(SkillLibrary: 가져오기·주소로 받기·검토·새 버전), 직원용 SkillPicker
 └─ shared/
