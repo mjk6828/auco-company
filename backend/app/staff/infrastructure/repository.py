@@ -5,9 +5,10 @@ from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import Index, text
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Field, SQLModel, select
 
-from ...shared.domain import utcnow
+from ...shared.domain import Conflict, utcnow
 from ...shared.infrastructure.db import Database
 from ..domain.employee import AvatarLook, Employee, PermissionMode, Status
 from ..domain.role_card import RoleCard
@@ -167,6 +168,14 @@ def _write_card(r: RoleCardRow, c: RoleCard) -> None:
     r.updated_at = c.updated_at
 
 
+def _commit_card(s, card: RoleCard) -> None:  # type: ignore[no-untyped-def]
+    try:
+        s.commit()
+    except IntegrityError:  # the name was taken between the check and the write
+        s.rollback()
+        raise Conflict(f"'{card.name}' 직무가 이미 있어요.") from None
+
+
 class SqlRoleCardRepository:
     def __init__(self, db: Database) -> None:
         self.db = db
@@ -185,7 +194,7 @@ class SqlRoleCardRepository:
             r = RoleCardRow(name=card.name, created_at=card.created_at)
             _write_card(r, card)
             s.add(r)
-            s.commit()
+            _commit_card(s, card)
             card.id = r.id
             return card
 
@@ -196,7 +205,7 @@ class SqlRoleCardRepository:
                 return
             _write_card(r, card)
             s.add(r)
-            s.commit()
+            _commit_card(s, card)
 
     def delete(self, card_id: int) -> None:
         with self.db.session() as s:

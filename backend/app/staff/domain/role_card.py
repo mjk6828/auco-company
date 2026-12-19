@@ -23,15 +23,24 @@ MAX_ROLE_CARDS = 30
 DEFAULT_EMOJI = "🧑‍💼"
 
 _EMOJI_JOINERS = {"\u200d", "\ufe0f", "\ufe0e"}  # zero-width joiner and variation selectors inside emoji
+_BLANK_LOOKING = {"\u115f", "\u1160", "\u3164", "\uffa0", "\u2800"}  # printable, but show as nothing
+_QUOTES = set("'\"`")  # a role name sits inside quotes in the system prompt (`working as '<role>'`)
+
+
+def _is_tag(ch: str) -> bool:
+    """Tag characters: the tail of subdivision flags such as 🏴󠁧󠁢󠁥󠁮󠁧󠁿."""
+    return 0xE0020 <= ord(ch) <= 0xE007F
 
 
 def role_name(text: str) -> str:
     """A role name: one short line. It goes into system prompts (`working as '<role>'`) and meeting rosters."""
-    name = text.strip()
-    if not name:
+    name = unicodedata.normalize("NFC", text.strip())  # a name typed as decomposed Hangul is the same name
+    if not name or all(ch in _BLANK_LOOKING for ch in name):
         raise Invalid("직무 이름을 입력해 주세요.")
     if len(name) > MAX_ROLE_NAME or not name.isprintable():
         raise Invalid(f"직무 이름은 한 줄, {MAX_ROLE_NAME}자까지예요.")
+    if any(ch in _QUOTES for ch in name):
+        raise Invalid("직무 이름에는 따옴표를 넣을 수 없어요.")
     return name
 
 
@@ -42,8 +51,12 @@ def role_emoji(text: str) -> str:
         return DEFAULT_EMOJI
     for ch in emoji:
         cat = unicodedata.category(ch)
-        if cat[0] in "CZ" and ch not in _EMOJI_JOINERS:  # control, format, unassigned, separators (spaces)
+        # control, format, private use, surrogates, separators (spaces). Unassigned (Cn) passes: emoji newer
+        # than this Python's Unicode tables are Cn, and the length limit still holds.
+        if (cat[0] == "Z" or cat in ("Cc", "Cf", "Co", "Cs")) and ch not in _EMOJI_JOINERS and not _is_tag(ch):
             raise Invalid("직무 이모지에는 공백이나 보이지 않는 글자를 넣을 수 없어요.")
+    if all(ch in _EMOJI_JOINERS or _is_tag(ch) or ch in _BLANK_LOOKING for ch in emoji):
+        raise Invalid("직무 이모지에는 보이는 글자가 있어야 해요.")
     if len(emoji) > MAX_EMOJI:
         raise Invalid(f"직무 이모지는 {MAX_EMOJI}글자까지예요.")
     return emoji
@@ -198,6 +211,7 @@ class RoleCard:
         others: list[str],
     ) -> None:
         """`others`: the names of the other cards."""
+        before = (self.name, self.emoji, self.persona, self.routine)
         if name is not None:
             new = role_name(name)
             if new != self.name:
@@ -209,7 +223,8 @@ class RoleCard:
             self.persona = _text(persona, MAX_PERSONA, "업무 스타일")
         if routine is not None:
             self.routine = _text(routine, MAX_CARD_ROUTINE, "기본 업무")
-        self.updated_at = utcnow()
+        if (self.name, self.emoji, self.persona, self.routine) != before:
+            self.updated_at = utcnow()
 
     def set_skills(self, skill_ids: list[int], usable: set[int]) -> None:
         """Recommended skills. New ones must be reviewed and in use; ones already there may stay while turned off."""
