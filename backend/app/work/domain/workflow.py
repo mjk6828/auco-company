@@ -23,6 +23,7 @@ MAX_BLANKS = 5
 MAX_BLANK_NAME = 20
 MAX_BLANK_VALUE = 1000
 MAX_POSITION = 4000
+MAX_FILLED_PROMPT = 8000  # an order with its blanks filled in
 
 _NODE_ID = re.compile(r"[A-Za-z0-9]{1,12}")
 BLANK = re.compile(r"\{([\w ]{1," + str(MAX_BLANK_NAME) + r"})\}")
@@ -212,7 +213,10 @@ class Workflow:
             if len(value) > MAX_BLANK_VALUE:
                 raise Invalid(f"빈칸 '{name}'은(는) {MAX_BLANK_VALUE}자까지 적을 수 있어요.")
             values[name] = value
-        return tuple(replace(n, prompt=fill(n.prompt, values)) for n in self.nodes), values
+        nodes = tuple(replace(n, prompt=fill(n.prompt, values)) for n in self.nodes)
+        if any(len(n.prompt) > MAX_FILLED_PROMPT for n in nodes):
+            raise Invalid(f"빈칸을 채운 할 일이 너무 길어요. 노드마다 {MAX_FILLED_PROMPT}자까지예요.")
+        return nodes, values
 
     def forget(self, employee_id: int) -> bool:
         """The employee left the office: their nodes wait for someone else. True if any node changed."""

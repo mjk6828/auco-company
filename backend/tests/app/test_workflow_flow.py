@@ -208,3 +208,44 @@ def test_deleting_a_workflow_keeps_its_runs_and_closing_the_office_removes_all(a
     api.call("DELETE", f"/api/offices/{office['id']}", 204)
     api.call("GET", f"/api/runs/{r['id']}", 404)
     api.call("GET", f"/api/workflows/{wf2['id']}", 404)
+
+
+def test_a_failed_branch_lets_its_sibling_finish_and_retry_runs_only_the_failed_one(api: Api):
+    office, people = setup(api)
+    api.runner.outcome = answer(fail={"b 일"})
+    wf = save(api, office, diamond(people))
+    r = run(api, wf, 주제="개")
+    wait_run(api, r["id"], "failed")
+    api.runner.outcome = answer()
+    api.call("POST", f"/api/runs/{r['id']}/retry")
+    d = wait_run(api, r["id"], "done")
+    assert sorted(t["node_id"] for t in d["tasks"]) == ["a", "b", "b", "c", "d"]  # c ran once
+
+
+def test_a_join_whose_employee_left_stops_after_the_working_parents(api: Api):
+    office, people = setup(api)
+    api.runner.outcome = answer()
+    api.runner.hold = True
+    wf = save(api, office, diamond(people))
+    r = run(api, wf, 주제="개")
+    api.wait(lambda: len(api.runner.running()) == 1, "a running")
+    api.runner.release(api.runner.running()[0])
+    api.wait(lambda: len(api.runner.running()) == 2, "b and c running")
+    api.call("DELETE", f"/api/employees/{people[3]['id']}", 204)  # d's employee: nobody works on d yet
+    assert detail(api, r["id"])["run"]["states"]["d"] == "failed"
+    assert detail(api, r["id"])["run"]["status"] == "running"
+    for t in list(api.runner.running()):
+        api.runner.release(t)
+    d = wait_run(api, r["id"], "failed")
+    assert d["run"]["states"] == {"a": "done", "b": "done", "c": "done", "d": "failed"}
+    assert "d" not in [t["node_id"] for t in d["tasks"]]
+
+
+def test_request_sizes_are_capped(api: Api):
+    office, people = setup(api, 1)
+    many = {"title": "t", "nodes": [node(f"n{i}", people[0]) for i in range(21)]}
+    api.call("POST", f"/api/offices/{office['id']}/workflows", 422, json=many)
+    wf = save(api, office, {"title": "t", "nodes": [node("a", people[0])]})
+    api.call("POST", f"/api/workflows/{wf['id']}/runs", 422, json={"inputs": {f"k{i}": "v" for i in range(11)}})
+    long = {"title": "t", "nodes": [node("a", people[0], "가" * 8001)]}
+    api.call("POST", f"/api/offices/{office['id']}/workflows", 422, json=long)

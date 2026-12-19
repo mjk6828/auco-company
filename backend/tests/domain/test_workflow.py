@@ -319,3 +319,9 @@ def test_a_join_of_seven_stays_within_the_total():
     run = WorkflowRun.start(wf, {}, TEAM)
     text = workflow_prompt(run, "j", [Handover("토리", "QA", "가" * 9000)] * 7)
     assert text.count("<result") == 7 and len(text) < MAX_HANDOVER_TOTAL + 800
+
+
+def test_a_filled_order_must_stay_short_enough():
+    wf = Workflow.create(1, "t", [n("a", prompt="{a}" * 9)], [])
+    with pytest.raises(Invalid, match="너무 길어요"):
+        WorkflowRun.start(wf, {"a": "가" * 1000}, TEAM)
