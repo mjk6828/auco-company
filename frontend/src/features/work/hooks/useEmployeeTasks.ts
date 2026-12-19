@@ -6,12 +6,13 @@ import { workApi } from "../api";
 import type { Task, TaskEvent, WorkLiveMessage } from "../types";
 
 /**
- * An employee's task history, kept live. Mount it keyed by employee id:
+ * An employee's task history, kept live. Mount it keyed by employee id (and the task to open):
  * state starts fresh per employee instead of being reset in an effect.
  */
-export function useEmployeeTasks(employeeId: number) {
+export function useEmployeeTasks(employeeId: number, focusTaskId: number | null = null) {
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [openId, setOpenId] = useState<number | null>(null);
+  // opened from the 📥 보고함: that task, otherwise the newest once loaded
+  const [openId, setOpenId] = useState<number | null>(focusTaskId);
   const [live, setLive] = useState<Record<number, TaskEvent[]>>({});
   const online = useLiveStatus();
 
