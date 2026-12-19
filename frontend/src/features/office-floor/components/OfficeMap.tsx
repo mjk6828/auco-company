@@ -205,14 +205,14 @@ function IssueBoardPin({ waiting, onOpen }: { waiting: number; onOpen?: () => vo
 }
 
 /** 🧩 the workflow whiteboard on the back wall: a doodle of nodes once there are workflows; opens the list. */
-function Whiteboard({ count, waiting, onOpen }: { count: number; waiting: number; onOpen?: () => void }) {
+function Whiteboard({ count, flowing, waiting, onOpen }: { count: number; flowing: number; waiting: number; onOpen?: () => void }) {
   return (
     <button
       type="button"
       className="absolute flex flex-col items-center rounded-lg border-4 border-[#b9c7d8] bg-white shadow-sm transition hover:-translate-y-0.5"
       style={{ left: WHITEBOARD.x, top: WHITEBOARD.y, width: WHITEBOARD.w, height: WHITEBOARD.h, zIndex: 5 }}
       onClick={onOpen}
-      aria-label={`워크플로우 보드 열기 (${count}개${waiting ? `, 확인할 실행 ${waiting}개` : ""})`}
+      aria-label={`워크플로우 보드 열기 (${count}개${flowing ? `, 도는 실행 ${flowing}개` : ""}${waiting ? `, 확인할 실행 ${waiting}개` : ""})`}
     >
       <svg viewBox="0 0 100 36" className="mt-1 h-9 w-[92px]" aria-hidden>
         {count > 0 ? (
@@ -231,6 +231,11 @@ function Whiteboard({ count, waiting, onOpen }: { count: number; waiting: number
       {waiting > 0 && (
         <span className="absolute -right-2 -top-2 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#ff7a59] px-1 text-[10px] font-bold text-white">
           {waiting}
+        </span>
+      )}
+      {flowing > 0 && (
+        <span className="absolute -left-2 -top-2 flex h-5 items-center rounded-full bg-[#3d8fd6] px-1.5 text-[10px] font-bold text-white">
+          🏃 {flowing}
         </span>
       )}
       {/* marker tray */}
@@ -283,6 +288,7 @@ export function OfficeMap({
   onBoard,
   workflowCount = 0,
   waitingRuns = 0,
+  flowingRuns = 0,
   onWorkflows,
   onReports,
   selectedId,
@@ -304,6 +310,8 @@ export function OfficeMap({
   /** 🧩 how many saved workflows, how many runs wait for the owner; the whiteboard opens the list. */
   workflowCount?: number;
   waitingRuns?: number;
+  /** 🏃 runs flowing right now. */
+  flowingRuns?: number;
   onWorkflows?: () => void;
   /** 📥 보고함 clicked */
   onReports?: () => void;
@@ -372,7 +380,7 @@ export function OfficeMap({
           <Lounge />
           <ReportBox onOpen={onReports} />
           <IssueBoardPin waiting={waitingIssues} onOpen={onBoard} />
-          <Whiteboard count={workflowCount} waiting={waitingRuns} onOpen={onWorkflows} />
+          <Whiteboard count={workflowCount} flowing={flowingRuns} waiting={waitingRuns} onOpen={onWorkflows} />
           {/* people */}
           {cast.map((a) => (
             <Walker

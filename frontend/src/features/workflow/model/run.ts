@@ -15,6 +15,30 @@ export function needsOwner(r: WorkflowRun): boolean {
   return r.status === "waiting" || r.status === "failed";
 }
 
+/** 🏃 flowing right now (a ✋-waiting run is in "확인이 필요한 실행" instead). */
+export function isRunning(r: WorkflowRun): boolean {
+  return r.status === "running";
+}
+
+/** How far a run got: finished nodes of all, who is working now (employee ids, each once), ✋ checks waiting. */
+export function progressOf(r: WorkflowRun): { done: number; total: number; working: number[]; waiting: number } {
+  const states = r.nodes.map((n) => r.states[n.id]);
+  const working = [
+    ...new Set(
+      r.nodes
+        .filter((n) => r.states[n.id] === "running")
+        .map((n) => n.employee_id)
+        .filter((id): id is number => id !== null),
+    ),
+  ];
+  return {
+    done: states.filter((s) => s === "done").length,
+    total: r.nodes.length,
+    working,
+    waiting: states.filter((s) => s === "waiting").length,
+  };
+}
+
 export function isActive(r: WorkflowRun): boolean {
   return r.status === "running" || r.status === "waiting";
 }
