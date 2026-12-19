@@ -39,15 +39,15 @@ describe("splitStripped", () => {
 });
 
 describe("recommendedFor", () => {
-  it("suggests matching usable skills for a role", () => {
+  it("suggests the role's recommended skills that are usable", () => {
     const list = [
       skill(1, { slug: "prd-development" }),
       skill(2, { slug: "user-story", status: "pending" }),
       skill(3, { slug: "x", name: "Problem Statement" }),
       skill(4, { slug: "storyboard" }),
     ];
-    expect(recommendedFor("기획자", list).map((s) => s.id)).toEqual([1, 3]);
-    expect(recommendedFor("개발자", list)).toEqual([]);
+    expect(recommendedFor([3, 1, 2, 9], list).map((s) => s.id)).toEqual([1, 3]); // library order, usable only
+    expect(recommendedFor([], list)).toEqual([]);
   });
 });
 

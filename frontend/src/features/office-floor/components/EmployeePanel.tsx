@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Avatar, MODELS, PERMISSIONS, roleEmoji, staffApi, type Employee } from "@/features/staff";
+import { Avatar, MODELS, PERMISSIONS, staffApi, type Employee } from "@/features/staff";
 import { type Approval, ApprovalCard, TaskCard, activeRoutine, useEmployeeTasks, workApi } from "@/features/work";
 
 /** Side drawer for one employee: open questions first, then profile, work order form, work log. Keyed by employee id. */
@@ -99,7 +99,7 @@ export function EmployeePanel({
         </div>
         <div className="min-w-0 flex-1">
           <div className="font-display text-xl">{employee.name}</div>
-          <div className="text-sm text-ink-soft">{roleEmoji(employee.role)} {employee.role} · {statusText}</div>
+          <div className="text-sm text-ink-soft">{employee.role_emoji} {employee.role} · {statusText}</div>
           <div className="mt-1 flex flex-wrap gap-1 text-[11px]">
             <span className="rounded-full bg-[#f0eef5] px-2 py-0.5">🧠 {model}</span>
             <span className="rounded-full bg-[#f0eef5] px-2 py-0.5">🔑 {perm}</span>

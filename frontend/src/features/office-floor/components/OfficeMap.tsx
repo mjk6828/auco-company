@@ -2,7 +2,7 @@
 
 import { useLayoutEffect, useRef, useState } from "react";
 import { theme as getTheme } from "@/features/office";
-import { Avatar, roleEmoji, type Employee } from "@/features/staff";
+import { Avatar, type Employee } from "@/features/staff";
 import type { Approval, Bubble } from "@/features/work";
 import { type ActorView, useDirector } from "../hooks/useDirector";
 import { askBubble, pickBubble } from "../model/choreography";
@@ -105,7 +105,7 @@ function Walker({
         }`}
         style={{ visibility: seated ? "hidden" : "visible" }}
       >
-        {roleEmoji(emp.role)} {emp.name}
+        {emp.role_emoji} {emp.name}
       </div>
     </div>
   );
@@ -134,7 +134,7 @@ function Desk({ x, y, on, owner, accent }: { x: number; y: number; on: boolean; 
       <div className="h-[26px] rounded-b-lg bg-[#dcb184] px-2 pt-1">
         {owner ? (
           <div className="truncate rounded-md bg-white/80 px-1 text-center text-[10px] leading-4" style={{ color: accent }}>
-            {roleEmoji(owner.role)} {owner.name}
+            {owner.role_emoji} {owner.name}
           </div>
         ) : (
           <div className="text-center text-[10px] leading-4 text-[#a98058]">빈 자리</div>

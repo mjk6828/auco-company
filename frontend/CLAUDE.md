@@ -20,7 +20,8 @@ src/
 │  ├─ office-floor/            사무실 화면(OfficeView): 맵·캐릭터 이동·말풍선, 직원 패널(EmployeePanel),
 │  │                           연출 감독(hooks/useDirector)과 대본(model/choreography)
 │  │                           — office·staff·work를 조립하는 유일한 feature
-│  ├─ staff/                   직원 타입, 채용/수정 다이얼로그, 아바타(Avatar), 직무·외모·모델·권한 프리셋
+│  ├─ staff/                   직원 타입, 채용/수정 다이얼로그, 아바타(Avatar), 외모·모델·권한 프리셋,
+│  │                           📇 직무(useRoles, RoleCardDialog, ✨ AI 초안 useRoleDraft). 직무 목록은 백엔드 `/api/roles`
 │  ├─ work/                    업무 타입, 업무 일지 카드(TaskCard), 업무 훅, 이벤트→말풍선 변환
 │  ├─ issues/                  📌 이슈 보드(IssueBoard)·상세·회의록·업무 계획 카드, 이슈 훅, 보드 계산
 │  └─ skill/                   🧰 스킬 보관함(SkillLibrary: 가져오기·주소로 받기·검토·새 버전), 직원용 SkillPicker
@@ -48,7 +49,7 @@ features/<name>/
 - **의존 방향:**
   - `app → features → shared`. `shared`는 `features`를 import하지 않는다.
   - feature 사이에 순환 의존을 만들지 않는다. 지금 그래프는 `skill`·`work` → (없음), `staff` → `skill`, `office` → `staff`·`skill`, `issues` → `staff`·`work`, `office-floor` → `office`·`staff`·`work`·`issues`·`skill`다. 이 방향을 거꾸로 만들지 않는다.
-- **실시간 메시지 타입은 그 메시지를 소유한 feature에 둔다.** 예: `StaffLiveMessage`(employee, employee_removed), `WorkLiveMessage`(task, task_event, approval), `SkillLiveMessage`(skill, skill_removed). 구독할 때는 `useLive<StaffLiveMessage>(...)`처럼 필요한 유니언을 지정한다. 새 메시지를 추가하면 백엔드 hub와 소유 feature의 타입을 같이 고친다.
+- **실시간 메시지 타입은 그 메시지를 소유한 feature에 둔다.** 예: `StaffLiveMessage`(employee, employee_removed, role, role_removed), `WorkLiveMessage`(task, task_event, approval), `SkillLiveMessage`(skill, skill_removed). 구독할 때는 `useLive<StaffLiveMessage>(...)`처럼 필요한 유니언을 지정한다. 새 메시지를 추가하면 백엔드 hub와 소유 feature의 타입을 같이 고친다.
 - 두 개 이상의 feature가 같은 코드를 쓰게 되면 `shared`로 옮긴다. 이때 도메인 지식은 빼고 옮긴다. 도메인 지식이 있는 코드라면 소유 feature 하나를 정하고 공개 API로 내보낸다.
 - **HTTP 호출은 feature의 `api.ts`에서만** 한다. 컴포넌트는 hooks를 통해 데이터를 받는다. 컴포넌트에서 `fetch`나 `WebSocket`을 직접 만들지 않는다. 실시간 데이터는 `shared/live`의 `useLive`/`useLiveStatus`로만 받는다.
 - 순수 로직(상태→말풍선, 좌표 계산, 프리셋, 경로 조각)은 `model/`에 두고 테스트를 붙인다. 컴포넌트 파일에 섞지 않는다.

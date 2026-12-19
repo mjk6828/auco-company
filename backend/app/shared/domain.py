@@ -40,6 +40,10 @@ class Invalid(DomainError):
     """The input breaks an invariant (bad value)."""
 
 
+class Unavailable(DomainError):
+    """Something outside the app (the claude CLI) did not give an answer. Trying again may work."""
+
+
 @dataclass(frozen=True, kw_only=True)
 class DomainEvent:
     occurred_at: datetime = field(default_factory=utcnow)

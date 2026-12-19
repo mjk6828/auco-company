@@ -8,10 +8,14 @@ export function SkillPicker({
   value,
   onChange,
   role,
+  recommendedIds,
 }: {
   value: readonly number[];
   onChange: (ids: number[]) => void;
+  /** the role's name, for the "⭐ … 추천" label */
   role: string;
+  /** the role's recommended skills (from the role list) */
+  recommendedIds: readonly number[];
 }) {
   const { skills, error } = useSkills();
   if (error) return <p className="text-xs text-red-600">{error}</p>;
@@ -22,7 +26,7 @@ export function SkillPicker({
   const attachedOther = skills.filter((s) => s.status !== "active" && value.includes(s.id));
   const known = new Set(skills.map((s) => s.id));
   const deleted = value.filter((id) => !known.has(id)); // removed from the library: shown so they can be taken off
-  const recommended = recommendedFor(role, skills); // stay in place when picked, so the chip does not jump
+  const recommended = recommendedFor(recommendedIds, skills); // stay in place when picked, so the chip does not jump
   const full = value.length >= MAX_SKILLS_PER_EMPLOYEE;
 
   if (usable.length === 0 && attachedOther.length === 0 && deleted.length === 0)

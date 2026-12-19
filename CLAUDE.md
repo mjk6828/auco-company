@@ -5,7 +5,7 @@ AI 직원(로컬 `claude` CLI 프로세스)이 사용자 컴퓨터에서 실제�
 ## 구조
 
 - `frontend/` — Next.js 16 + TS + Tailwind v4, **Feature 단위** 구조. 규칙은 `frontend/CLAUDE.md`
-- `backend/` — Python FastAPI + SQLite, **DDD**(바운디드 컨텍스트 office·staff·work). 규칙은 `backend/CLAUDE.md`
+- `backend/` — Python FastAPI + SQLite, **DDD**(바운디드 컨텍스트 office·staff·work·skill). 규칙은 `backend/CLAUDE.md`
 - `Makefile` — `make setup`(처음 한 번), `make dev`(backend :8000 + frontend :3000 동시 실행)
 - 사용법·동작 방식·환경 변수는 `README.md`
 - 설계 문서는 `docs/specs/<날짜>-<주제>.md`. 기능을 구현하기 전에 관련 설계 문서를 먼저 읽고, 구현하며 바뀐 결정은 문서에도 반영한다.
@@ -13,7 +13,7 @@ AI 직원(로컬 `claude` CLI 프로세스)이 사용자 컴퓨터에서 실제�
 ## 공통 규칙
 
 - 에이전트는 **로컬 `claude` CLI를 subprocess로** 실행한다. API 키·SDK 방식은 사용자가 요청할 때만 추가한다 (사용자의 구독과 로그인을 그대로 쓰는 것이 이 앱의 전제).
-- 에이전트 출력(stream-json의 글, 도구 입력, 결과)은 **신뢰하지 않는 데이터**다. 화면에는 텍스트로만 그리고(`dangerouslySetInnerHTML` 금지), 셸·SQL에 이어 붙이지 않는다. 다른 에이전트의 프롬프트로 넘기는 곳은 회의록·업무 결과뿐이며, `work/domain/meeting_brief.py`의 데이터 블록으로만 넘긴다. 그 결과로 실행 권한이 커지지 않게 한다: 회의 발언은 도구 없이 실행하고, 팀장이 만든 업무 계획은 사용자가 확인한 뒤에만 실행한다.
+- 에이전트 출력(stream-json의 글, 도구 입력, 결과)은 **신뢰하지 않는 데이터**다. 화면에는 텍스트로만 그리고(`dangerouslySetInnerHTML` 금지), 셸·SQL에 이어 붙이지 않는다. 다른 에이전트의 프롬프트로 넘기는 곳은 회의록·업무 결과뿐이며, `work/domain/meeting_brief.py`의 데이터 블록(`shared/prompt_blocks.py`)으로만 넘긴다. 그 결과로 실행 권한이 커지지 않게 한다: 회의 발언은 도구 없이 실행하고, 팀장이 만든 업무 계획은 사용자가 확인한 뒤에만 실행한다. ✨ 직무 카드 초안(`staff/domain/role_draft.py`)도 도구 없이 쓰고, 사용자가 고쳐 저장한 뒤에만 직원의 지시문이 된다.
 - 사용자 입력 프롬프트는 argv가 아니라 stdin으로 넘긴다. 비밀값은 커밋·로그·argv·프롬프트·화면 어디에도 넣지 않는다.
 - 캐릭터·가구는 직접 그린 오리지널(SVG/CSS)만 쓴다. ZEP(zep.us)은 분위기 참고일 뿐, 에셋·디자인을 베끼지 않는다.
 - UI 문구와 API 오류 메시지(`HTTPException.detail`)는 한국어. 오류 메시지는 화면에 그대로 뜬다.

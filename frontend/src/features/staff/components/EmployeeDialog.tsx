@@ -4,9 +4,12 @@ import { useState } from "react";
 import { SkillPicker, skillsToSend, useSkills } from "@/features/skill";
 import { Modal } from "@/shared/ui";
 import { staffApi } from "../api";
-import { HAIR_STYLES, HAIRS, MODELS, PERMISSIONS, ROLE_PRESETS, SHIRTS, SKINS, randomLook } from "../model/presets";
-import type { Employee, PermissionMode } from "../types";
+import { useRoles } from "../hooks/useRoles";
+import { HAIR_STYLES, HAIRS, MODELS, PERMISSIONS, SHIRTS, SKINS, randomLook } from "../model/presets";
+import { EMPTY_CARD, MAX_ROLE_CARDS, cardInput, copyOf, findRole, formAsCard, switchRole } from "../model/roles";
+import type { Employee, PermissionMode, RoleCard, RoleCardInput } from "../types";
 import { Avatar } from "./Avatar";
+import { RoleCardDialog } from "./RoleCardDialog";
 
 const NAMES = ["토토", "모찌", "콩이", "보리", "두부", "라떼", "쿠키", "호두", "마루", "구름"];
 
@@ -27,26 +30,50 @@ function Swatches({ colors, value, onChange }: { colors: string[]; value: string
   );
 }
 
-/** Hire a new employee (no `employee`) or edit an existing one. */
-export function EmployeeDialog({
-  officeId,
-  employee,
-  onClose,
-  onSaved,
-}: {
+type DialogProps = {
   officeId: number;
   employee?: Employee;
   onClose: () => void;
   onSaved: (e: Employee) => void;
+};
+
+/** Hire a new employee (no `employee`) or edit an existing one. */
+export function EmployeeDialog(props: DialogProps) {
+  const { roles, error, changed, removed } = useRoles();
+  const title = props.employee ? `✏️ ${props.employee.name} 정보 수정` : "🙋 새 직원 채용하기";
+  if (!roles)
+    return (
+      <Modal title={title} onClose={props.onClose} width={680}>
+        <p className={`text-sm ${error ? "text-red-600" : "text-ink-soft"}`}>{error ?? "직무 불러오는 중…"}</p>
+      </Modal>
+    );
+  return <EmployeeForm {...props} title={title} roles={roles} onRoleSaved={changed} onRoleRemoved={removed} />;
+}
+
+function EmployeeForm({
+  officeId,
+  employee,
+  onClose,
+  onSaved,
+  title,
+  roles,
+  onRoleSaved,
+  onRoleRemoved,
+}: DialogProps & {
+  title: string;
+  roles: RoleCard[];
+  onRoleSaved: (r: RoleCard) => void;
+  onRoleRemoved: (id: number) => void;
 }) {
   const [form, setForm] = useState(() =>
     employee
       ? { ...employee }
       : {
           name: NAMES[Math.floor(Math.random() * NAMES.length)],
-          role: ROLE_PRESETS[0].role,
-          persona: ROLE_PRESETS[0].persona,
-          routine: ROLE_PRESETS[0].routine,
+          role: roles[0].name,
+          role_emoji: roles[0].emoji,
+          persona: roles[0].persona,
+          routine: roles[0].routine,
           model: "sonnet",
           permission_mode: "acceptEdits" as PermissionMode,
           ...randomLook(),
@@ -85,19 +112,21 @@ export function EmployeeDialog({
 
   // Switching role swaps in that role's texts, but never overwrites (or refills) text the user edited themselves.
   const [routineEdited, setRoutineEdited] = useState(false);
-  function pickRole(role: string) {
-    const preset = ROLE_PRESETS.find((r) => r.role === role);
-    setForm((f) => {
-      const personaUntouched = !f.persona || ROLE_PRESETS.some((r) => r.persona === f.persona);
-      const routineUntouched = !routineEdited && (!f.routine || ROLE_PRESETS.some((r) => r.routine === f.routine));
-      return {
-        ...f,
-        role,
-        persona: preset && personaUntouched ? preset.persona : f.persona,
-        routine: preset && routineUntouched ? preset.routine : f.routine,
-      };
-    });
+  // the role picked last, as it was then: its texts still count as untouched if its card is edited meanwhile
+  const [picked, setPicked] = useState<RoleCard | null>(() => (employee ? null : roles[0]));
+  function pickRole(role: RoleCard) {
+    setForm((f) => ({ ...f, ...switchRole(f, role, roles, routineEdited, picked) }));
+    setPicked(role);
   }
+  const current = findRole(roles, form.role);
+  // an employee whose role is not in the list (its card was removed) can get it back after trying other chips
+  const [original] = useState(() => (employee ? { role: employee.role, role_emoji: employee.role_emoji } : null));
+  const originalGone = original !== null && !findRole(roles, original.role);
+  // 📇 the role card dialog: a new card, an edit, a copy of a built-in role, or this form saved as a card
+  // `follow`: switch this form to the saved card (not for "＋ 새 직무" while editing an existing employee)
+  const [editing, setEditing] = useState<{ card: RoleCard | null; initial: RoleCardInput; follow: boolean } | null>(null);
+  const full = roles.filter((r) => !r.builtin).length >= MAX_ROLE_CARDS;
+  const usableSkillIds = skillIds.filter((id) => library?.some((s) => s.id === id && s.status === "active"));
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -106,6 +135,7 @@ export function EmployeeDialog({
     const body = {
       name: form.name,
       role: form.role,
+      role_emoji: form.role_emoji,
       persona: form.persona,
       routine: form.routine,
       model: form.model,
@@ -130,7 +160,30 @@ export function EmployeeDialog({
   const perm = PERMISSIONS.find((p) => p.value === form.permission_mode);
 
   return (
-    <Modal title={employee ? `✏️ ${employee.name} 정보 수정` : "🙋 새 직원 채용하기"} onClose={onClose} width={680}>
+    <Modal title={title} onClose={onClose} width={680}>
+      {editing && (
+        <RoleCardDialog
+          roles={roles}
+          card={editing.card}
+          initial={editing.initial}
+          onClose={() => setEditing(null)}
+          onSaved={(r) => {
+            onRoleSaved(r);
+            setEditing(null);
+            if (editing.follow) pickRole(r);
+          }}
+          onRemoved={(id) => {
+            const gone = roles.find((r) => r.id === id);
+            onRoleRemoved(id);
+            setEditing(null);
+            // the form must not keep a role that no longer exists (unless it is this employee's own, shown as a chip)
+            if (gone && form.role === gone.name && !(original && original.role === gone.name)) {
+              if (original) setForm((f) => ({ ...f, ...original }));
+              else pickRole(roles.find((r) => r.builtin) ?? roles[0]);
+            }
+          }}
+        />
+      )}
       <form onSubmit={submit} className="grid gap-6 md:grid-cols-[200px_1fr]">
         {/* look */}
         <div className="space-y-3">
@@ -178,16 +231,57 @@ export function EmployeeDialog({
           <div>
             <span className="label">직무</span>
             <div className="flex flex-wrap gap-1.5">
-              {ROLE_PRESETS.map((r) => (
+              {roles.map((r) => (
                 <button
                   type="button"
-                  key={r.role}
-                  onClick={() => pickRole(r.role)}
-                  className={`rounded-full border-2 px-3 py-1 text-sm ${form.role === r.role ? "border-brand bg-[#fff1ec]" : "border-line bg-white"}`}
+                  key={r.id ?? `builtin-${r.name}`}
+                  onClick={() => pickRole(r)}
+                  aria-pressed={current === r}
+                  className={`rounded-full border-2 px-3 py-1 text-sm ${current === r ? "border-brand bg-[#fff1ec]" : "border-line bg-white"}`}
                 >
-                  {r.emoji} {r.role}
+                  {r.emoji} {r.name}
                 </button>
               ))}
+              {originalGone && (
+                <button
+                  type="button"
+                  onClick={() => setForm((f) => ({ ...f, ...original }))}
+                  aria-pressed={form.role === original.role}
+                  title="지금 직무 (직무 목록에는 없어요)"
+                  className={`rounded-full border-2 px-3 py-1 text-sm ${form.role === original.role ? "border-brand bg-[#fff1ec]" : "border-line bg-white"}`}
+                >
+                  {original.role_emoji} {original.role}
+                </button>
+              )}
+            </div>
+            <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs">
+              <button
+                type="button"
+                className="text-brand hover:underline disabled:text-ink-soft disabled:no-underline"
+                disabled={full}
+                title={full ? `직무는 ${MAX_ROLE_CARDS}개까지 만들 수 있어요. 안 쓰는 직무를 지워 주세요.` : undefined}
+                onClick={() => setEditing({ card: null, initial: EMPTY_CARD, follow: !employee })}
+              >
+                ＋ 새 직무
+              </button>
+              {current && !current.builtin && (
+                <button type="button" className="text-brand hover:underline" onClick={() => setEditing({ card: current, initial: cardInput(current), follow: true })}>
+                  ✏️ {current.name} 직무 고치기
+                </button>
+              )}
+              {current?.builtin && (
+                <button type="button" className="text-brand hover:underline" disabled={full} onClick={() => setEditing({ card: null, initial: copyOf(current, roles), follow: true })}>
+                  📋 {current.name} 복제해서 고치기
+                </button>
+              )}
+              <button
+                type="button"
+                className="text-brand hover:underline"
+                title="지금 적힌 업무 스타일·기본 업무·스킬로 직무를 만들거나 고쳐요"
+                onClick={() => setEditing({ ...formAsCard(form, usableSkillIds, roles), follow: true })}
+              >
+                📇 지금 내용으로 직무 저장
+              </button>
             </div>
           </div>
           <div>
@@ -226,7 +320,7 @@ export function EmployeeDialog({
           {perm && <p className="-mt-2 text-xs text-ink-soft">{perm.hint}</p>}
           <div>
             <span className="label">🧰 스킬</span>
-            <SkillPicker value={skillIds} onChange={pickSkills} role={form.role} />
+            <SkillPicker value={skillIds} onChange={pickSkills} role={form.role} recommendedIds={current?.recommended_skills ?? []} />
           </div>
           {employee && employee.allowed_tools.length > 0 && (
             <div>

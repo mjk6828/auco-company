@@ -78,20 +78,11 @@ export function skillsToSend(
   return ids.filter((i) => known.has(i) && (!hiring || known.get(i)!.status === "active"));
 }
 
-/** Skills that fit a role well (names as authored; matched loosely against slug and name). */
-const ROLE_SKILLS: Record<string, string[]> = {
-  기획자: ["prd-development", "user-story", "prioritization-advisor", "problem-statement"],
-  디자이너: ["customer-journey-map", "storyboard"],
-  리서처: ["competitive-research-snapshot", "discovery-interview-prep"],
-};
-
-const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9가-힣]+/g, "-").replace(/^-|-$/g, "");
-
-/** Usable skills recommended for this role, in the library's order. */
-export function recommendedFor(role: string, skills: readonly Skill[]): Skill[] {
-  const wanted = new Set((ROLE_SKILLS[role] ?? []).map(norm));
-  if (wanted.size === 0) return [];
-  return skills.filter((s) => s.status === "active" && (wanted.has(norm(s.slug)) || wanted.has(norm(s.name))));
+/** Usable skills to suggest for a role (`ids`: the role's recommended_skills from the server), in the library's order. */
+export function recommendedFor(ids: readonly number[], skills: readonly Skill[]): Skill[] {
+  if (ids.length === 0) return [];
+  const wanted = new Set(ids);
+  return skills.filter((s) => s.status === "active" && wanted.has(s.id));
 }
 
 /** Toggle a skill in an employee's list, keeping the limit. Returns the same list when nothing changes. */

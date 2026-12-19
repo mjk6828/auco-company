@@ -1,4 +1,5 @@
 from ...skill.application.use_cases import UsableSkills
+from ..domain.ports import UsableSkill
 
 
 class SkillLibraryAdapter:
@@ -9,3 +10,6 @@ class SkillLibraryAdapter:
 
     def usable(self, skill_ids: list[int]) -> set[int]:
         return self.usable_skills(skill_ids)
+
+    def usable_listing(self) -> list[UsableSkill]:
+        return [UsableSkill(*row) for row in self.usable_skills.listing()]

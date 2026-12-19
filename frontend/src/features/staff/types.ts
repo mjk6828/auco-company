@@ -13,6 +13,8 @@ export interface Employee extends AvatarLook {
   office_id: number;
   name: string;
   role: string;
+  /** Copied from the role card when hired: removing the card later changes nothing. */
+  role_emoji: string;
   persona: string;
   /** Default work order, run with "▶ 기본 업무". Empty means none. */
   routine: string;
@@ -30,7 +32,41 @@ export interface Employee extends AvatarLook {
   created_at: string;
 }
 
+/** 📇 A role to hire from: one of the built-in roles (`id` null, not editable) or one the owner made. */
+export interface RoleCard {
+  id: number | null;
+  builtin: boolean;
+  name: string;
+  emoji: string;
+  persona: string;
+  routine: string;
+  /** Recommended skills the card keeps (built-in roles keep none). */
+  skills: number[];
+  /** Usable skills to suggest when hiring with this role (built-in roles: matched by name). */
+  recommended_skills: number[];
+  updated_at: string | null;
+}
+
+/** What a card is made or edited from. */
+export interface RoleCardInput {
+  name: string;
+  emoji: string;
+  persona: string;
+  routine: string;
+  skills: number[];
+}
+
+/** ✨ AI로 채우기: a draft for the card form (agent output: shown as text, saved only when the owner saves). */
+export interface RoleDraft {
+  emoji: string;
+  persona: string;
+  routine: string;
+  skills: number[];
+}
+
 /** Live messages owned by staff (see backend hub). */
 export type StaffLiveMessage =
   | { type: "employee"; employee: Employee }
-  | { type: "employee_removed"; employee_id: number; office_id: number };
+  | { type: "employee_removed"; employee_id: number; office_id: number }
+  | { type: "role"; role: RoleCard }
+  | { type: "role_removed"; role_id: number };

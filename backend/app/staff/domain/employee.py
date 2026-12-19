@@ -7,6 +7,8 @@ from enum import Enum
 from typing import Optional
 
 from ...shared.domain import Conflict, Invalid, utcnow
+from ...shared.prompt_blocks import visible_text
+from .role_card import DEFAULT_EMOJI, role_emoji, role_name
 
 MAX_DESKS = 8
 MAX_ROUTINE = 4000
@@ -61,7 +63,7 @@ def allocate_desk(taken: set[int]) -> int:
 
 
 def _routine(text: str) -> str:
-    text = text.strip()
+    text = visible_text(text).strip()
     if len(text) > MAX_ROUTINE:
         raise Invalid(f"기본 업무는 {MAX_ROUTINE}자까지 적을 수 있어요.")
     return text
@@ -97,6 +99,7 @@ class Employee:
     look: AvatarLook
     desk: int
     routine: str = ""  # the default work order for this employee ("▶ 기본 업무")
+    role_emoji: str = DEFAULT_EMOJI  # copied from the role card when hired: removing the card changes nothing
     allowed_tools: list[str] = field(default_factory=list)  # "항상 허용": passed to claude as --allowedTools
     skills: list[int] = field(default_factory=list)  # 🧰 skill library ids (only reviewed ones get attached)
     is_lead: bool = False  # 👑 팀장: takes the office's issues and runs its meetings (one per office)
@@ -118,17 +121,19 @@ class Employee:
         permission_mode: PermissionMode,
         look: AvatarLook,
         routine: str = "",
+        emoji: str = "",
     ) -> Employee:
         return cls(
             office_id=office_id,
             name=_required(name, "이름"),
-            role=_required(role, "직무"),
-            persona=persona.strip(),
+            role=role_name(role),
+            persona=visible_text(persona).strip(),
             model=_required(model, "모델"),
             permission_mode=permission_mode,
             look=look,
             desk=allocate_desk(taken_desks),
             routine=_routine(routine),
+            role_emoji=role_emoji(emoji),
         )
 
     # ---- profile ----
@@ -138,6 +143,7 @@ class Employee:
         *,
         name: Optional[str] = None,
         role: Optional[str] = None,
+        emoji: Optional[str] = None,
         persona: Optional[str] = None,
         model: Optional[str] = None,
         permission_mode: Optional[PermissionMode] = None,
@@ -147,10 +153,12 @@ class Employee:
     ) -> None:
         if name is not None:
             self.name = _required(name, "이름")
-        if role is not None:
-            self.role = _required(role, "직무")
+        if role is not None and role.strip() != self.role:  # a role from before the length rule may stay as it is
+            self.role = role_name(role)
+        if emoji is not None:
+            self.role_emoji = role_emoji(emoji)
         if persona is not None:
-            self.persona = persona.strip()
+            self.persona = visible_text(persona).strip()
         if model is not None:
             self.model = _required(model, "모델")
         if permission_mode is not None:
