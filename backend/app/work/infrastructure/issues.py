@@ -15,7 +15,7 @@ from sqlmodel import Field, SQLModel, col, delete, select
 from ...shared.domain import Conflict, DomainError, utcnow
 from ...shared.infrastructure.db import Database
 from ..domain.github import GitHubLink
-from ..domain.issue import Issue, IssueStatus, MeetingNote, NoteKind, Plan, PlanItem, Priority
+from ..domain.issue import Handoff, Issue, IssueStatus, MeetingNote, NoteKind, Plan, PlanItem, Priority
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +45,9 @@ class IssueRow(SQLModel, table=True):
     gh_synced_at: Optional[datetime] = None
     gh_comment_url: Optional[str] = None
     gh_commented_at: Optional[datetime] = None
+    parent_id: Optional[int] = Field(default=None, index=True)  # 🏢 division issue
+    part_index: Optional[int] = None
+    handoff: str = Field(default="[]", sa_column_kwargs={"server_default": "[]"})  # JSON list of {team, text}
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
@@ -93,6 +96,18 @@ def _ids(raw: str) -> list[int]:
     return [v for v in value if isinstance(v, int)] if isinstance(value, list) else []
 
 
+def _handoff(raw: str) -> list[Handoff]:
+    try:
+        value = json.loads(raw or "[]")
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(value, list):
+        return []
+    return [
+        Handoff(str(v["team"]), str(v["text"])) for v in value if isinstance(v, dict) and "team" in v and "text" in v
+    ]
+
+
 def _issue(r: IssueRow) -> Issue:
     return Issue(
         id=r.id,
@@ -114,6 +129,9 @@ def _issue(r: IssueRow) -> Issue:
         gh_synced_at=r.gh_synced_at,
         gh_comment_url=r.gh_comment_url,
         gh_commented_at=r.gh_commented_at,
+        parent_id=r.parent_id,
+        part_index=r.part_index,
+        handoff=_handoff(r.handoff),
         created_at=r.created_at,
         updated_at=r.updated_at,
     )
@@ -139,6 +157,8 @@ def _write(r: IssueRow, i: Issue) -> None:
     r.gh_repo, r.gh_number = (i.github.repo, i.github.number) if i.github else (None, None)
     r.gh_state, r.gh_synced_at = i.gh_state, i.gh_synced_at
     r.gh_comment_url, r.gh_commented_at = i.gh_comment_url, i.gh_commented_at
+    r.parent_id, r.part_index = i.parent_id, i.part_index
+    r.handoff = json.dumps([{"team": h.team, "text": h.text} for h in i.handoff], ensure_ascii=False)
     r.created_at, r.updated_at = i.created_at, i.updated_at
 
 
@@ -196,6 +216,11 @@ class SqlIssueRepository:
     def list_by_status(self, status: IssueStatus) -> list[Issue]:
         with self.db.session() as s:
             return _readable(s.exec(select(IssueRow).where(IssueRow.status == status.value)).all())
+
+    def list_by_parent(self, parent_id: int) -> list[Issue]:
+        with self.db.session() as s:
+            q = select(IssueRow).where(IssueRow.parent_id == parent_id).order_by(col(IssueRow.id))
+            return _readable(s.exec(q).all())
 
     def github_numbers(self, office_id: int, repo: str) -> dict[int, int]:
         """🐙 GitHub issue number → board issue id, for what this office already imported from `repo`."""

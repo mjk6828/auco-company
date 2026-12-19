@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Optional
 
-from ...office.application.use_cases import GetOffice
+from ...office.application.use_cases import GetDivision, GetOffice
 from ...staff.application.use_cases import AllowTool, EmployeeView, GetEmployee, ListEmployees
-from ..domain.ports import Member, Workplace
+from ..domain.ports import DivisionInfo, Member, Team, Workplace
 
 
 def _member(e: EmployeeView) -> Member:
@@ -60,3 +60,22 @@ class ToolAllowlistAdapter:
 
     async def allow(self, employee_id: int, rule: str) -> None:
         await self.allow_tool(employee_id, rule)
+
+
+class DivisionDirectoryAdapter:
+    """🏢 a division and its teams (name and the owner's blurb), through the office context's use cases."""
+
+    def __init__(self, get_division: GetDivision, get_office: GetOffice) -> None:
+        self.get_division, self.get_office = get_division, get_office
+
+    def find(self, division_id: int) -> Optional[DivisionInfo]:
+        view = self.get_division.find(division_id)
+        if view is None or view.division.id is None:
+            return None
+        teams = []
+        for office_id in view.office_ids:
+            o = self.get_office.find(office_id)
+            if o is not None:
+                teams.append(Team(office_id, o.name, o.blurb))
+        d = view.division
+        return DivisionInfo(d.id, d.name, d.emoji, d.head_office_id, tuple(teams))

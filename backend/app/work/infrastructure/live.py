@@ -2,12 +2,15 @@ from dataclasses import asdict
 
 from ...shared.events import EventBus
 from ...shared.infrastructure.live import Hub
+from ..application import divisions as division_cases
 from ..application.issues import issue_view, note_view
 from ..application.schedules import schedule_view
 from ..application.use_cases import approval_view, log_view, task_view
 from ..application.workflows import run_view, workflow_view
 from ..domain.events import (
     ApprovalChanged,
+    DivisionIssueChanged,
+    DivisionNoted,
     IssueChanged,
     MeetingNoted,
     RunChanged,
@@ -69,6 +72,21 @@ def publish_work_to_live(bus: EventBus, hub: Hub) -> None:
             }
         )
 
+    async def division_issue(ev: DivisionIssueChanged) -> None:
+        # the screen reads the issue again (its parts come from the teams' boards)
+        await hub.publish({"type": "division_issue", "division_id": ev.division_id, "issue_id": ev.issue_id})
+
+    async def division_note(ev: DivisionNoted) -> None:
+        await hub.publish(
+            {
+                "type": "division_note",
+                "division_id": ev.division_id,
+                "note": asdict(division_cases.note_view(ev.note)),
+            }
+        )
+
+    bus.subscribe(DivisionIssueChanged, division_issue)
+    bus.subscribe(DivisionNoted, division_note)
     bus.subscribe(ScheduleSaved, schedule)
     bus.subscribe(ScheduleRemoved, schedule_removed)
     bus.subscribe(IssueChanged, issue)

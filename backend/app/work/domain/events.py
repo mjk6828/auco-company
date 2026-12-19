@@ -5,6 +5,7 @@ from typing import Optional
 
 from ...shared.domain import DomainEvent
 from .approval import ApprovalRequest
+from .division_issue import DivisionNote
 from .issue import Issue, MeetingNote
 from .schedule import Schedule
 from .task import LogEntry, Task, TaskStatus
@@ -101,3 +102,19 @@ class RunChanged(DomainEvent):
     """A workflow run started, moved on, stopped or ended. Carries a snapshot for live views."""
 
     run: WorkflowRun
+
+
+@dataclass(frozen=True, kw_only=True)
+class DivisionIssueChanged(DomainEvent):
+    """🏢 a division issue moved (or one of its team issues did): the board reads it again."""
+
+    division_id: int
+    issue_id: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class DivisionNoted(DomainEvent):
+    """Someone said something in a division meeting (agent output: shown as text only)."""
+
+    division_id: int
+    note: DivisionNote

@@ -7,6 +7,7 @@ from enum import Enum
 from typing import Optional, Protocol
 
 from .approval import ApprovalRequest
+from .division_issue import DivisionIssue, DivisionNote, DivisionStatus
 from .github import TrackerIssue
 from .issue import Issue, IssueStatus, MeetingNote
 from .schedule import Schedule
@@ -53,6 +54,28 @@ class WorkplaceDirectory(Protocol):
 
 
 @dataclass(frozen=True)
+class Team:
+    """🏢 an office in a division, as the work context sees it."""
+
+    office_id: int
+    name: str
+    blurb: str
+
+
+@dataclass(frozen=True)
+class DivisionInfo:
+    id: int
+    name: str
+    emoji: str
+    head_office_id: Optional[int]
+    teams: tuple[Team, ...]
+
+
+class DivisionDirectory(Protocol):
+    def find(self, division_id: int) -> Optional[DivisionInfo]: ...
+
+
+@dataclass(frozen=True)
 class SkillFileCopy:
     path: str  # relative path inside the skill folder
     data: bytes
@@ -94,6 +117,8 @@ class TaskRepository(Protocol):
     def logs(self, task_id: int) -> list[LogEntry]: ...
     def list_by_issue(self, issue_id: int) -> list[Task]: ...
     def list_by_run(self, run_id: int) -> list[Task]: ...
+    def list_by_division_issue(self, division_issue_id: int) -> list[Task]: ...
+    def delete_division_work(self, division_issue_ids: list[int]) -> None: ...
     def list_reports(self, office_id: int, limit: int) -> list[Task]:
         """Newest first: the office's `REPORT_KINDS` tasks in `REPORTED_STATUSES`."""
         ...
@@ -125,9 +150,29 @@ class IssueRepository(Protocol):
         """🐙 GitHub issue number → board issue id, for what the office already imported from `repo`."""
         ...
 
+    def list_by_parent(self, parent_id: int) -> list[Issue]:
+        """🏢 the team issues made from this division issue's parts."""
+        ...
+
     def add_note(self, note: MeetingNote) -> MeetingNote: ...
     def notes(self, issue_id: int, meeting: Optional[int] = None) -> list[MeetingNote]: ...
     def delete_by_office(self, office_id: int) -> None: ...
+
+
+class DivisionIssueRepository(Protocol):
+    def add(self, issue: DivisionIssue) -> DivisionIssue: ...
+    def get(self, issue_id: int) -> Optional[DivisionIssue]: ...
+    def save(self, issue: DivisionIssue, expect: Optional[DivisionStatus] = None) -> bool:
+        """Store it. With `expect`, only if the stored status is still that one."""
+        ...
+
+    def list_by_division(self, division_id: int) -> list[DivisionIssue]: ...
+    def list_by_status(self, status: DivisionStatus) -> list[DivisionIssue]: ...
+    def add_note(self, note: DivisionNote) -> DivisionNote: ...
+    def notes(self, issue_id: int, meeting: Optional[int] = None) -> list[DivisionNote]: ...
+    def delete_by_division(self, division_id: int) -> list[int]:
+        """Deletes them and their notes; returns their ids."""
+        ...
 
 
 class WorkflowRepository(Protocol):

@@ -25,6 +25,7 @@ class TaskRow(SQLModel, table=True):
     issue_step: Optional[int] = None
     run_id: Optional[int] = Field(default=None, index=True)
     node_id: Optional[str] = None
+    division_issue_id: Optional[int] = Field(default=None, index=True)
     created_at: datetime = Field(default_factory=utcnow)
     started_at: Optional[datetime] = None
     finished_at: Optional[datetime] = None
@@ -54,6 +55,7 @@ def _task(r: TaskRow) -> Task:
         issue_step=r.issue_step,
         run_id=r.run_id,
         node_id=r.node_id,
+        division_issue_id=r.division_issue_id,
         created_at=r.created_at,
         started_at=r.started_at,
         finished_at=r.finished_at,
@@ -84,6 +86,7 @@ class SqlTaskRepository:
                 issue_step=task.issue_step,
                 run_id=task.run_id,
                 node_id=task.node_id,
+                division_issue_id=task.division_issue_id,
                 created_at=task.created_at,
             )
             s.add(r)
@@ -130,6 +133,16 @@ class SqlTaskRepository:
             q = select(TaskRow).where(TaskRow.issue_id == issue_id).order_by(col(TaskRow.id))
             return [_task(r) for r in s.exec(q).all()]
 
+    def list_by_division_issue(self, division_issue_id: int) -> list[Task]:
+        with self.db.session() as s:
+            q = select(TaskRow).where(TaskRow.division_issue_id == division_issue_id).order_by(col(TaskRow.id))
+            return [_task(r) for r in s.exec(q).all()]
+
+    def delete_division_work(self, division_issue_ids: list[int]) -> None:
+        with self.db.session() as s:
+            q = select(TaskRow.id).where(col(TaskRow.division_issue_id).in_(division_issue_ids))
+            self._delete(s, list(s.exec(q).all()))
+
     def list_by_run(self, run_id: int) -> list[Task]:
         with self.db.session() as s:
             q = select(TaskRow).where(TaskRow.run_id == run_id).order_by(col(TaskRow.id))
@@ -172,6 +185,7 @@ class SqlTaskRepository:
                 TaskRow.employee_id == employee_id,
                 col(TaskRow.issue_id).is_(None),
                 col(TaskRow.run_id).is_(None),
+                col(TaskRow.division_issue_id).is_(None),
             )
             self._delete(s, list(s.exec(q).all()))
 

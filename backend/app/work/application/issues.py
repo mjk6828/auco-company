@@ -69,6 +69,9 @@ class IssueView:
     created_at: Optional[str]
     updated_at: Optional[str]
     github: Optional[GitHubView] = None
+    parent_id: Optional[int] = None  # 🏢 a team's share of this division issue
+    part_index: Optional[int] = None
+    handoff: list[dict[str, str]] = field(default_factory=list)  # 🏢 earlier teams' reports (agent text)
 
 
 @dataclass(frozen=True)
@@ -144,6 +147,9 @@ def issue_view(i: Issue) -> IssueView:
         )
         if i.github
         else None,
+        parent_id=i.parent_id,
+        part_index=i.part_index,
+        handoff=[{"team": h.team, "text": h.text} for h in i.handoff],
     )
 
 

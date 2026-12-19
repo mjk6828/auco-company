@@ -149,6 +149,17 @@ class Plan:
         return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
+MAX_HANDOFF = 4000  # one earlier team's report, as kept on the later team's issue
+
+
+@dataclass(frozen=True)
+class Handoff:
+    """🏢 What an earlier team reported (their lead's report: agent output, passed on as a data block only)."""
+
+    team: str
+    text: str
+
+
 @dataclass
 class Issue:
     """Aggregate root: one piece of work on the office board, from posting to review."""
@@ -171,6 +182,9 @@ class Issue:
     gh_synced_at: Optional[datetime] = None
     gh_comment_url: Optional[str] = None  # the last report posted to GitHub (made by us, see comment_url)
     gh_commented_at: Optional[datetime] = None
+    parent_id: Optional[int] = None  # 🏢 a team's part of this division issue
+    part_index: Optional[int] = None
+    handoff: list[Handoff] = field(default_factory=list)  # 🏢 earlier teams' reports, for the meeting
     id: Optional[int] = None
     created_at: datetime = field(default_factory=utcnow)
     updated_at: datetime = field(default_factory=utcnow)
@@ -183,6 +197,23 @@ class Issue:
             body=_text(body, "설명", MAX_BODY, required=False),
             priority=priority,
         )
+
+    @classmethod
+    def part_of(
+        cls,
+        office_id: int,
+        parent_id: int,
+        index: int,
+        title: str,
+        body: str,
+        priority: Priority,
+        handoff: list[Handoff],
+    ) -> Issue:
+        """🏢 ▶ 나누기: one team's share of a division issue, on that team's board (the owner checked the split)."""
+        issue = cls.post(office_id, title, body, priority)
+        issue.parent_id, issue.part_index = parent_id, index
+        issue.handoff = [Handoff(clip(h.team, 40), clip(plain(h.text).strip(), MAX_HANDOFF)) for h in handoff]
+        return issue
 
     @classmethod
     def import_github(cls, office_id: int, link: GitHubLink, item: TrackerIssue) -> Issue:
