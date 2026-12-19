@@ -142,14 +142,14 @@ def test_clipping_never_lets_a_result_close_its_block():
 
 
 def test_report_room_is_shared_and_never_below_the_floor():
-    assert result_room(2) == 4000 and result_room(8) == 1000 and result_room(40) == 500
-    assert result_room(8, 2000) == 2000  # an issue's items keep what they had
+    assert result_room(2) == 12000 and result_room(8) == 3000 and result_room(60) == 500
+    assert result_room(20, 2000) == 2000  # an issue's items keep what they had
 
 
 def test_the_issue_report_keeps_the_start_of_a_long_result():
     plan = Plan.parse({"summary": "s", "tasks": [{"assignee_id": 1, "prompt": "점검", "after": []}]}, {1})
     issue = Issue.post(1, "제목", "본문")
-    prompt = report_prompt(issue, plan, ["done"], {0: "1. 가장 중요한 것\n" + "나" * 9000 + "\n결론"}, {1: "토리"})
+    prompt = report_prompt(issue, plan, ["done"], {0: "1. 가장 중요한 것\n" + "나" * 30000 + "\n결론"}, {1: "토리"})
     assert "1. 가장 중요한 것" in prompt and "\n결론" in prompt and "자 생략 ...)" in prompt
 
 

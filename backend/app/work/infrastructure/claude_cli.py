@@ -155,7 +155,7 @@ def mcp_config(server_name: str, url: str, token: str, timeout_ms: int) -> str:
 
 
 class ClaudeCliRunner:
-    def __init__(self, binary: str = "claude", mcp_url: str = "", approval_wait_s: float = 600.0) -> None:
+    def __init__(self, binary: str = "claude", mcp_url: str = "", approval_wait_s: float = 7200.0) -> None:
         self.binary, self.mcp_url = binary, mcp_url
         # claude gives up on an MCP call after ~60s by default; wait longer than our own expiry so the
         # backend always answers first (with a clear refusal) instead of the CLI timing out and retrying
