@@ -197,6 +197,7 @@ def create_app(
     finish_issue = issue_cases.FinishIssue(issue_repo, bus)
     workflow_repo, run_repo, schedule_repo = SqlWorkflowRepository(db), SqlRunRepository(db), SqlScheduleRepository(db)
     create_workflow = workflow_cases.CreateWorkflow(workflow_repo, members, bus, workplaces)
+    # its own AskOnce and lock: a role draft and a workflow draft may run at once (two talk-only claude runs at most)
     draft_workflow = DraftWorkflow(AskOnce(runner, settings.draft_model), members, workplaces)
     update_workflow = workflow_cases.UpdateWorkflow(workflow_repo, members, bus)
     delete_workflow = workflow_cases.DeleteWorkflow(workflow_repo, run_repo, schedule_repo, bus)

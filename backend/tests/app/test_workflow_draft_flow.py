@@ -91,7 +91,7 @@ def test_input_rules(api: Api, runner: FakeRunner):
 
 
 def test_failures_are_503(api: Api, runner: FakeRunner):
-    office, _ = setup(api, 1)
+    office, people = setup(api, 2)
     drawing(runner, "not json")
     assert (
         "다시 눌러"
@@ -104,6 +104,9 @@ def test_failures_are_503(api: Api, runner: FakeRunner):
         "claude CLI"
         in api.call("POST", f"/api/offices/{office['id']}/workflows/draft", 503, json={"goal": "글"})["detail"]
     )
+    runner.is_available = True
+    drawing(runner, good(people))  # a failed draft let go of the one-at-a-time lock
+    assert api.call("POST", f"/api/offices/{office['id']}/workflows/draft", json={"goal": "글"})["title"] == "소개 글"
 
 
 def test_one_draft_at_a_time(api: Api, runner: FakeRunner):
