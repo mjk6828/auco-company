@@ -60,7 +60,8 @@ function DivisionForm({
 }) {
   const [name, setName] = useState(division.name);
   const [emoji, setEmoji] = useState(division.emoji);
-  const [head, setHead] = useState<number | null>(division.head_office_id);
+  const [picked, setHead] = useState<number | null>(division.head_office_id);
+  const head = members.some((o) => o.id === picked) ? picked : null; // a team moved out meanwhile is no head
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
