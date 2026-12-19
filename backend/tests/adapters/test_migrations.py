@@ -16,6 +16,7 @@ from app.shared.infrastructure.db import Database
 
 TABLES = {
     "office",
+    "division",
     "employee",
     "task",
     "taskevent",
@@ -29,7 +30,7 @@ TABLES = {
     "workflow_schedule",
     "alembic_version",
 }
-HEAD = "0012"
+HEAD = "0013"
 
 
 def head(db: Database) -> str:
@@ -505,3 +506,15 @@ def test_0012_adds_the_posted_comment_and_takes_it_away(tmp_path: Path):
     assert {"gh_comment_url", "gh_commented_at"} <= columns(db, "issue")
     alembic(db, command.downgrade, "0011")
     assert "gh_comment_url" not in columns(db, "issue") and "gh_repo" in columns(db, "issue")
+
+
+def test_0013_offices_start_ungrouped_and_divisions_go_away_on_downgrade(tmp_path: Path):
+    db = Database(tmp_path)
+    alembic(db, command.upgrade, "0012")
+    _office_and_staff(db)
+    alembic(db, command.upgrade, "0013")
+    with db.engine.connect() as c:
+        assert tuple(c.execute(text("select division_id, blurb from office")).one()) == (None, "")
+    alembic(db, command.downgrade, "0012")
+    assert "division" not in inspect(db.engine).get_table_names()
+    assert not {"division_id", "blurb"} & columns(db, "office")

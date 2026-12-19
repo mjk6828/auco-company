@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -7,6 +8,7 @@ from typing import Optional
 
 from ...shared.domain import Conflict, Invalid, utcnow
 
+MAX_BLURB = 100
 THEMES = ("mint", "peach", "lavender", "sky", "lemon")
 
 
@@ -44,6 +46,21 @@ class Office:
     theme: str = "mint"
     id: Optional[int] = None
     created_at: datetime = field(default_factory=utcnow)
+    division_id: Optional[int] = None  # 🏢 the division it belongs to (one at most)
+    blurb: str = ""  # one line about the team, shown to other teams' leads in division meetings
+
+    def describe(self, blurb: str) -> None:
+        spaced = "".join(" " if c.isspace() else c for c in blurb)
+        text = " ".join("".join(c for c in spaced if unicodedata.category(c) not in ("Cc", "Cf")).split())
+        if len(text) > MAX_BLURB:
+            raise Invalid(f"팀 소개는 {MAX_BLURB}자까지예요.")
+        self.blurb = text
+
+    def join(self, division_id: Optional[int]) -> Optional[int]:
+        """Move to a division (or out of any, with None). Returns the division it left, if any."""
+        left = self.division_id if self.division_id != division_id else None
+        self.division_id = division_id
+        return left
 
     @classmethod
     def open(cls, name: str, workdir: WorkDir, theme: str = "mint") -> Office:
