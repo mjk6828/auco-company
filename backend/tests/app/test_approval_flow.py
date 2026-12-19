@@ -83,6 +83,49 @@ def test_remember_adds_the_rule_to_the_employee_and_the_next_run(api: Api):
     assert api.runner.requests[-1].allowed_tools == ("Bash(npm test)",)
 
 
+def test_a_rule_saved_mid_run_is_honoured_by_the_claude_already_running(api: Api):
+    """--allowedTools is fixed when claude starts: a rule saved during the run is applied when it asks again."""
+    office, emp, task = running(api)
+    first = ask(api, task["id"], "npm test")
+    [a] = wait_pending(api, office["id"])
+    api.call("POST", f"/api/approvals/{a['id']}/decision", json={"allow": True, "remember": True})
+    assert first.result(timeout=5).allow
+
+    for _ in range(2):  # asked again by the same run: no new request, one diary line
+        assert ask(api, task["id"], "npm test").result(timeout=5).allow
+    assert pending(api, office["id"]) == []
+    assert sum("항상 허용 목록에 있어 바로 허용" in s for s in api.logs(task["id"])) == 1
+    other = ask(api, task["id"], "npm run build")  # only that exact command
+    wait_pending(api, office["id"])
+    assert not other.done()
+
+    api.call("PATCH", f"/api/employees/{emp['id']}", json={"allowed_tools": []})  # removed: asks again
+    again = ask(api, task["id"], "npm test")
+    wait_pending(api, office["id"], 2)
+    assert not again.done()
+
+
+def test_remember_also_answers_the_same_employees_other_requests_for_that_rule(api: Api):
+    office, emp, task = running(api)
+    mate = api.hire(office["id"], "하나")
+    mate_task = api.order(mate["id"])
+    api.wait_running(mate_task["id"])
+    one = ask(api, task["id"], "쿠션 키보드", tool="WebSearch")
+    two = ask(api, task["id"], "쿠션 키보드 가격", tool="WebSearch")  # same rule, another question
+    mates = ask(api, mate_task["id"], "쿠션 키보드", tool="WebSearch")  # another employee: not theirs to decide
+    build = ask(api, task["id"], "npm run build")  # another rule
+    asked = wait_pending(api, office["id"], 4)
+    first = next(p for p in asked if p["task_id"] == task["id"] and p["rule"] == "WebSearch")
+
+    api.call("POST", f"/api/approvals/{first['id']}/decision", json={"allow": True, "remember": True})
+    assert one.result(timeout=5).allow and two.result(timeout=5).allow
+    left = pending(api, office["id"])
+    expected = {(mate["id"], "WebSearch"), (emp["id"], "Bash(npm run build)")}
+    assert {(p["employee_id"], p["rule"]) for p in left} == expected
+    assert not mates.done() and not build.done()
+    assert sum("항상 허용: WebSearch" in s for s in api.logs(task["id"])) == 2
+
+
 def test_remember_is_refused_for_risky_commands_and_nothing_changes(api: Api):
     office, emp, task = running(api)
     answer = ask(api, task["id"], "rm -rf build")
