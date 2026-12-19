@@ -42,6 +42,8 @@ export function kindTag(kind: TaskKind, relayStep?: number | null): { label: str
   switch (kind) {
     case "relay":
       return { label: `🔗 ${relayStep != null ? `${relayStep + 1}단계` : "이어 달리기"}`, title: "이어 달리기의 한 단계" };
+    case "workflow":
+      return { label: "🧩 워크플로우", title: "워크플로우의 한 노드" };
     case "routine":
       return { label: "🔁 기본", title: "기본 업무" };
     case "meeting_open":

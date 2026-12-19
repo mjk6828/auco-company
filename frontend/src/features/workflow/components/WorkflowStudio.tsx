@@ -2,11 +2,13 @@
 
 import { useState } from "react";
 import type { Employee } from "@/features/staff";
+import { useRuns } from "../hooks/useRuns";
 import { useWorkflows } from "../hooks/useWorkflows";
-import type { WorkflowRun } from "../types";
+import { RUN_STATUS } from "../model/run";
+import { RunView } from "./RunView";
 import { WorkflowEditor } from "./WorkflowEditor";
 
-type View = { kind: "workflow"; id: number } | { kind: "new" } | null;
+type View = { kind: "workflow"; id: number } | { kind: "new" } | { kind: "run"; id: number } | null;
 
 /** 🧩 워크플로우 screen: saved workflows on the left, the canvas in the middle. */
 export function WorkflowStudio({
@@ -20,7 +22,7 @@ export function WorkflowStudio({
 }) {
   const { workflows, loaded, error, saved, removed } = useWorkflows(officeId);
   const [view, setView] = useState<View>(null);
-  const [started, setStarted] = useState<WorkflowRun | null>(null);
+  const { runs, error: runsError, changed } = useRuns(officeId);
   const open = view?.kind === "workflow" ? (workflows.find((w) => w.id === view.id) ?? null) : null;
   const shown: View = view?.kind === "workflow" && !open && loaded ? null : view;
 
@@ -51,14 +53,32 @@ export function WorkflowStudio({
             </li>
           ))}
         </ul>
+
+        <h2 className="mt-2 px-1 font-display text-sm text-ink-soft">최근 실행</h2>
+        {runsError && <p className="text-sm text-[#d14b4b]">{runsError}</p>}
+        {runs.length === 0 && !runsError && <p className="px-1 text-sm text-ink-soft">아직 없어요.</p>}
+        <ul className="flex flex-col gap-1">
+          {runs.map((r) => (
+            <li key={r.id}>
+              <button
+                type="button"
+                className={`w-full rounded-2xl px-3 py-2 text-left text-sm hover:bg-[#fff4ea] ${
+                  shown?.kind === "run" && shown.id === r.id ? "bg-[#ffeee3] font-display" : ""
+                }`}
+                onClick={() => setView({ kind: "run", id: r.id })}
+              >
+                <span className="block truncate">{r.title}</span>
+                <span className={`mt-0.5 inline-block rounded-full px-2 text-[11px] ${RUN_STATUS[r.status].cls}`}>
+                  {RUN_STATUS[r.status].label}
+                </span>
+                <span className="ml-1 text-[11px] text-ink-soft">#{r.id}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
       </aside>
 
       <section className="flex min-h-0 min-w-0 flex-col gap-3">
-        {started && (
-          <p className="rounded-2xl bg-[#e8f8ef] px-3 py-2 text-sm" role="status">
-            ▶ &ldquo;{started.title}&rdquo; 실행을 시작했어요.
-          </p>
-        )}
         {shown?.kind === "new" && (
           <WorkflowEditor
             key="new"
@@ -70,7 +90,10 @@ export function WorkflowStudio({
               setView({ kind: "workflow", id: w.id });
             }}
             onRemoved={removed}
-            onStarted={setStarted}
+            onStarted={(r) => {
+              changed(r);
+              setView({ kind: "run", id: r.id });
+            }}
           />
         )}
         {shown?.kind === "workflow" && open && (
@@ -84,7 +107,20 @@ export function WorkflowStudio({
               removed(id);
               setView(null);
             }}
-            onStarted={setStarted}
+            onStarted={(r) => {
+              changed(r);
+              setView({ kind: "run", id: r.id });
+            }}
+          />
+        )}
+        {shown?.kind === "run" && (
+          <RunView
+            key={shown.id}
+            runId={shown.id}
+            listed={runs.find((r) => r.id === shown.id) ?? null}
+            employees={employees}
+            onChanged={changed}
+            onOpenWorkflow={(id) => setView({ kind: "workflow", id })}
           />
         )}
         {!shown && (

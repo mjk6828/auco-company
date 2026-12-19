@@ -13,7 +13,8 @@ export type TaskKind =
   | "meeting_close"
   | "issue"
   | "report"
-  | "relay";
+  | "relay"
+  | "workflow";
 
 export interface Task {
   id: number;
@@ -30,6 +31,9 @@ export interface Task {
   /** A 🔗 relay step: which relay, which step (0-based). */
   relay_id: number | null;
   relay_step: number | null;
+  /** A 🧩 workflow node: which run, which node. */
+  run_id: number | null;
+  node_id: string | null;
 }
 
 export interface TaskEvent {

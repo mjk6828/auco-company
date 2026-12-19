@@ -38,7 +38,7 @@ const relay = (id: number, patch: Partial<Relay> = {}): Relay => ({
 
 const task = (id: number, step: number, status: Task["status"], relayId = 1): Task => ({
   id, office_id: 1, employee_id: 1, prompt: "", kind: "relay", status, result: null, cost_usd: null,
-  created_at: "", started_at: null, finished_at: null, relay_id: relayId, relay_step: step,
+  created_at: "", started_at: null, finished_at: null, relay_id: relayId, relay_step: step, run_id: null, node_id: null,
 });
 
 describe("list", () => {

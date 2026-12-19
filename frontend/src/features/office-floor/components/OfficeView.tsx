@@ -8,6 +8,7 @@ import { IssueBoard, needsOwner, useIssues } from "@/features/issues";
 import { RelayPanel, relayNeedsOwner, useRelays } from "@/features/relay";
 import { SkillLibrary } from "@/features/skill";
 import { useApprovals } from "@/features/work";
+import { runNeedsOwner, useRuns } from "@/features/workflow";
 import { useBubbles } from "../hooks/useBubbles";
 import { useLessMotion } from "../hooks/useLessMotion";
 import { useOfficeRoster } from "../hooks/useOfficeRoster";
@@ -29,6 +30,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
   const [lessMotion, toggleMotion] = useLessMotion();
   const { issues, error: issuesError, changed: issueChanged } = useIssues(officeId);
   const { relays, error: relaysError, changed: relayChanged } = useRelays(officeId);
+  const { runs } = useRuns(officeId);
   const [panel, setPanel] = useState<"board" | "relay" | null>(null);
   const board = panel === "board";
   const [library, setLibrary] = useState(false);
@@ -61,6 +63,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
   const asking = firstAskByEmployee(approvals, employees);
   const waitingIssues = issues.filter(needsOwner).length;
   const waitingRelays = relays.filter(relayNeedsOwner).length;
+  const waitingRuns = runs.filter(runNeedsOwner).length;
   const side = current || panel;
 
   return (
@@ -110,6 +113,9 @@ export function OfficeView({ officeId }: { officeId: number }) {
         <button className="btn btn-ghost" onClick={openBoard} title="이슈 등록하고 팀에 맡기기">
           📌 이슈{waitingIssues > 0 && <span className="ml-1 rounded-full bg-[#ff7a59] px-1.5 text-xs text-white">확인 {waitingIssues}</span>}
         </button>
+        <Link href={`/office/${officeId}/workflows`} className="btn btn-ghost" title="직원 노드를 화살표로 이어 일을 흘려보내기">
+          🧩 워크플로우{waitingRuns > 0 && <span className="ml-1 rounded-full bg-[#ff7a59] px-1.5 text-xs text-white">확인 {waitingRuns}</span>}
+        </Link>
         <button className="btn btn-ghost" onClick={openRelays} disabled={employees.length === 0} title="직원들이 순서대로 일을 이어받게 하기">
           🔗 이어 달리기{waitingRelays > 0 && <span className="ml-1 rounded-full bg-[#ff7a59] px-1.5 text-xs text-white">확인 {waitingRelays}</span>}
         </button>
