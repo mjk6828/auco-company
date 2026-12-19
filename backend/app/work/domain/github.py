@@ -16,7 +16,8 @@ from ...shared.prompt_blocks import visible_text
 _NAME = r"[A-Za-z0-9_.][A-Za-z0-9_.-]{0,99}"  # never starts with "-": it could read as a flag
 _REPO = re.compile(rf"^{_NAME}/{_NAME}$")
 _REMOTE = (
-    re.compile(rf"^https://github\.com/({_NAME})/({_NAME}?)(?:\.git)?/?$"),
+    # an https remote may carry a token (`https://<token>@github.com/...`): skipped, never kept, logged or shown
+    re.compile(rf"^https://(?:[^@/\s]+@)?github\.com/({_NAME})/({_NAME}?)(?:\.git)?/?$"),
     re.compile(rf"^(?:ssh://)?git@github\.com[:/]({_NAME})/({_NAME}?)(?:\.git)?/?$"),
 )
 MAX_IMPORT = 10  # issues imported in one go
