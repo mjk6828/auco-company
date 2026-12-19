@@ -381,6 +381,13 @@ def create_app(
         kit_router(
             kit_cases.ListKits(kit_catalog, kit_offices, kit_staff, kit_root),
             kit_cases.InstallKit(kit_catalog, kit_offices, kit_staff, RecipesAdapter(create_workflow), kit_root),
+            kit_cases.DraftKit(
+                AskOnce(runner, settings.draft_model, timeout_s=kit_cases.DRAFT_TIMEOUT_S),
+                kit_catalog,
+                kit_offices,
+                kit_staff,
+                kit_root,
+            ),
         )
     )
     app.include_router(

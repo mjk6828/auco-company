@@ -77,6 +77,13 @@ def _str(d: dict[str, Any], key: str, default: Optional[str] = None) -> str:
     return value
 
 
+def _int(d: dict[str, Any], key: str, default: int = 0) -> int:
+    value = d.get(key, default)
+    if type(value) is not int:
+        raise Invalid(f"꾸러미의 {key}가 숫자가 아니에요.")
+    return value
+
+
 def _list(d: dict[str, Any], key: str) -> list[Any]:
     value = d.get(key, [])
     if not isinstance(value, list):
@@ -107,7 +114,7 @@ def _role(d: Any) -> KitRole:
         look=(
             _str(look, "skin", "#FFD9B8"),
             _str(look, "hair", "#5B3A29"),
-            int(look.get("hair_style", 0)),
+            _int(look, "hair_style"),
             _str(look, "shirt", "#7CC6FE"),
         ),
     )
@@ -128,9 +135,9 @@ def _recipe(d: Any, roles: set[str]) -> KitRecipe:
                 _str(n, "id"),
                 role,
                 _str(n, "prompt"),
-                bool(n.get("confirm", False)),
-                int(n.get("x", 0)),
-                int(n.get("y", 0)),
+                n.get("confirm", False) is True,
+                _int(n, "x"),
+                _int(n, "y"),
             )
         )
     edges = []
@@ -143,7 +150,7 @@ def _recipe(d: Any, roles: set[str]) -> KitRecipe:
         raise Invalid("꾸러미의 채울 칸 안내 모양이 이상해요.")
     fields = {str(k): (_str(v, "hint", ""), _str(v, "example", "")) for k, v in raw_fields.items()}
     deliverable = d.get("deliverable")
-    if deliverable is not None and deliverable not in {n.id for n in nodes}:
+    if deliverable is not None and (not isinstance(deliverable, str) or deliverable not in {n.id for n in nodes}):
         raise Invalid("꾸러미의 결과물 노드가 없어요.")
     return KitRecipe(_str(d, "title"), _str(d, "about", ""), fields, tuple(nodes), tuple(edges), deliverable)
 
@@ -169,10 +176,50 @@ def read_kit(d: Any) -> Kit:
         goal=_str(d, "goal", ""),
         brief=_str(d, "brief", ""),
         theme=_str(d, "theme", "mint"),
-        own_folder=bool(d.get("own_folder", False)),
+        own_folder=d.get("own_folder", False) is True,
         roles=roles,
         recipes=recipes,
     )
+
+
+def kit_doc(kit: Kit) -> dict[str, Any]:
+    """A kit in its file's shape: `read_kit(kit_doc(k)) == k`."""
+    return {
+        "id": kit.id,
+        "icon": kit.icon,
+        "name": kit.name,
+        "goal": kit.goal,
+        "brief": kit.brief,
+        "theme": kit.theme,
+        "own_folder": kit.own_folder,
+        "roles": [
+            {
+                "key": r.key,
+                "name": r.name,
+                "role": r.role,
+                "emoji": r.emoji,
+                "persona": r.persona,
+                "model": r.model,
+                "access": r.access,
+                "look": {"skin": r.look[0], "hair": r.look[1], "hair_style": r.look[2], "shirt": r.look[3]},
+            }
+            for r in kit.roles
+        ],
+        "recipes": [
+            {
+                "title": r.title,
+                "about": r.about,
+                "fields": {k: {"hint": h, "example": e} for k, (h, e) in r.fields.items()},
+                "nodes": [
+                    {"id": n.id, "role": n.role, "prompt": n.prompt, "confirm": n.confirm, "x": n.x, "y": n.y}
+                    for n in r.nodes
+                ],
+                "edges": [{"source": a, "target": b} for a, b in r.edges],
+                "deliverable": r.deliverable,
+            }
+            for r in kit.recipes
+        ],
+    }
 
 
 # ---------- the folder a kit's office works in ----------

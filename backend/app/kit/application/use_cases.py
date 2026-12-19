@@ -9,11 +9,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from ...shared.domain import Invalid, NotFound
-from ..domain.kit import Kit, pick_folder
-from ..domain.ports import KitCatalog, Offices, Recipes, Staff
+from ...shared.domain import Conflict, Invalid, NotFound
+from ..domain import kit_draft
+from ..domain.kit import Kit, pick_folder, read_kit
+from ..domain.ports import Ask, KitCatalog, Offices, Recipes, Staff
 
 log = logging.getLogger(__name__)
+
+DRAFT_TIMEOUT_S = 180.0  # ✨ 말로 만들기 writes a whole team: longer than a role or workflow draft
 
 
 def _free(path: Path) -> bool:
@@ -70,6 +73,27 @@ class InstallKit:
         kit = self.catalog.get(kit_id)
         if kit is None:
             raise NotFound("꾸러미를 찾을 수 없어요.")
+        return await self.make(kit, name, icon, brief, workdir)
+
+    async def from_doc(  # noqa: PLR0913
+        self,
+        doc: object,
+        name: str = "",
+        icon: Optional[str] = None,
+        brief: Optional[str] = None,
+        workdir: Optional[str] = None,
+    ) -> Made:
+        """A kit the owner saw and changed in the preview (a ✨ draft): read like a kit file, then made the same way."""
+        return await self.make(read_kit(doc), name, icon, brief, workdir)
+
+    async def make(  # noqa: PLR0913
+        self,
+        kit: Kit,
+        name: str = "",
+        icon: Optional[str] = None,
+        brief: Optional[str] = None,
+        workdir: Optional[str] = None,
+    ) -> Made:
         name = name.strip() or kit.name
         icon = icon or kit.icon
         brief = kit.brief if brief is None else brief
@@ -100,6 +124,34 @@ class InstallKit:
                 _remove_if_empty(made_folder)
                 raise
             return Made(office_id, workdir, list(employees.values()), workflows)
+
+
+@dataclass(frozen=True)
+class KitDraft:
+    preview: KitPreview
+    schedule: Optional[tuple[list[int], str]]  # only suggested
+    advice: str
+
+
+class DraftKit:
+    """✨ 말로 만들기: a kit draft from one or two sentences. Nothing is made: it opens in the 🎁 preview."""
+
+    def __init__(self, ask: Ask, catalog: KitCatalog, offices: Offices, staff: Staff, root: Path) -> None:
+        self.ask, self.catalog, self.offices, self.staff, self.root = ask, catalog, offices, staff, root
+        self._busy = asyncio.Lock()  # one at a time: each is a claude run the owner waits for
+
+    async def __call__(self, goal: str) -> KitDraft:
+        checked = kit_draft.goal_text(goal)
+        labels = self.staff.access_labels()
+        if self._busy.locked():
+            raise Conflict("이미 초안을 만들고 있어요. 끝나면 다시 눌러 주세요.")
+        async with self._busy:
+            raw = await self.ask(kit_draft.SYSTEM, kit_draft.prompt(checked, self.catalog.list()), kit_draft.SCHEMA)
+        d = kit_draft.read(raw, list(labels))
+        folder = (
+            None if d.kit.own_folder else str(pick_folder(self.root, d.kit.name, self.offices.folders_in_use(), _free))
+        )
+        return KitDraft(KitPreview(d.kit, folder, labels), d.schedule, d.advice)
 
 
 def _remove_if_empty(folder: Optional[Path]) -> None:
