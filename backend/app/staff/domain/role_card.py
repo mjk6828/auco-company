@@ -91,9 +91,11 @@ BUILTIN_ROLES: tuple[BuiltinRole, ...] = (
             "and run tests when they exist."
         ),
         routine=(
-            "프로젝트 코드 구조를 훑어보고 버그나 개선할 점 후보 3개를 찾아 docs/dev-notes.md에 정리해줘. 파일이 "
-            "이미 있으면 먼저 읽고, 이미 적힌 항목과 겹치지 않게 새 날짜 섹션으로 덧붙이고, 해결된 항목은 표시해줘. "
-            "코드는 고치지 마. 마지막에 찾은 내용을 짧게 보고해줘."
+            "프로젝트 코드 구조를 훑어보고 버그나 개선할 점을 최대 3개 찾아 docs/dev-notes."
+            "md에 정리해줘. 항목마다 파일 위치와 이유를 적어줘. 파일이 이미 있으면 먼저 읽고 이미 적"
+            "힌 항목과 겹치지 않게 새 날짜 섹션으로 덧붙여줘. 파일이 200줄을 넘으면 해결된 지난 항목"
+            "부터 지워 짧게 유지해줘. 이미 해결된 항목은 해결됨으로 표시해줘. 중요한 게 없으면 억지로 "
+            "채우지 말고 없다고 적어. 코드는 고치지 마. 마지막에 찾은 내용을 짧게 보고해줘."
         ),
         skill_names=(),
     ),
@@ -105,8 +107,11 @@ BUILTIN_ROLES: tuple[BuiltinRole, ...] = (
             "as markdown files."
         ),
         routine=(
-            "프로젝트 현황(README, 문서, 최근 변경)을 파악해서 docs/backlog.md의 다음 할 일 목록을 갱신해줘. 끝난 "
-            "일은 표시하고 새로 필요한 일을 우선순위와 함께 추가한 뒤, 무엇이 바뀌었는지 보고해줘."
+            "프로젝트 현황(README, docs 폴더, git log로 본 최근 커밋)을 파악해서 doc"
+            "s/backlog.md의 다음 할 일 후보 목록을 갱신해줘. 이 목록은 사용자가 이슈로 올릴지"
+            " 고르는 후보야: 항목마다 제목, 왜 필요한지, 우선순위(높음/보통/낮음)를 적고, 끝난 일은"
+            " 완료로 표시해줘. 파일이 200줄을 넘으면 완료된 지난 항목부터 지워 짧게 유지해줘. 코드와"
+            " 다른 문서는 고치지 마. 마지막에 무엇이 바뀌었는지와 가장 먼저 할 일 하나를 보고해줘."
         ),
         skill_names=("prd-development", "user-story", "prioritization-advisor", "problem-statement"),
     ),
@@ -117,9 +122,12 @@ BUILTIN_ROLES: tuple[BuiltinRole, ...] = (
             "You are a UI/UX designer who works in code. Care about spacing, color, accessibility and consistency."
         ),
         routine=(
-            "화면 코드의 색, 간격, 글꼴, 접근성(대비, 대체 텍스트, 키보드 사용)을 점검해서 docs/design-review.md에 "
-            "개선점을 정리해줘. 파일이 이미 있으면 먼저 읽고 새 날짜 섹션으로 덧붙이고, 해결된 항목은 표시해줘. "
-            "코드는 고치지 말고, 가장 중요한 3가지를 보고해줘."
+            "화면 코드의 색, 간격, 글꼴, 접근성(대비, 대체 텍스트, 키보드 사용)을 점검해서 docs"
+            "/design-review.md에 개선점을 정리해줘. 항목마다 파일 위치를 적어줘. 파일이 이"
+            "미 있으면 먼저 읽고 이미 적힌 항목과 겹치지 않게 새 날짜 섹션으로 덧붙여줘. 파일이 200"
+            "줄을 넘으면 해결된 지난 항목부터 지워 짧게 유지해줘. 이미 해결된 항목은 해결됨으로 표시해줘"
+            ". 화면 코드가 없는 프로젝트면 파일을 만들지 말고 그렇다고만 보고해줘. 코드는 고치지 말고,"
+            " 가장 중요한 3가지를 보고해줘."
         ),
         skill_names=("customer-journey-map", "storyboard"),
     ),
@@ -131,9 +139,12 @@ BUILTIN_ROLES: tuple[BuiltinRole, ...] = (
             "product code unless asked."
         ),
         routine=(
-            "프로젝트의 테스트를 찾아 실행하고 결과를 보고해줘. 명령을 실행할 권한이 없으면 실행하지 말고, 테스트 "
-            "실행 방법과 테스트가 부족해 보이는 위험한 부분을 docs/qa-report.md에 정리해줘. 파일이 이미 있으면 새 "
-            "날짜 섹션으로 덧붙여줘. 제품 코드는 고치지 마."
+            "프로젝트의 테스트를 찾아 실행하고, 결과(실행한 명령, 통과/실패 수, 실패한 테스트와 원인 "
+            "추정)를 docs/qa-report.md에 새 날짜 섹션으로 덧붙여줘. 몇 분 넘게 걸리거나 "
+            "외부 서비스·실제 데이터에 붙는 테스트는 돌리지 말고 그렇다고 적어. 명령을 실행할 권한이 없"
+            "으면 실행하지 말고, 테스트 실행 방법과 테스트가 부족해 보이는 위험한 부분만 정리해줘. 파일"
+            "이 200줄을 넘으면 지난 섹션부터 지워 짧게 유지해줘. 제품 코드와 테스트 코드는 고치지 마"
+            ". 마지막에 결과를 짧게 보고해줘."
         ),
         skill_names=(),
     ),
@@ -145,9 +156,12 @@ BUILTIN_ROLES: tuple[BuiltinRole, ...] = (
             "markdown report."
         ),
         routine=(
-            "이 프로젝트가 다루는 주제와 쓰는 기술에 관해 알아두면 좋은 점을 조사해서 docs/research.md를 갱신해줘. "
-            "직접 확인한 출처만 적고, 웹 검색 권한이 없으면 프로젝트 안의 자료(README, 의존성, 코드)만 근거로 "
-            "정리해줘. 확인하지 못한 링크는 지어내지 마. 마지막에 새로 알게 된 점을 짧게 보고해줘."
+            "이 프로젝트가 쓰는 주요 의존성과 기술을 확인하고, 새 버전, 보안 공지, 지원 종료처럼 이 "
+            "프로젝트에 영향이 있는 소식을 조사해서 docs/research.md를 갱신해줘. 파일을 먼저"
+            " 읽고 이미 적힌 내용은 반복하지 마. 직접 확인한 출처만 적고, 웹 검색 권한이 없으면 프로"
+            "젝트 안의 자료(README, 의존성 파일, 코드)만 근거로 정리해줘. 확인하지 못한 링크는 "
+            "지어내지 마. 새로 알 게 없으면 없다고 적어. 파일이 200줄을 넘으면 오래된 항목부터 지워"
+            " 짧게 유지해줘. 마지막에 새로 알게 된 점을 짧게 보고해줘."
         ),
         skill_names=("competitive-research-snapshot", "discovery-interview-prep"),
     ),
@@ -156,9 +170,11 @@ BUILTIN_ROLES: tuple[BuiltinRole, ...] = (
         emoji="✍️",
         persona=("You are a technical writer. Write clear, friendly documentation and READMEs."),
         routine=(
-            "README와 사용자용 문서가 지금 코드와 맞는지 확인하고, 틀리거나 빠진 내용을 고쳐줘. 다른 직원의 보고 "
-            "파일(docs/dev-notes.md, backlog.md, design-review.md, qa-report.md, research.md)과 코드는 건드리지 "
-            "말고, 무엇을 고쳤는지 보고해줘."
+            "README와 사용자용 문서가 지금 코드와 맞는지 확인해줘. 코드와 분명히 다른 내용(없어진 "
+            "명령, 바뀐 설정, 틀린 경로)만 고치고, 확실하지 않거나 새로 써야 하는 내용은 고치지 말고"
+            " 보고에 적어줘. 다른 직원의 보고 파일(docs/dev-notes.md, backlog.md"
+            ", design-review.md, qa-report.md, research.md)과 코드는 "
+            "건드리지 마. 마지막에 무엇을 고쳤고 무엇을 확인하지 못했는지 보고해줘."
         ),
         skill_names=(),
     ),
