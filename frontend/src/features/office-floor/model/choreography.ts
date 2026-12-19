@@ -30,7 +30,7 @@ export type Step =
   | { do: "drop" }
   | { do: "exit" };
 
-export type ScriptKind = "leave" | "ask" | "meet" | "work" | "report" | "handoff" | "wave" | "chat" | "stroll";
+export type ScriptKind = "leave" | "ask" | "meet" | "work" | "report" | "handoff" | "pass" | "wave" | "chat" | "stroll";
 
 export type Script = {
   kind: ScriptKind;
@@ -47,6 +47,7 @@ export const PRIORITY: Record<ScriptKind, number> = {
   work: 5,
   report: 4,
   handoff: 4, // the lead hands out a plan's work at the desks
+  pass: 4, // 🔗 a relay step is done: its result goes to the next step's desk (instead of the report box)
   wave: 3,
   chat: 2,
   stroll: 1,
@@ -170,6 +171,23 @@ export function handoffScript(desks: number[]): Script {
   }
   return { kind: "handoff", steps };
 }
+
+/** 🔗 A relay step is done and the next one starts: carry the 📄 to the next person's desk. */
+export function passScript(desk: number): Script {
+  const seat = SEAT(desk);
+  return {
+    kind: "pass",
+    steps: [
+      { do: "pose", pose: "stand" },
+      { do: "walk", to: { x: seat.x + 44, y: seat.y + 10 } },
+      { do: "face", toward: seat },
+      { do: "say", bubble: PASS_BUBBLE, ms: 2000 },
+      { do: "wait", ms: 2000 },
+    ],
+  };
+}
+
+export const PASS_BUBBLE: Bubble = { text: "📄 이어서 부탁해요!", tone: "done" };
 
 /** A task ended. Off to the report box, unless the next task already started: then just a ✅ at the desk. */
 export function reportScene(

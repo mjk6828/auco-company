@@ -396,6 +396,39 @@ describe("Stage (the director)", () => {
       expect(() => stage.handoff(42, [2])).not.toThrow();
     });
 
+    it("a relay step's runner carries the result to the next desk instead of the report box", () => {
+      stage.sync([emp(1, "working", 0), emp(2, "idle", 3)], none, T0);
+      vi.advanceTimersByTime(60_000);
+      // the task and relay messages come before the roster says they stopped working
+      stage.taskEnded(1, "done");
+      stage.relayPass(1, 2);
+      vi.advanceTimersByTime(100);
+      stage.sync([emp(1, "idle", 0), emp(2, "working", 3)], none, T0 + 60_000);
+      let byDesk = false;
+      let atBox = false;
+      for (let t = 0; t < 30_000; t += 100) {
+        vi.advanceTimersByTime(100);
+        if (view(1).pos.x === SEAT(3).x + 44) byDesk = true;
+        if (view(1).pos.y === REPORT_SPOT.y && view(1).pos.x >= REPORT_SPOT.x && view(1).pos.x <= REPORT_SPOT.x + 52)
+          atBox = true;
+      }
+      expect(byDesk).toBe(true);
+      expect(atBox).toBe(false); // the report walk was called off
+      expect(() => stage.relayPass(42, 2)).not.toThrow();
+    });
+
+    it("with less motion, a relay pass is only a bubble", () => {
+      stage.setReduced(true);
+      stage.sync([emp(1, "idle", 0), emp(2, "idle", 3)], none, T0);
+      vi.advanceTimersByTime(60_000);
+      const before = view(1).pos;
+      stage.relayPass(1, 2);
+      vi.advanceTimersByTime(REPORT_SETTLE_MS + 10);
+      expect(view(1).bubble?.text).toBe("📄 이어서 부탁해요!");
+      vi.advanceTimersByTime(5_000);
+      expect(view(1).pos).toEqual(before);
+    });
+
     it("with less motion, jumps to the seat instead of walking", () => {
       stage.sync([emp(1)], none, T0);
       vi.advanceTimersByTime(60_000);

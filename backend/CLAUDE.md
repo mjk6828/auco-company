@@ -31,6 +31,7 @@
 | `work` | `Task` (자식 엔티티 `TaskEvent`) | 상태 전이 `queued→running→done/failed/cancelled`. 한 직원은 한 번에 한 업무 |
 | `skill` | `Skill` | 앱 전용 스킬 보관함. 들여오면 `pending`(검토 대기)이고 `approve` 전에는 쓸 수 없음. 파일은 `<data>/skills/<id>/<해시>/`의 읽기 전용 복사본. SKILL.md 머리말은 `name`·`description`만 남김. 이 컴퓨터에서 가져올 때는 `~/.claude/skills`와 `installed_plugins.json`의 `installPath`(plugins 폴더 안)만 보고, 화면은 키로만 고름. 버전을 바꾸는 일(새 버전 확인·받아들이기·버리기·지우기)은 스킬마다 `SkillLocks`로 하나씩. 직원에는 사용 중인 스킬만 최대 8개(`Employee.skills`), 스킬을 지우면 직원에게서도 뗌 |
 | `work` | `Issue` (자식 엔티티 `MeetingNote`) | `open→meeting→planned→in_progress→reporting→review→done`, 언제든 `closed`, 회의·보고 실패는 `failed`(다시 회의 가능). 업무 계획(`Plan`)은 에이전트 출력이라 `Plan.parse`로 검증하고 사용자가 확인한 뒤에만 실행(✏️ 저장·▶ 진행은 사용자가 본 계획의 `plan.key`를 받아 그사이 바뀐 계획이면 409). 이슈를 닫으면 그 이슈의 업무(`Task.issue_id`)를 취소. 설계: `docs/specs/2026-12-19-issue-meeting.md` |
+| `work` | `Relay` | 🔗 이어 달리기. 단계 2~5개(직원·사용자 지시), 한 번에 한 단계. `running→(waiting→)running…→done`, 언제든 `cancelled`, 단계 실패·취소·필요한 직원 퇴장·재시작은 `failed`(이 단계부터 다시). 확인 대기 중에 멈추면 `at`을 다음 단계로 옮긴다(끝난 단계는 다시 안 함). 저장은 `save(expect, at)` 조건부. 단계 업무(`Task.relay_id/relay_step`)는 직원이 나가도 남고 사무실을 닫으면 지운다. 설계: `docs/specs/2026-12-19-relay.md` |
 | `work` | `ApprovalRequest` | `pending→approved/denied/expired/cancelled`, 결정은 한 번(저장소 `close()`가 조건부 UPDATE). 업무가 끝나면 cancelled, 재시작하면 expired, 앱 종료 시 기다리던 요청을 모두 닫음. 위험한 명령은 "항상 허용" 불가(`is_risky`) |
 
 ## 폴더 구조
@@ -78,6 +79,7 @@ migrations/                    Alembic env.py와 versions/000N_*.py
   - 한 에이전트의 출력(회의록·업무 결과)을 다른 에이전트의 프롬프트에 넣는 곳은 `work/domain/meeting_brief.py`뿐이다. `block()`(`shared/prompt_blocks.py`)으로 자르고 제어·서식 문자를 지우고 `<`·`>`를 모두 바꾼 데이터 블록으로만 넣는다. 남이 쓴 스킬 설명도 프롬프트에 넣을 때는 같은 블록으로만 넣는다.
   - ✨ 직무 카드 초안(`POST /api/roles/draft`): work의 `AskOnce`(`work/application/ask_once.py`)로 `talk_only`·`json_schema` 실행 한 번. 빈 임시 폴더(사무실 폴더 아님), 실행 id는 음수, 90초 제한, 한 번에 하나(`DraftRole` 잠금, 겹치면 409), 브라우저가 끊기면 0.1초 안에 알아채 실행을 취소한다(`_unless_disconnected`). 답은 `role_draft.read()`로 카드 규칙대로 검사하고 넘긴 slug만 받으며 저장하지 않는다. 실패는 `Unavailable`(503). 업무·일지를 만들지 않는다.
   - 업무 스타일·기본 업무(직원·직무 카드)는 저장할 때 보이지 않는 제어·서식 문자를 지운다(`visible_text`). 화면에서 검토한 글과 claude가 받는 글이 같아야 한다.
+  - 🔗 이어 달리기 단계(`TaskKind.RELAY`)는 보통 업무(도구·권한·승인 그대로)지만 앞 단계 결과를 읽으므로 업무 세션을 잇지도 남기지도 않고, 시스템 프롬프트에 `RELAY_NOTE`(블록은 데이터)를 붙인다. 다음 단계는 `AdvanceRelay`가 `TaskChanged`에 반응해 만든다(같은 단계의 옛 시도·멈춘 이어 달리기는 무시). 재시작 때 `after_restart`는 `RecoverWork` 뒤에: 끝나 있던 단계는 이어 넘기고, 업무가 없으면 멈춘다.
   - 팀장 보고(`report`)는 업무 세션을 잇지도 남기지도 않고 `Bash`·`Edit`·`Write`·`NotebookEdit`를 막는다(`TaskKind.keeps_session`, `REPORT_DENIED`).
   - 직원이 나가도 이슈 업무 기록은 남는다(대기 중이던 것은 취소). 이슈 업무는 사무실을 닫을 때 지운다.
   - 이슈 단계는 DB 쓰기를 모두 마친 뒤에 알림을 보낸다(`_Changes`를 모아 `_announce`). 사이에 await를 넣지 않는다.
@@ -89,7 +91,7 @@ migrations/                    Alembic env.py와 versions/000N_*.py
 - 직원마다 `asyncio.Queue` 하나와 워커 하나를 둔다(`work/infrastructure/queue.py`). 업무 하나의 실패가 워커를 죽이지 않도록 `RunTask`가 예외를 삼키고 업무를 실패 처리한다.
 - 시작 순서: `RecoverWork`(실행 중이던 업무 실패 처리, 대기 업무 재등록) 다음에 `ResetStaffAfterRestart`. 순서를 바꾸면 복구가 직원을 오류 상태로 만든다.
 - stream-json 이벤트는 `TaskEvent`(text/tool/tool_result/result/error/system)로 짧게 요약해 저장한다. 원문 JSON 전체를 DB나 WebSocket으로 보내지 않는다.
-- WebSocket 메시지 형식(`employee`, `employee_removed`, `role`, `role_removed`, `task`, `task_event`, `approval`, `issue`, `meeting_note`, `skill`, `skill_removed`)을 바꾸면 프론트 타입도 같이 고친다. 응답 스키마 필드도 마찬가지다.
+- WebSocket 메시지 형식(`employee`, `employee_removed`, `role`, `role_removed`, `task`, `task_event`, `approval`, `issue`, `meeting_note`, `relay`, `skill`, `skill_removed`)을 바꾸면 프론트 타입도 같이 고친다. 응답 스키마 필드도 마찬가지다.
 
 ## DB 규칙 (SQLite + Alembic)
 
