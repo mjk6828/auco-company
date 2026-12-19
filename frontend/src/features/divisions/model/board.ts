@@ -40,7 +40,7 @@ export function needsOwner(i: DivisionIssue): boolean {
     i.status === "split_ready" ||
     i.status === "review" ||
     i.status === "failed" ||
-    (i.status === "running" && i.parts.some((p) => p.state === "blocked" || partStuck(p) || p.issue_status === "review"))
+    (i.status === "running" && i.parts.some((p) => p.state === "blocked" || partStuck(p) || p.issue_status === "review" || p.issue_status === "planned"))
   );
 }
 

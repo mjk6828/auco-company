@@ -29,7 +29,7 @@ export interface DivisionRef {
 
 /** 🏢 The division's board (a dialog): post work for several teams, follow the meeting, the split and the parts. */
 export function DivisionBoard({ division, onClose }: { division: DivisionRef; onClose: () => void }) {
-  const { issues, error } = useDivisionIssues(division.id);
+  const { issues, error, reload } = useDivisionIssues(division.id);
   const teams = useTeams();
   const [openId, setOpenId] = useState<number | null>(null);
   const [writing, setWriting] = useState(false);
@@ -41,7 +41,7 @@ export function DivisionBoard({ division, onClose }: { division: DivisionRef; on
       {open ? (
         <div className="space-y-3">
           <button className="btn btn-ghost !px-3 !py-1 text-sm" onClick={() => setOpenId(null)}>← 본부 보드</button>
-          <DivisionIssueView key={open.id} issue={open} teams={teams} headOfficeId={division.head_office_id} />
+          <DivisionIssueView key={open.id} issue={open} teams={teams} headOfficeId={division.head_office_id} onChanged={reload} />
         </div>
       ) : (
         <div className="space-y-4">
@@ -52,7 +52,10 @@ export function DivisionBoard({ division, onClose }: { division: DivisionRef; on
               headOfficeId={division.head_office_id}
               onDone={(i) => {
                 setWriting(false);
-                if (i) setOpenId(i.id);
+                if (i) {
+                  reload();
+                  setOpenId(i.id);
+                }
               }}
             />
           ) : (
@@ -175,12 +178,14 @@ function DivisionIssueView({
   issue: listed,
   teams,
   headOfficeId,
+  onChanged,
 }: {
   issue: DivisionIssue;
   teams: TeamInfo[];
   headOfficeId: number | null;
+  onChanged: () => void;
 }) {
-  const { detail, error: loadError } = useDivisionIssue(listed.id);
+  const { detail, error: loadError, reload } = useDivisionIssue(listed.id);
   const issue = detail?.issue ?? listed;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -197,6 +202,8 @@ function DivisionIssueView({
       await call();
       setMemo("");
       setConfirmClose(false);
+      reload(); // don't wait for the live message (the socket may be down)
+      onChanged();
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -299,7 +306,7 @@ function DivisionIssueView({
       )}
 
       {issue.status === "split_ready" && issue.split_key && (
-        <SplitCard key={issue.split_key} issue={issue} teamName={teamName} />
+        <SplitCard key={issue.split_key} issue={issue} teamName={teamName} onChanged={() => (reload(), onChanged())} />
       )}
 
       {issue.parts.length > 0 && issue.status !== "split_ready" && (

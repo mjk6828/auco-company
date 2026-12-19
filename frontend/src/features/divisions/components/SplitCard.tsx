@@ -6,7 +6,15 @@ import { MAX_PART_BODY, MAX_TEAMS, MAX_TITLE, afterLabel, draftOf, draftProblem,
 import type { DivisionIssue, PartDraft } from "../types";
 
 /** ✋ The head's split, for the owner: change teams, titles, bodies and order, then ▶ 나누기. Keyed by split_key. */
-export function SplitCard({ issue, teamName }: { issue: DivisionIssue; teamName: (id: number) => string }) {
+export function SplitCard({
+  issue,
+  teamName,
+  onChanged,
+}: {
+  issue: DivisionIssue;
+  teamName: (id: number) => string;
+  onChanged: () => void;
+}) {
   const [editing, setEditing] = useState(false);
   const [parts, setParts] = useState<PartDraft[]>(() => draftOf(issue.parts));
   const [summary, setSummary] = useState(issue.split_summary ?? "");
@@ -20,6 +28,7 @@ export function SplitCard({ issue, teamName }: { issue: DivisionIssue; teamName:
     try {
       await call();
       setEditing(false);
+      onChanged();
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -59,7 +68,11 @@ export function SplitCard({ issue, teamName }: { issue: DivisionIssue; teamName:
                       <option key={o} value={o}>{teamName(o)}</option>
                     ))}
                   </select>
-                  <button className="ml-auto text-xs text-ink-soft hover:text-[#d14b4b]" onClick={() => setParts(removePart(parts, i))}>
+                  <button
+                    className="ml-auto text-xs text-ink-soft hover:text-[#d14b4b]"
+                    onClick={() => setParts(removePart(parts, i))}
+                    aria-label={`${i + 1}번 몫 빼기`}
+                  >
                     빼기
                   </button>
                 </div>

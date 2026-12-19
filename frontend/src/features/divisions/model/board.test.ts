@@ -54,6 +54,7 @@ describe("🏢 division board", () => {
     expect(needsOwner(issue("running", [{ state: "blocked", issue_id: null, issue_status: null }]))).toBe(true);
     expect(needsOwner(issue("running", [{ issue_status: "review" }]))).toBe(true); // ✅ it so the next team starts
     expect(needsOwner(issue("running", [{ issue_status: "failed" }]))).toBe(true);
+    expect(needsOwner(issue("running", [{ issue_status: "planned" }]))).toBe(true); // the team's plan waits
   });
 
   it("adds live notes once, in order", () => {

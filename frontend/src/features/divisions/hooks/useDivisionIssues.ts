@@ -11,14 +11,17 @@ export function useDivisionIssues(divisionId: number) {
   const [issues, setIssues] = useState<DivisionIssue[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const online = useLiveStatus();
+  const seq = useRef(0); // only the latest fetch may set the list
 
   const load = useCallback(() => {
+    const mine = ++seq.current;
     divisionsApi.issues(divisionId).then(
       (list) => {
+        if (mine !== seq.current) return;
         setIssues(list);
         setError(null);
       },
-      (e: Error) => setError(e.message),
+      (e: Error) => mine === seq.current && setError(e.message),
     );
   }, [divisionId]);
 
