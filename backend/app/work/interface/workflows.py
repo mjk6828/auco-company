@@ -70,7 +70,7 @@ class WorkflowEditBody(WorkflowBody):
 
 
 class RatingBody(BaseModel):
-    rating: Optional[str] = Field(default=None, max_length=20)  # used / edited / unused, null: take it back
+    rating: Optional[str] = Field(max_length=20)  # used / edited / unused, null: take it back (must be sent)
 
 
 class RunBody(BaseModel):

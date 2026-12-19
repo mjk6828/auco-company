@@ -120,10 +120,25 @@ def _edges(raw: str, nodes: tuple[Node, ...]) -> tuple[Edge, ...]:
 
 
 def _fields(raw: str) -> dict[str, FieldHint]:
-    data = json.loads(raw or "{}")
+    """Guides are only looks: one we can't read is left out, the recipe still opens."""
+    try:
+        data = json.loads(raw or "{}")
+    except ValueError:
+        return {}
     if not isinstance(data, dict):
-        raise ValueError("fields")
-    return {str(k): FieldHint(str(v.get("hint", "")), str(v.get("example", ""))) for k, v in data.items()}
+        return {}
+    return {
+        str(k): FieldHint(str(v.get("hint") or ""), str(v.get("example") or ""))
+        for k, v in data.items()
+        if isinstance(v, dict)
+    }
+
+
+def _rating(raw: Optional[str]) -> Optional[Rating]:
+    try:
+        return Rating(raw) if raw else None
+    except ValueError:  # from a newer version: the run still shows, without its rating
+        return None
 
 
 def _fields_json(fields: dict[str, FieldHint]) -> str:
@@ -170,7 +185,7 @@ def _run(r: WorkflowRunRow) -> WorkflowRun:
         failure=r.failure,
         schedule_id=r.schedule_id,
         deliverable=r.deliverable,
-        rating=Rating(r.rating) if r.rating else None,
+        rating=_rating(r.rating),
         version=r.version,
         created_at=r.created_at,
         updated_at=r.updated_at,

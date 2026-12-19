@@ -3,7 +3,7 @@ import pytest
 from app.migrate import upgrade_db
 from app.shared.infrastructure.db import Database
 from app.work.domain.task import Task, TaskKind
-from app.work.domain.workflow import Edge, Node, Workflow
+from app.work.domain.workflow import Edge, FieldHint, Node, Workflow
 from app.work.domain.workflow_run import NodeState, RunStatus, WorkflowRun
 from app.work.infrastructure.repository import SqlTaskRepository
 from app.work.infrastructure.workflows import (
@@ -188,3 +188,19 @@ def test_unfinished_runs_of_a_workflow(db):
     run.cancel()
     runs.save(run)
     assert not runs.unfinished(wf.id)
+
+
+def test_odd_recipe_looks_and_ratings_are_left_out_not_the_whole_row(db):
+    wfs, runs = SqlWorkflowRepository(db), SqlRunRepository(db)
+    nodes = good_run_nodes(start(db))
+    with db.session() as s:
+        s.add(WorkflowRow(office_id=2, title="칸 깨짐", nodes=nodes, fields='{"주제": "글자", "길이": {"hint": null}}'))
+        s.add(WorkflowRow(office_id=2, title="칸 JSON 아님", nodes=nodes, fields="not json"))
+        s.add(
+            WorkflowRunRow(office_id=2, title="새 평가", nodes=nodes, states='{"a": "done", "b": "done"}', rating="wow")
+        )
+        s.commit()
+    odd, broken = wfs.list_by_office(2)
+    assert odd.fields == {"길이": FieldHint("", "")} and broken.fields == {}
+    [run] = runs.list_by_office(2, 20)
+    assert run.rating is None

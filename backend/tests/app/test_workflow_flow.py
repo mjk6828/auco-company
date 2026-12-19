@@ -287,6 +287,7 @@ def test_a_recipes_look_is_saved_kept_by_an_older_editor_and_a_finished_run_is_r
     d = wait_run(api, r["id"], "done")
     assert d["run"]["deliverable"] == "d"
     api.call("PUT", f"/api/runs/{r['id']}/rating", 400, json={"rating": "great"})
+    api.call("PUT", f"/api/runs/{r['id']}/rating", 422, json={})  # a body without it doesn't clear by accident
     rated = api.call("PUT", f"/api/runs/{r['id']}/rating", json={"rating": "edited"})
     assert rated["rating"] == "edited"
     assert api.call("GET", f"/api/runs/{r['id']}")["run"]["rating"] == "edited"
