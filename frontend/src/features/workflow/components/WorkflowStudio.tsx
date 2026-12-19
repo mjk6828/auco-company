@@ -190,6 +190,7 @@ export function WorkflowStudio({
             onChanged={changed}
             onOpenWorkflow={(id) => setView({ kind: "workflow", id })}
             approvals={approvals}
+            workflows={workflows}
           />
         )}
         {!shown && loaded && workflows.length === 0 && (

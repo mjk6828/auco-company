@@ -73,6 +73,7 @@ class WorkflowView:
     publish_stage: str = "ready"
     publish_to: Optional[dict[str, str]] = None  # 📤 {"kind", "branch_blank"}
     auto_off_reason: str = ""  # 📤 why 🤖 was turned off by the app
+    auto_since: Optional[str] = None  # 📤 🤖 on since (runs started after it go up by themselves)
 
 
 @dataclass(frozen=True)
@@ -131,6 +132,7 @@ def workflow_view(w: Workflow) -> WorkflowView:
         publish_stage=w.publish_stage,
         publish_to={"kind": w.publish_to.kind, "branch_blank": w.publish_to.branch_blank} if w.publish_to else None,
         auto_off_reason=w.auto_off_reason,
+        auto_since=iso(w.auto_since) if w.auto_since else None,
     )
 
 

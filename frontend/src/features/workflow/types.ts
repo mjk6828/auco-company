@@ -47,8 +47,66 @@ export interface Workflow {
   deliverable: string | null;
   /** The node whose result is the 결과물: the chosen one or the last. */
   result_node: string | null;
-  /** 발행 단계: only "ready" (발행 직전까지) for now. */
-  publish_stage: string;
+  /** 📤 발행 단계: ready (발행 직전까지) · confirm (확인 후 올리기) · auto (🤖 자동, only via `auto-publish`). */
+  publish_stage: PublishStage;
+  /** 📤 where a finished run goes (null: nowhere, the stage is "ready"). */
+  publish_to: PublishTarget | null;
+  /** 📤 why the app turned 🤖 off ("" when it didn't). */
+  auto_off_reason: string;
+  /** 📤 when 🤖 was turned on: only runs started after it go up by themselves */
+  auto_since?: string | null;
+}
+
+/** 📤 발행 단계 (docs/specs/2026-12-20-publish.md). */
+export type PublishStage = "ready" | "confirm" | "auto";
+
+/** 📤 발행 대상: a GitHub PR of the branch `auco/<the value of blank branch_blank>`. */
+export interface PublishTarget {
+  kind: "github_pr";
+  branch_blank: string;
+}
+
+/** 📤 what 올리기 would do for a run (backend work/application/publish.py `PublishPreview`). Nothing is sent yet. */
+export interface PublishPreview {
+  kind: string;
+  /** owner/name, null when it can't go (see `problem`). */
+  repo: string | null;
+  branch: string | null;
+  title: string;
+  /** Default: the 결과물 (agent output, plain text only). */
+  body: string;
+  /** Why it can't go now: the button is off. */
+  problem: string | null;
+  /** The PR URL if this run already went up. */
+  published: string | null;
+}
+
+export type PublishStatus = "published" | "failed" | "unsure";
+
+/** 📤 one try at publishing a run (`PublicationView`). */
+export interface Publication {
+  id: number;
+  run_id: number;
+  workflow_id: number | null;
+  kind: string;
+  repo: string;
+  branch: string;
+  title: string;
+  status: PublishStatus;
+  url: string | null;
+  /** Korean reason when it failed or is unsure. */
+  reason: string;
+  /** 🤖 the app put it up by itself. */
+  auto: boolean;
+  created_at: string | null;
+}
+
+/** 📤 a recipe's record, newest first, and whether to suggest 🤖 now (`PublishRecord`). */
+export interface PublishRecord {
+  items: Publication[];
+  auto_ready: boolean;
+  /** How many 👍 + published runs in a row the suggestion needs. */
+  auto_after: number;
 }
 
 export type NodeState = "pending" | "running" | "waiting" | "done" | "failed" | "skipped";
@@ -122,6 +180,10 @@ export interface WorkflowDraft {
   fields?: Record<string, FieldGuide>;
   /** null: the last node. */
   deliverable?: string | null;
+  /** 📤 "ready" or "confirm" ("auto" is held in the editor but never sent: see `publishBody`). Left out: unchanged. */
+  publish_stage?: PublishStage;
+  /** 📤 left out: unchanged, null: no target. */
+  publish_to?: PublishTarget | null;
 }
 
 /** ✨ AI로 그리기's answer (backend work/application/workflow_draft.py): never saved; agent output, text only. */
@@ -139,5 +201,6 @@ export type WorkflowLiveMessage =
   | { type: "workflow"; workflow: Workflow }
   | { type: "workflow_removed"; office_id: number; workflow_id: number }
   | { type: "run"; run: WorkflowRun }
+  | { type: "publication"; publication: Publication }
   | { type: "schedule"; schedule: Schedule }
   | { type: "schedule_removed"; office_id: number; workflow_id: number; schedule_id: number };

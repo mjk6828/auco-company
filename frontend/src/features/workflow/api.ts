@@ -1,5 +1,17 @@
 import { json, req } from "@/shared/api";
-import type { AiWorkflowDraft, RunDetail, RunRating, Schedule, ScheduleDraft, Workflow, WorkflowDraft, WorkflowRun } from "./types";
+import type {
+  AiWorkflowDraft,
+  Publication,
+  PublishPreview,
+  PublishRecord,
+  RunDetail,
+  RunRating,
+  Schedule,
+  ScheduleDraft,
+  Workflow,
+  WorkflowDraft,
+  WorkflowRun,
+} from "./types";
 
 export const workflowApi = {
   list: (officeId: number) => req<Workflow[]>(`/api/offices/${officeId}/workflows`),
@@ -35,4 +47,14 @@ export const workflowApi = {
   updateSchedule: (id: number, version: number, draft: ScheduleDraft) =>
     req<Schedule>(`/api/schedules/${id}`, { method: "PUT", body: json({ ...draft, version }) }),
   removeSchedule: (id: number) => req<void>(`/api/schedules/${id}`, { method: "DELETE" }),
+  /** 📤 where 올리기 would go and the default title and body (nothing is sent). */
+  publishPreview: (runId: number) => req<PublishPreview>(`/api/runs/${runId}/publish`),
+  /** 📤 올리기 the title and body the owner looked at. A failed try is recorded too, and comes back as an error. */
+  publish: (runId: number, title: string, body: string) =>
+    req<Publication>(`/api/runs/${runId}/publish`, { method: "POST", body: json({ title, body }) }),
+  /** 📤 the recipe's latest publishing record and the 🤖 suggestion. */
+  publications: (workflowId: number) => req<PublishRecord>(`/api/workflows/${workflowId}/publications`),
+  /** 🤖 on (only after the app suggested it, else 409) / off (back to 확인 후 올리기). */
+  autoPublish: (workflowId: number, on: boolean) =>
+    req<Workflow>(`/api/workflows/${workflowId}/auto-publish`, { method: "PUT", body: json({ on }) }),
 };

@@ -8,7 +8,7 @@ import { officeApi } from "../api";
 import { useAccess } from "../hooks/useAccess";
 import { useKits } from "../hooks/useKits";
 import { docToInstall, draftProblem, recipeBlanks, scheduleInputs, scheduleInputsProblem } from "../model/kitDraft";
-import { MAX_BRIEF, kitSummary, suggestedFolder } from "../model/kits";
+import { MAX_BRIEF, kitSummary, publishChip, suggestedFolder } from "../model/kits";
 import type { AccessKit, Kit, KitDoc, KitDraft, KitMade } from "../types";
 import { DraftRecipe, DraftSchedule, DraftTeam } from "./KitDraftParts";
 import { FolderPicker } from "./FolderPicker";
@@ -281,13 +281,21 @@ function KitContents({ kit }: { kit: Kit }) {
       <div>
         <span className="label">📋 레시피 {kit.recipes.length}개</span>
         <ul className="space-y-1">
-          {kit.recipes.map((r) => (
-            <li key={r.title} className="rounded-xl bg-white px-3 py-1.5 text-sm shadow-sm">
-              <span className="font-display">{r.title}</span>
-              <span className="ml-2 text-xs text-ink-soft">{r.steps}단계</span>
-              {r.about && <span className="block text-xs text-ink-soft">{r.about}</span>}
-            </li>
-          ))}
+          {kit.recipes.map((r) => {
+            const chip = publishChip(r);
+            return (
+              <li key={r.title} className="rounded-xl bg-white px-3 py-1.5 text-sm shadow-sm">
+                <span className="font-display">{r.title}</span>
+                <span className="ml-2 text-xs text-ink-soft">{r.steps}단계</span>
+                {chip && (
+                  <span className="ml-2 rounded-full bg-[#eef6ff] px-2 text-xs text-[#2f7fc1]" title={chip.title}>
+                    {chip.label}
+                  </span>
+                )}
+                {r.about && <span className="block text-xs text-ink-soft">{r.about}</span>}
+              </li>
+            );
+          })}
         </ul>
       </div>
     </>
