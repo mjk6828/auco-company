@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Issue, IssueLiveMessage } from "@/features/issues";
+import type { RelayLiveMessage } from "@/features/relay";
 import { type Employee } from "@/features/staff";
 import { type Approval, type Bubble, type WorkLiveMessage, parseServerTime } from "@/features/work";
 import { useLive } from "@/shared/live";
@@ -17,6 +18,8 @@ import {
   baseScript,
   chatKey,
   handoffScript,
+  PASS_BUBBLE,
+  passScript,
   leaveScript,
   pickChat,
   reportScene,
@@ -26,6 +29,7 @@ import {
 } from "../model/choreography";
 import { DOOR, inLounge } from "../model/layout";
 import { handoffOrder, meetingSeats, noteSnapshot, speechBubble, startsHandoff } from "../model/meeting";
+import { relayPass } from "../model/relayPass";
 
 /** What the map draws for one character. */
 export type ActorView = {
@@ -242,6 +246,17 @@ export class Stage {
       return a && !a.leaving ? [a.standing.desk] : [];
     });
     if (desks.length > 0 && this.play(lead, handoffScript(desks))) this.changed();
+  }
+
+  /** 🔗 A relay moved on: `fromId` carries the 📄 to `toId`'s desk instead of going to the report box. */
+  relayPass(fromId: number, toId: number) {
+    const from = this.actors.get(fromId);
+    if (!from || from.leaving) return;
+    clearTimeout(from.sceneTimer); // the report walk for the step that just ended: this is where the result goes
+    const to = this.actors.get(toId);
+    if (this.reduced || !to || to.leaving || to === from) this.say(from, PASS_BUBBLE, 3000);
+    else this.play(from, passScript(to.standing.desk));
+    this.changed();
   }
 
   private say(a: Actor, bubble: Bubble, ms: number) {
@@ -480,12 +495,17 @@ export function useDirector(
 
   // a finished task sends its employee to the report box (the stage ignores people it does not know)
   // (a meeting turn is not: they are in the meeting room and the meeting goes on)
-  useLive<WorkLiveMessage | IssueLiveMessage>((m) => {
+  // the last step seen per relay: a relay moving on sends the previous runner to the next one's desk
+  const relaySteps = useRef(new Map<number, number>());
+  useLive<WorkLiveMessage | IssueLiveMessage | RelayLiveMessage>((m) => {
     if (m.type === "task" && (m.task.status === "done" || m.task.status === "failed") && !TALK.has(m.task.kind))
       stage.taskEnded(m.task.employee_id, m.task.status);
     else if (m.type === "meeting_note") stage.spoke(m.note.speaker_id, m.note.text);
     else if (m.type === "issue") {
       if (startsHandoff(seen.current, m.issue)) stage.handoff(m.issue.lead_id!, handoffOrder(m.issue));
+    } else if (m.type === "relay") {
+      const pass = relayPass(relaySteps.current, m.relay);
+      if (pass) stage.relayPass(pass.from, pass.to);
     }
   });
 
