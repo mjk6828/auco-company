@@ -35,6 +35,20 @@ def test_after_restart(tmp_path: Path):
         return r
 
     cut, queued = relay_with_step("cut"), relay_with_step("queued")
-    advance.after_restart()
-    assert (relays.get(cut.id).status, relays.get(cut.id).failure) == (RelayStatus.FAILED, RESTARTED)
+    done = relay_with_step("queued")
+    finished = tasks.list_by_relay(done.id)[0]
+    finished.start()
+    finished.complete("1단계 했어요", None)  # saved DONE, then the server stopped before the relay heard of it
+    tasks.save(finished)
+    empty = relays.add(Relay.start(1, "", [RelayStep.of(1, "a"), RelayStep.of(2, "b")], False, {1, 2}))
+    started = advance.after_restart()
+    got = relays.get(cut.id)
+    assert (got.status, got.failure) == (
+        RelayStatus.FAILED,
+        "1단계 업무가 실패했어요. (서버가 재시작되어 중단되었어요.)",
+    )
     assert relays.get(queued.id).status is RelayStatus.RUNNING
+    assert (relays.get(done.id).status, relays.get(done.id).at) == (RelayStatus.RUNNING, 1)
+    assert [(t.relay_id, t.relay_step, t.employee_id) for t in started] == [(done.id, 1, 2)]
+    assert "1단계 했어요" in started[0].prompt
+    assert (relays.get(empty.id).status, relays.get(empty.id).failure) == (RelayStatus.FAILED, RESTARTED)

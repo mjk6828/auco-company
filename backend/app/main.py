@@ -235,7 +235,8 @@ def create_app(
             recover_work()  # before the staff reset, so recovery does not flag anyone as failed
             for t in advance_issue.after_restart():  # after recovery: a turn or task that was running is gone now
                 queue.submit(t.employee_id, t.id)  # type: ignore[arg-type]
-            advance_relay.after_restart()  # likewise: a relay whose step was cut off stops
+            for t in advance_relay.after_restart():  # likewise: a step that ended unheard moves its relay on
+                queue.submit(t.employee_id, t.id)  # type: ignore[arg-type]
             reset_staff()
             async with mcp_server.session_manager.run():
                 yield

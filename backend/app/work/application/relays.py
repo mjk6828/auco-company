@@ -216,7 +216,10 @@ class AdvanceRelay(_Relays):
         """Someone left: their waiting relay tasks were cancelled with no event (a working employee can't leave).
         A relay that still needs them and has nothing working now stops. One whose current step is still queued
         or working (someone else's) finishes that step first: it stops when it gets to the missing employee."""
-        for relay in self.relays.list_by_status(RelayStatus.RUNNING, RelayStatus.WAITING):
+        for relay_id in [r.id for r in self.relays.list_by_status(RelayStatus.RUNNING, RelayStatus.WAITING)]:
+            relay = self.relays.get(relay_id)  # type: ignore[arg-type]  # fresh: the last announce awaited
+            if relay is None or not relay.status.is_active:
+                continue
             if relay.office_id != office_id or employee_id not in relay.still_to_run():
                 continue
             if any(t.is_active for t in self.tasks.list_by_relay(relay.id)):  # type: ignore[arg-type]
@@ -226,13 +229,18 @@ class AdvanceRelay(_Relays):
             if self.relays.save(relay, expect=status, at=at):
                 await self._announce(_Changes(relay=relay))
 
-    def after_restart(self) -> None:
-        """At startup, after RecoverWork failed what was running (no browser yet: nothing to announce). A relay
-        whose current step has no task waiting any more stops; one whose step is queued goes on by itself."""
+    def after_restart(self) -> list[Task]:
+        """At startup, after RecoverWork failed what was running (no browser yet: nothing to announce). A step
+        that ended before the relay heard of it moves the relay on now (the cut-off one counts as failed); one
+        still queued goes on by itself; no task at all → the relay stops. Returns the tasks to put in the queues."""
+        started: list[Task] = []
         for relay in self.relays.list_by_status(RelayStatus.RUNNING):
-            tasks = self.tasks.list_by_relay(relay.id)  # type: ignore[arg-type]
-            if not any(t.is_active and relay.is_current(t.relay_step) for t in tasks):
+            tries = [t for t in self.tasks.list_by_relay(relay.id) if relay.is_current(t.relay_step)]  # type: ignore[arg-type]
+            if not tries:
                 self._stop(relay, RESTARTED)
+            elif not tries[-1].is_active:
+                started += self._step_ended(relay, tries[-1]).tasks
+        return started
 
 
 class HandOffRelay(_Relays):
@@ -285,6 +293,8 @@ class CancelRelay:
         for _ in range(CANCEL_TRIES):
             try:
                 return await self.cancel(task_id)
+            except NotFound:
+                return  # gone meanwhile (its office closed): nothing to stop
             except Conflict:
                 await asyncio.sleep(0.1)
         log.warning("task %s kept running after its relay was cancelled", task_id)
