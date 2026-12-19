@@ -5,7 +5,18 @@ from ...shared.infrastructure.live import Hub
 from ..application.issues import issue_view, note_view
 from ..application.relays import relay_view
 from ..application.use_cases import approval_view, log_view, task_view
-from ..domain.events import ApprovalChanged, IssueChanged, MeetingNoted, RelayChanged, TaskChanged, TaskLogged
+from ..application.workflows import run_view, workflow_view
+from ..domain.events import (
+    ApprovalChanged,
+    IssueChanged,
+    MeetingNoted,
+    RelayChanged,
+    RunChanged,
+    TaskChanged,
+    TaskLogged,
+    WorkflowRemoved,
+    WorkflowSaved,
+)
 
 
 def publish_work_to_live(bus: EventBus, hub: Hub) -> None:
@@ -34,7 +45,19 @@ def publish_work_to_live(bus: EventBus, hub: Hub) -> None:
     async def relay(ev: RelayChanged) -> None:
         await hub.publish({"type": "relay", "relay": asdict(relay_view(ev.relay))})
 
+    async def workflow(ev: WorkflowSaved) -> None:
+        await hub.publish({"type": "workflow", "workflow": asdict(workflow_view(ev.workflow))})
+
+    async def workflow_removed(ev: WorkflowRemoved) -> None:
+        await hub.publish({"type": "workflow_removed", "office_id": ev.office_id, "workflow_id": ev.workflow_id})
+
+    async def run(ev: RunChanged) -> None:
+        await hub.publish({"type": "run", "run": asdict(run_view(ev.run))})
+
     bus.subscribe(RelayChanged, relay)
+    bus.subscribe(WorkflowSaved, workflow)
+    bus.subscribe(WorkflowRemoved, workflow_removed)
+    bus.subscribe(RunChanged, run)
     bus.subscribe(IssueChanged, issue)
     bus.subscribe(MeetingNoted, noted)
     bus.subscribe(TaskChanged, changed)

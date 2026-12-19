@@ -1,0 +1,530 @@
+"""🧩 워크플로우 use cases: save the picture, run it, move a run on when a node's task ends, hand off, retry, cancel."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Optional
+
+from ...shared.domain import Conflict, DomainEvent, Invalid, NotFound, iso
+from ...shared.events import EventBus
+from ..domain import meeting_brief as brief
+from ..domain.events import RunChanged, TaskChanged, WorkflowRemoved, WorkflowSaved
+from ..domain.ports import (
+    MemberDirectory,
+    RunRepository,
+    TaskQueue,
+    TaskRepository,
+    WorkflowRepository,
+    WorkplaceDirectory,
+)
+from ..domain.task import Task, TaskKind, TaskStatus
+from ..domain.workflow import Edge, Node, Workflow
+from ..domain.workflow_run import NodeState, RunStatus, WorkflowRun
+from .use_cases import CancelTask, TaskView, task_view
+
+log = logging.getLogger(__name__)
+
+MAX_LISTED = 20
+CANCEL_TRIES = 30
+RESTARTED = "서버가 다시 켜지면서 하던 노드가 멈췄어요."
+LEFT = "노드를 맡은 직원이 사무실을 떠났어요."
+MISSING = "노드를 맡은 직원이 사무실에 없어요."
+CHANGED = "그사이 워크플로우가 바뀌었어요. 다시 확인해 주세요."
+
+
+# ---------- read models ----------
+
+
+@dataclass(frozen=True)
+class NodeView:
+    id: str
+    employee_id: Optional[int]
+    prompt: str
+    confirm: bool
+    x: int
+    y: int
+
+
+@dataclass(frozen=True)
+class EdgeView:
+    source: str
+    target: str
+
+
+@dataclass(frozen=True)
+class WorkflowView:
+    id: int
+    office_id: int
+    title: str
+    nodes: list[NodeView]
+    edges: list[EdgeView]
+    blanks: list[str]
+    version: int
+    created_at: Optional[str]
+    updated_at: Optional[str]
+
+
+@dataclass(frozen=True)
+class RunView:
+    id: int
+    office_id: int
+    workflow_id: Optional[int]
+    title: str
+    nodes: list[NodeView]
+    edges: list[EdgeView]
+    inputs: dict[str, str]
+    states: dict[str, str]
+    status: str
+    failure: Optional[str]
+    version: int
+    created_at: Optional[str]
+    updated_at: Optional[str]
+
+
+@dataclass(frozen=True)
+class RunDetail:
+    run: RunView
+    tasks: list[TaskView]  # every task the run made, oldest first (a retried node has more than one)
+
+
+def _node_views(nodes: tuple[Node, ...]) -> list[NodeView]:
+    return [NodeView(n.id, n.employee_id, n.prompt, n.confirm, n.x, n.y) for n in nodes]
+
+
+def _edge_views(edges: tuple[Edge, ...]) -> list[EdgeView]:
+    return [EdgeView(e.source, e.target) for e in edges]
+
+
+def workflow_view(w: Workflow) -> WorkflowView:
+    try:
+        blanks = w.blanks()
+    except Invalid:  # stored by an older rule: show it, running will say what's wrong
+        blanks = []
+    return WorkflowView(
+        id=w.id or 0,
+        office_id=w.office_id,
+        title=w.title,
+        nodes=_node_views(w.nodes),
+        edges=_edge_views(w.edges),
+        blanks=blanks,
+        version=w.version,
+        created_at=iso(w.created_at),
+        updated_at=iso(w.updated_at),
+    )
+
+
+def run_view(r: WorkflowRun) -> RunView:
+    return RunView(
+        id=r.id or 0,
+        office_id=r.office_id,
+        workflow_id=r.workflow_id,
+        title=r.title,
+        nodes=_node_views(r.nodes),
+        edges=_edge_views(r.edges),
+        inputs=dict(r.inputs),
+        states={k: v.value for k, v in r.states.items()},
+        status=r.status.value,
+        failure=r.failure,
+        version=r.version,
+        created_at=iso(r.created_at),
+        updated_at=iso(r.updated_at),
+    )
+
+
+@dataclass(frozen=True)
+class NodeIn:
+    id: str
+    employee_id: Optional[int]
+    prompt: str
+    confirm: bool = False
+    x: int = 0
+    y: int = 0
+
+
+@dataclass(frozen=True)
+class EdgeIn:
+    source: str
+    target: str
+
+
+def _picture(nodes: list[NodeIn], edges: list[EdgeIn], members: set[int]) -> tuple[list[Node], list[Edge]]:
+    if any(n.employee_id is not None and n.employee_id not in members for n in nodes):
+        raise Invalid("이 사무실에 없는 직원이 노드에 있어요.")
+    return (
+        [Node.of(n.id, n.employee_id, n.prompt, n.confirm, n.x, n.y) for n in nodes],
+        [Edge(e.source, e.target) for e in edges],
+    )
+
+
+def _load_workflow(workflows: WorkflowRepository, workflow_id: int) -> Workflow:
+    wf = workflows.get(workflow_id)
+    if wf is None:
+        raise NotFound("워크플로우를 찾을 수 없어요.")
+    return wf
+
+
+def _load_run(runs: RunRepository, run_id: int) -> WorkflowRun:
+    run = runs.get(run_id)
+    if run is None:
+        raise NotFound("워크플로우 실행 기록을 찾을 수 없어요.")
+    return run
+
+
+# ---------- saved workflows ----------
+
+
+class _Workflows:
+    def __init__(self, workflows: WorkflowRepository, members: MemberDirectory, bus: EventBus) -> None:
+        self.workflows, self.members, self.bus = workflows, members, bus
+
+    def _present(self, office_id: int) -> set[int]:
+        return {m.id for m in self.members.members_of(office_id)}
+
+
+class CreateWorkflow(_Workflows):
+    def __init__(
+        self, workflows: WorkflowRepository, members: MemberDirectory, bus: EventBus, workplaces: WorkplaceDirectory
+    ) -> None:
+        super().__init__(workflows, members, bus)
+        self.workplaces = workplaces
+
+    async def __call__(self, office_id: int, title: str, nodes: list[NodeIn], edges: list[EdgeIn]) -> WorkflowView:
+        if self.workplaces.find(office_id) is None:
+            raise NotFound("사무실을 찾을 수 없어요.")
+        picture = _picture(nodes, edges, self._present(office_id))
+        wf = self.workflows.add(Workflow.create(office_id, title, *picture))
+        await self.bus.publish(WorkflowSaved(workflow=wf))
+        return workflow_view(wf)
+
+
+class UpdateWorkflow(_Workflows):
+    """💾 저장 over an existing one: refused (409) if it changed since the owner opened it (`version`)."""
+
+    async def __call__(
+        self, workflow_id: int, version: int, title: str, nodes: list[NodeIn], edges: list[EdgeIn]
+    ) -> WorkflowView:
+        wf = _load_workflow(self.workflows, workflow_id)
+        if wf.version != version:
+            raise Conflict(CHANGED)
+        wf.edit(title, *_picture(nodes, edges, self._present(wf.office_id)))
+        if not self.workflows.save(wf, expect=version):
+            raise Conflict(CHANGED)
+        await self.bus.publish(WorkflowSaved(workflow=wf))
+        return workflow_view(wf)
+
+
+class DeleteWorkflow:
+    """🗑️: the picture goes; its runs stay as records (they keep their own copy)."""
+
+    def __init__(self, workflows: WorkflowRepository, runs: RunRepository, bus: EventBus) -> None:
+        self.workflows, self.runs, self.bus = workflows, runs, bus
+
+    async def __call__(self, workflow_id: int) -> None:
+        wf = _load_workflow(self.workflows, workflow_id)
+        self.workflows.delete(workflow_id)
+        self.runs.forget_workflow(workflow_id)
+        await self.bus.publish(WorkflowRemoved(office_id=wf.office_id, workflow_id=workflow_id))
+
+
+class ForgetLeaver:
+    """Someone left: their nodes in saved workflows wait for someone else (shown as "직원 없음")."""
+
+    def __init__(self, workflows: WorkflowRepository, bus: EventBus) -> None:
+        self.workflows, self.bus = workflows, bus
+
+    async def __call__(self, office_id: int, employee_id: int) -> None:
+        changed = []
+        for wf in self.workflows.list_by_office(office_id):
+            version = wf.version
+            if wf.forget(employee_id) and self.workflows.save(wf, expect=version):
+                changed.append(wf)
+        if changed:
+            await self.bus.publish(*[WorkflowSaved(workflow=wf) for wf in changed])
+
+
+class ListWorkflows:
+    def __init__(self, workflows: WorkflowRepository) -> None:
+        self.workflows = workflows
+
+    def __call__(self, office_id: int) -> list[WorkflowView]:
+        return [workflow_view(w) for w in self.workflows.list_by_office(office_id)]
+
+
+class GetWorkflow:
+    def __init__(self, workflows: WorkflowRepository) -> None:
+        self.workflows = workflows
+
+    def __call__(self, workflow_id: int) -> WorkflowView:
+        return workflow_view(_load_workflow(self.workflows, workflow_id))
+
+
+# ---------- runs: shared steps ----------
+
+
+@dataclass
+class _Changes:
+    """What one move wrote: announced together after every write (no await in between)."""
+
+    run: Optional[WorkflowRun] = None
+    tasks: list[Task] = field(default_factory=list)
+
+
+class _Runs:
+    def __init__(
+        self,
+        runs: RunRepository,
+        tasks: TaskRepository,
+        members: MemberDirectory,
+        queue: TaskQueue,
+        bus: EventBus,
+    ) -> None:
+        self.runs, self.tasks, self.members, self.queue, self.bus = runs, tasks, members, queue, bus
+
+    def _present(self, run: WorkflowRun) -> set[int]:
+        return {m.id for m in self.members.members_of(run.office_id)}
+
+    def _here(self, run: WorkflowRun, employee_id: int) -> bool:
+        m = self.members.find(employee_id)
+        return m is not None and m.office_id == run.office_id
+
+    def _name(self, employee_id: Optional[int]) -> str:
+        who = self.members.find(employee_id) if employee_id is not None else None
+        return who.name if who else "직원"
+
+    def _handovers(self, run: WorkflowRun, node_id: str) -> list[brief.Handover]:
+        """What every node before this one reported: its latest finished task."""
+        tasks = self.tasks.list_by_run(run.id)  # type: ignore[arg-type]
+        out = []
+        for p in run.parents(node_id):
+            done = [t for t in tasks if t.node_id == p and t.status is TaskStatus.DONE]
+            employee = run.node(p).employee_id
+            who = self.members.find(employee) if employee is not None else None
+            last = (done[-1].result or "") if done else ""
+            out.append(brief.Handover(who.name if who else "?", who.role if who else "?", last))
+        return out
+
+    def _advance(self, run: WorkflowRun) -> _Changes:
+        """Start every node that can start now (the run is stored). If one of them belongs to someone who is no
+        longer here, start none: their nodes fail, and the run stops once what works now has finished."""
+        ready = run.ready()
+        if not ready:
+            return _Changes()
+        version = run.version
+        missing = {e for e in (run.node(i).employee_id or 0 for i in ready) if not self._here(run, e)}
+        if missing:
+            for e in missing:
+                run.member_left(e, MISSING)
+            return _Changes(run=run) if self.runs.save(run, expect=version) else _Changes()
+        for i in ready:
+            run.begin(i)
+        if not self.runs.save(run, expect=version):  # stored first: a crash now looks like "no task" on restart
+            return _Changes()
+        tasks = [
+            self.tasks.add(
+                Task.assign(
+                    run.office_id,
+                    run.node(i).employee_id,  # type: ignore[arg-type]
+                    brief.workflow_prompt(run, i, self._handovers(run, i)),
+                    TaskKind.WORKFLOW,
+                    run_id=run.id,
+                    node_id=i,
+                )
+            )
+            for i in ready
+        ]
+        return _Changes(run=run, tasks=tasks)
+
+    def _ended(self, run: WorkflowRun, node_id: str, task: Task) -> None:
+        """Apply a node task's end to the run (not stored yet)."""
+        who = self._name(run.node(node_id).employee_id)
+        if task.status is TaskStatus.CANCELLED:
+            run.node_failed(node_id, f"{who}의 업무가 취소됐어요.")
+        elif task.status is TaskStatus.FAILED:
+            reason = " ".join((task.result or "").split())[:120]
+            run.node_failed(node_id, f"{who}의 업무가 실패했어요." + (f" ({reason})" if reason else ""))
+        else:
+            run.node_done(node_id)
+
+    def _commit_and_advance(self, run: WorkflowRun, version: int) -> _Changes:
+        if not self.runs.save(run, expect=version):
+            return _Changes()
+        more = self._advance(run)
+        return _Changes(run=run, tasks=more.tasks)
+
+    async def _announce(self, done: _Changes) -> None:
+        events: list[DomainEvent] = []
+        if done.run is not None:
+            events.append(RunChanged(run=done.run))
+        events += [TaskChanged(task=t) for t in done.tasks]
+        if events:
+            await self.bus.publish(*events)
+        for t in done.tasks:
+            self.queue.submit(t.employee_id, t.id)  # type: ignore[arg-type]
+
+
+# ---------- runs: commands ----------
+
+
+class StartRun(_Runs):
+    """▶ 실행: copy the picture (blanks filled in) and start the first nodes."""
+
+    def __init__(
+        self,
+        runs: RunRepository,
+        tasks: TaskRepository,
+        members: MemberDirectory,
+        queue: TaskQueue,
+        bus: EventBus,
+        workflows: WorkflowRepository,
+    ) -> None:
+        super().__init__(runs, tasks, members, queue, bus)
+        self.workflows = workflows
+
+    async def __call__(self, workflow_id: int, inputs: Mapping[str, str]) -> RunView:
+        wf = _load_workflow(self.workflows, workflow_id)
+        present = {m.id for m in self.members.members_of(wf.office_id)}
+        run = self.runs.add(WorkflowRun.start(wf, inputs, present))
+        done = self._advance(run)
+        await self._announce(_Changes(run=run, tasks=done.tasks))
+        return run_view(run)
+
+
+class AdvanceRun(_Runs):
+    """A node's task changed: when it ended, the run moves on (next nodes, wait for the owner, done) or stops
+    starting new nodes (failed or cancelled)."""
+
+    async def __call__(self, task: Task) -> None:
+        if task.run_id is None or task.node_id is None or task.is_active:
+            return
+        run = self.runs.get(task.run_id)
+        if run is None or not run.status.is_active or run.states.get(task.node_id) is not NodeState.RUNNING:
+            return  # cancelled, gone or already moved on
+        tries = [t.id for t in self.tasks.list_by_run(run.id) if t.node_id == task.node_id]  # type: ignore[arg-type]
+        if tries and tries[-1] != task.id:
+            return  # an older try of this node
+        version = run.version
+        self._ended(run, task.node_id, task)
+        await self._announce(self._commit_and_advance(run, version))
+
+    async def after_leaving(self, office_id: int, employee_id: int) -> None:
+        """Someone left: their queued node tasks were cancelled with no event (a working employee can't leave).
+        Their nodes not done yet fail; what others work on now finishes first."""
+        for run_id in [r.id for r in self.runs.list_by_status(RunStatus.RUNNING, RunStatus.WAITING)]:
+            run = self.runs.get(run_id)  # type: ignore[arg-type]  # fresh: the last announce awaited
+            if run is None or run.office_id != office_id:
+                continue
+            version = run.version
+            if run.member_left(employee_id, LEFT) and self.runs.save(run, expect=version):
+                await self._announce(_Changes(run=run))
+
+    def after_restart(self) -> list[Task]:
+        """At startup, after RecoverWork failed what was running (no browser yet: nothing to announce). A node
+        whose task ended before the run heard of it moves the run on now (the cut-off one counts as failed); one
+        still queued goes on by itself; no task at all → that node fails. Returns the tasks to queue."""
+        started: list[Task] = []
+        for run in self.runs.list_by_status(RunStatus.RUNNING):
+            version = run.version
+            tasks = self.tasks.list_by_run(run.id)  # type: ignore[arg-type]
+            for node_id, state in list(run.states.items()):
+                if state is not NodeState.RUNNING:
+                    continue
+                tries = [t for t in tasks if t.node_id == node_id]
+                if not tries:
+                    run.node_failed(node_id, RESTARTED)
+                elif not tries[-1].is_active:
+                    self._ended(run, node_id, tries[-1])
+            if run.version != version:
+                started += self._commit_and_advance(run, version).tasks
+            else:
+                started += self._advance(run).tasks  # stored but never started (cut off right after ▶)
+        return started
+
+
+class HandOffNode(_Runs):
+    """▶ 넘기기: the owner saw a node's result; the nodes after it may start."""
+
+    async def __call__(self, run_id: int, node_id: str) -> RunView:
+        run = _load_run(self.runs, run_id)
+        version = run.version
+        run.hand_off(node_id)
+        if not self.runs.save(run, expect=version):
+            raise Conflict(CHANGED)
+        done = self._advance(run)
+        await self._announce(_Changes(run=run, tasks=done.tasks))
+        return run_view(run)
+
+
+class RetryRun(_Runs):
+    """🔁 실패한 곳부터 다시: the failed nodes run again (with the same earlier results)."""
+
+    async def __call__(self, run_id: int) -> RunView:
+        run = _load_run(self.runs, run_id)
+        version = run.version
+        run.retry(self._present(run))
+        if not self.runs.save(run, expect=version):
+            raise Conflict(CHANGED)
+        done = self._advance(run)
+        await self._announce(_Changes(run=run, tasks=done.tasks))
+        return run_view(run)
+
+
+class CancelRun:
+    """■ 그만하기: the run ends; its node tasks still waiting or working are cancelled."""
+
+    def __init__(self, runs: RunRepository, tasks: TaskRepository, cancel: CancelTask, bus: EventBus) -> None:
+        self.runs, self.tasks, self.cancel, self.bus = runs, tasks, cancel, bus
+
+    async def __call__(self, run_id: int) -> RunView:
+        run = _load_run(self.runs, run_id)
+        version = run.version
+        run.cancel()
+        if not self.runs.save(run, expect=version):  # cancelled first: what ends from now on moves nothing
+            raise Conflict(CHANGED)
+        await self.bus.publish(RunChanged(run=run))
+        for task in self.tasks.list_by_run(run_id):
+            if task.is_active:
+                await self._stop(task.id)  # type: ignore[arg-type]
+        return run_view(run)
+
+    async def _stop(self, task_id: int) -> None:
+        # a task whose claude is just spawning can't be stopped for a moment: try again briefly
+        for _ in range(CANCEL_TRIES):
+            try:
+                return await self.cancel(task_id)
+            except NotFound:
+                return  # gone meanwhile (its office closed): nothing to stop
+            except Conflict:
+                await asyncio.sleep(0.1)
+        log.warning("task %s kept running after its workflow run was cancelled", task_id)
+
+
+class ListRuns:
+    def __init__(self, runs: RunRepository) -> None:
+        self.runs = runs
+
+    def __call__(self, office_id: int) -> list[RunView]:
+        return [run_view(r) for r in self.runs.list_by_office(office_id, MAX_LISTED)]
+
+
+class GetRun:
+    def __init__(self, runs: RunRepository, tasks: TaskRepository) -> None:
+        self.runs, self.tasks = runs, tasks
+
+    def __call__(self, run_id: int) -> RunDetail:
+        run = _load_run(self.runs, run_id)
+        return RunDetail(run_view(run), [task_view(t) for t in self.tasks.list_by_run(run_id)])
+
+
+class ClearOfficeWorkflows:
+    """The office closed: its workflows, runs and their work go."""
+
+    def __init__(self, workflows: WorkflowRepository, runs: RunRepository, tasks: TaskRepository) -> None:
+        self.workflows, self.runs, self.tasks = workflows, runs, tasks
+
+    def __call__(self, office_id: int) -> None:
+        self.workflows.delete_by_office(office_id)
+        self.runs.delete_by_office(office_id)
+        self.tasks.delete_run_work(office_id)
