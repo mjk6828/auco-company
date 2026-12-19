@@ -1,5 +1,7 @@
 """🐙 Importing GitHub issues into the office board (read only, through a fake tracker: never the real GitHub)."""
 
+import pytest
+
 from app.work.domain.meeting_brief import GITHUB_NOTE
 from app.work.infrastructure.issues import SqlIssueRepository
 
@@ -198,3 +200,47 @@ def test_close_on_github_only_after_finishing_here(api: Api, tracker: FakeTracke
     tracker.down = None
     out = api.call("POST", f"/api/issues/{i['id']}/github/close")  # 다시 닫기
     assert tracker.closed == [("o/r", 3)] and out["github"]["state"] == "closed"
+
+
+@pytest.mark.anyio
+async def test_a_second_press_while_posting_is_turned_away(tmp_path):  # type: ignore[no-untyped-def]
+    import asyncio
+
+    from app.migrate import upgrade_db
+    from app.shared.domain import Conflict
+    from app.shared.events import EventBus
+    from app.shared.infrastructure.db import Database
+    from app.work.application.github import OneWrite, PostGitHubReport
+    from app.work.domain.github import GitHubLink, TrackerIssue
+    from app.work.domain.issue import Issue, IssueStatus
+
+    class Slow(FakeTracker):
+        gate: asyncio.Event
+
+        async def comment(self, repo: str, number: int, body: str):  # type: ignore[no-untyped-def]
+            await self.gate.wait()
+            return await super().comment(repo, number, body)
+
+    db = Database(tmp_path)
+    upgrade_db(db.engine)
+    repo = SqlIssueRepository(db)
+    issue = Issue.import_github(1, GitHubLink("o/r", 3), TrackerIssue(3, "t", "b", "open"))
+    issue.status, issue.report = IssueStatus.REVIEW, "보고"
+    repo.add(issue)
+    slow = Slow()
+    slow.gate = asyncio.Event()
+    post = PostGitHubReport(repo, slow, EventBus(), OneWrite())
+    first = asyncio.create_task(post(issue.id or 0, "보고"))
+    await asyncio.sleep(0)
+    with pytest.raises(Conflict):
+        await post(issue.id or 0, "보고")
+    slow.gate.set()
+    await first
+    assert len(slow.posted) == 1
+    await post(issue.id or 0, "또")  # once the first is back, the owner may post again
+    assert len(slow.posted) == 2
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"

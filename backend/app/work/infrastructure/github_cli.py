@@ -44,6 +44,7 @@ class _Failed(Exception):
         self.code, self.err = code, err
 
 
+MAYBE_WRITTEN = "GitHub이 제때 답하지 않았어요. 이미 반영됐을 수 있으니 GitHub에서 확인한 뒤 필요하면 다시 해 주세요."
 NO_WRITE = "이 저장소에 쓸 권한이 없어요. 로그인한 GitHub 계정의 권한을 확인해 주세요."
 NO_RATE = "GitHub 요청 한도에 걸렸어요. 잠시 뒤 다시 해 주세요."
 
@@ -104,10 +105,19 @@ def _item(raw: Any) -> Optional[TrackerIssue]:
 
 
 class GitHubCliTracker:
-    def __init__(self, gh_bin: str = "gh", git_bin: str = "git", timeout_s: float = 20.0) -> None:
-        self.gh_bin, self.git_bin, self.timeout_s = gh_bin, git_bin, timeout_s
+    def __init__(
+        self, gh_bin: str = "gh", git_bin: str = "git", timeout_s: float = 20.0, write_timeout_s: float = 60.0
+    ) -> None:
+        self.gh_bin, self.git_bin, self.timeout_s, self.write_timeout_s = gh_bin, git_bin, timeout_s, write_timeout_s
 
-    async def _run(self, binary: str, *args: str, stdin: Optional[str] = None) -> str:
+    async def _run(
+        self,
+        binary: str,
+        *args: str,
+        stdin: Optional[str] = None,
+        wait_s: Optional[float] = None,
+        late: str = NO_ANSWER,
+    ) -> str:
         """Run once, return stdout; _Failed on a non-zero exit, Unavailable when it can't run or takes too long."""
         path = shutil.which(binary)
         if path is None:
@@ -122,9 +132,9 @@ class GitHubCliTracker:
         )
         try:
             data = None if stdin is None else stdin.encode()
-            out, err = await asyncio.wait_for(proc.communicate(data), self.timeout_s)
+            out, err = await asyncio.wait_for(proc.communicate(data), wait_s or self.timeout_s)
         except TimeoutError:
-            raise Unavailable(NO_ANSWER) from None
+            raise Unavailable(late) from None
         finally:
             if proc.returncode is None:  # timed out or cancelled: no orphan gh
                 proc.kill()
@@ -189,7 +199,8 @@ class GitHubCliTracker:
 
     async def _write(self, *args: str, stdin: Optional[str] = None) -> str:
         try:
-            return await self._run(self.gh_bin, *args, stdin=stdin)
+            # a write that answers late may still have happened: longer wait, and say so if it runs out
+            return await self._run(self.gh_bin, *args, stdin=stdin, wait_s=self.write_timeout_s, late=MAYBE_WRITTEN)
         except _Failed as e:
             log.info("gh %s failed with exit code %s", args[:2], e.code)
             raise Unavailable(_write_reason(e.err)) from None

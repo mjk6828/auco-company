@@ -11,6 +11,7 @@ import pytest
 
 from app.shared.domain import Invalid, Unavailable
 from app.work.infrastructure.github_cli import (
+    MAYBE_WRITTEN,
     NO_ACCESS,
     NO_ANSWER,
     NO_GH,
@@ -203,3 +204,12 @@ async def test_no_write_access_is_said_plainly(gh, monkeypatch):
     with pytest.raises(Unavailable) as e:
         await gh.close("o/r", 3)
     assert e.value.message == NO_RATE
+
+
+@pytest.mark.anyio
+async def test_a_late_write_says_it_may_have_happened(gh, monkeypatch):
+    scenario(monkeypatch, "slow")
+    gh.write_timeout_s = 0.5
+    with pytest.raises(Unavailable) as e:
+        await gh.comment("o/r", 3, "보고")
+    assert e.value.message == MAYBE_WRITTEN

@@ -180,18 +180,38 @@ class RefreshGitHubIssue:
         return issue_view(issue)
 
 
+class OneWrite:
+    """One GitHub write per issue at a time: a second press while the first is on its way gets a 409, not a
+    second public comment."""
+
+    def __init__(self) -> None:
+        self.busy: set[int] = set()
+
+    def take(self, issue_id: int) -> None:
+        if issue_id in self.busy:
+            raise Conflict("GitHub에 보내는 중이에요. 잠시 기다려 주세요.")
+        self.busy.add(issue_id)
+
+    def done(self, issue_id: int) -> None:
+        self.busy.discard(issue_id)
+
+
 class PostGitHubReport:
     """🐙 GitHub에 보고 올리기: the text the owner checked (and maybe edited) in the preview becomes a comment on the
     linked issue. Where it goes is the saved link only; the request brings the words, never the place."""
 
-    def __init__(self, issues: IssueRepository, tracker: IssueTracker, bus: EventBus) -> None:
-        self.issues, self.tracker, self.bus = issues, tracker, bus
+    def __init__(self, issues: IssueRepository, tracker: IssueTracker, bus: EventBus, writes: OneWrite) -> None:
+        self.issues, self.tracker, self.bus, self.writes = issues, tracker, bus, writes
 
     async def __call__(self, issue_id: int, body: str) -> IssueView:
         issue = _load(self.issues, issue_id)
         link = issue.ensure_can_post_report()
         text = comment_body(body)
-        url = await self.tracker.comment(link.repo, link.number, text)
+        self.writes.take(issue_id)
+        try:
+            url = await self.tracker.comment(link.repo, link.number, text)
+        finally:
+            self.writes.done(issue_id)
         issue = _load(self.issues, issue_id)  # read again after the await (the owner may have finished it)
         issue.report_posted(url)
         self.issues.save(issue)
@@ -202,13 +222,17 @@ class PostGitHubReport:
 class CloseGitHubIssue:
     """🐙 GitHub 이슈 닫기: after ✅ 완료 (or 닫기) here, when the owner ticks it or presses 다시 닫기."""
 
-    def __init__(self, issues: IssueRepository, tracker: IssueTracker, bus: EventBus) -> None:
-        self.issues, self.tracker, self.bus = issues, tracker, bus
+    def __init__(self, issues: IssueRepository, tracker: IssueTracker, bus: EventBus, writes: OneWrite) -> None:
+        self.issues, self.tracker, self.bus, self.writes = issues, tracker, bus, writes
 
     async def __call__(self, issue_id: int) -> IssueView:
         issue = _load(self.issues, issue_id)
         link = issue.ensure_can_close_on_github()
-        await self.tracker.close(link.repo, link.number)
+        self.writes.take(issue_id)
+        try:
+            await self.tracker.close(link.repo, link.number)
+        finally:
+            self.writes.done(issue_id)
         issue = _load(self.issues, issue_id)
         issue.closed_on_github()
         self.issues.save(issue)
