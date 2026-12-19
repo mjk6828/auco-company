@@ -127,7 +127,7 @@ export function KitPreviewDialog({
   }
 
   return (
-    <Modal title={draft ? `✨ ${kit.name} 초안` : `🎁 ${kit.name} 미리 보기`} onClose={busy ? () => {} : onClose} width={draft ? 720 : 620}>
+    <Modal title={draft ? `✨ ${kit.name} 초안` : `🎁 ${kit.name} 미리 보기`} onClose={busy ? () => {} : onClose} width={draft ? 720 : 620} sticky={!!draft}>
       <form onSubmit={make} className="space-y-4">
         <p className="text-sm text-ink-soft">
           {kit.goal}. 아래를 고친 뒤 <b>만들기</b>를 누르면 사무실·직원·레시피가 한 번에 생겨요. 그 전에는 아무것도 만들지 않아요.
