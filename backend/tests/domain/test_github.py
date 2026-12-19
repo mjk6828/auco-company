@@ -27,7 +27,10 @@ from app.work.domain.issue import GITHUB_CUT, MAX_BODY, MAX_TITLE, Issue, IssueS
         ("  https://github.com/o/r.git\n", "o/r"),
         ("https://gitlab.com/o/r.git", None),
         ("https://github.com.evil.com/o/r", None),
-        ("https://user:token@github.com/o/r.git", None),  # we don't read (or keep) remotes with credentials
+        ("https://user:token@github.com/o/r.git", "o/r"),  # credentials are skipped: only owner/name is read
+        ("https://ghp_abc123@github.com/D-Slave/Shop.git", "d-slave/shop"),
+        ("https://x@evil.com@github.com/o/r", None),
+        ("https://github.com@evil.com/o/r", None),
         ("https://github.com/o", None),
         ("https://github.com/o/r/issues", None),
         ("https://github.com/../r", None),
