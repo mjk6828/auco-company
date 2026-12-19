@@ -40,7 +40,7 @@ export function WorkflowBoard({
   onRunChanged: (run: WorkflowRun) => void;
   onClose: () => void;
 }) {
-  const { schedules } = useSchedules(officeId);
+  const { schedules, error: scheduleError } = useSchedules(officeId);
   const [started, setStarted] = useState<WorkflowRun | null>(null);
   const asking = runs.filter(needsOwner).slice(0, MAX_ASKING);
 
@@ -59,6 +59,7 @@ export function WorkflowBoard({
 
       <div className="flex-1 space-y-3 overflow-y-auto border-t-2 border-line p-4">
         {error && <p className="text-sm text-[#d14b4b]">{error}</p>}
+        {scheduleError && <p className="text-sm text-[#d14b4b]">⏰ 예약을 불러오지 못했어요: {scheduleError}</p>}
         {started && (
           <p className="rounded-2xl bg-[#e3f1ff] px-3 py-2 text-sm" role="status">
             ▶ ‘{started.title}’을(를) 실행했어요.{" "}
@@ -186,7 +187,7 @@ function WorkflowCard({
             {last.schedule_id !== null && " ⏰"}
           </Link>
         ) : (
-          <span className="rounded-full bg-cream px-2 py-0.5 text-ink-soft">아직 실행 안 함</span>
+          <span className="rounded-full bg-cream px-2 py-0.5 text-ink-soft" title="최근 실행 20개 안에 없어요">최근 실행 없음</span>
         )}
         <span className="text-ink-soft">
           ⏰{" "}
