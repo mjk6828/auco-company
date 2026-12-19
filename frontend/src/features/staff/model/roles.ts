@@ -5,6 +5,14 @@ export const MAX_ROLE_NAME = 20; // backend role_card.MAX_ROLE_NAME
 export const MAX_ROLE_CARDS = 30; // backend MAX_ROLE_CARDS
 export const MAX_ROLE_TEXT = 4000; // persona and routine (backend MAX_PERSONA, MAX_CARD_ROUTINE)
 export const MAX_ABOUT = 200; // ✨ "어떤 일을 하나요?" (backend role_draft.MAX_ABOUT)
+export const MAX_EMOJI = 8; // code points, like the backend (one family emoji is 7)
+
+/** What is wrong with a card emoji, or null. Counted in code points: UTF-16 `maxLength` would cut emoji in half. */
+export function emojiProblem(emoji: string): string | null {
+  const e = emoji.trim();
+  if (/\s/.test(e)) return "이모지에는 공백을 넣을 수 없어요.";
+  return [...e].length > MAX_EMOJI ? `이모지는 ${MAX_EMOJI}글자까지예요.` : null;
+}
 
 const key = (name: string) => name.trim().normalize("NFC").toLowerCase();
 
@@ -110,9 +118,9 @@ export function formAsCard(
 
 export const EMPTY_CARD: RoleCardInput = { name: "", emoji: "", persona: "", routine: "", skills: [] };
 
-/** ✨ Would the draft replace text that is already there? Then ask first. */
-export function draftOverwrites(card: Pick<RoleCardInput, "persona" | "routine">): boolean {
-  return card.persona.trim() !== "" || card.routine.trim() !== "";
+/** ✨ Would the draft replace something already chosen or written (texts, emoji, skills)? Then ask first. */
+export function draftOverwrites(card: Pick<RoleCardInput, "persona" | "routine" | "emoji" | "skills">): boolean {
+  return card.persona.trim() !== "" || card.routine.trim() !== "" || card.emoji.trim() !== "" || card.skills.length > 0;
 }
 
 /** Put a draft into the card form (the name stays: the owner typed it). */

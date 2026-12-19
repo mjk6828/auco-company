@@ -6,6 +6,7 @@ import {
   copyName,
   copyOf,
   draftOverwrites,
+  emojiProblem,
   formAsCard,
   mergeRoleSnapshot,
   removeRole,
@@ -107,8 +108,11 @@ describe("formAsCard", () => {
 
 describe("drafts", () => {
   it("asks before replacing written text, and keeps the typed name", () => {
-    expect(draftOverwrites({ persona: " ", routine: "" })).toBe(false);
-    expect(draftOverwrites({ persona: "", routine: "점검" })).toBe(true);
+    const empty = { persona: " ", routine: "", emoji: "", skills: [] };
+    expect(draftOverwrites(empty)).toBe(false);
+    expect(draftOverwrites({ ...empty, routine: "점검" })).toBe(true);
+    expect(draftOverwrites({ ...empty, emoji: "📣" })).toBe(true);
+    expect(draftOverwrites({ ...empty, skills: [1] })).toBe(true);
     const form = { name: "마케터", emoji: "", persona: "", routine: "", skills: [1] };
     expect(applyDraft(form, { emoji: "📣", persona: "p", routine: "r", skills: [3] })).toEqual({
       name: "마케터",
@@ -117,5 +121,14 @@ describe("drafts", () => {
       routine: "r",
       skills: [3],
     });
+  });
+});
+
+describe("emojiProblem", () => {
+  it("counts code points like the server", () => {
+    expect(emojiProblem("👨‍👩‍👧‍👦")).toBeNull(); // 7 code points, 11 UTF-16 units
+    expect(emojiProblem("")).toBeNull();
+    expect(emojiProblem("📣 📣")).toMatch("공백");
+    expect(emojiProblem("123456789")).toMatch("8글자");
   });
 });

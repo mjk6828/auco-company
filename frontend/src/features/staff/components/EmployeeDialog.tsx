@@ -6,7 +6,7 @@ import { Modal } from "@/shared/ui";
 import { staffApi } from "../api";
 import { useRoles } from "../hooks/useRoles";
 import { HAIR_STYLES, HAIRS, MODELS, PERMISSIONS, SHIRTS, SKINS, randomLook } from "../model/presets";
-import { EMPTY_CARD, cardInput, copyOf, findRole, formAsCard, switchRole } from "../model/roles";
+import { EMPTY_CARD, MAX_ROLE_CARDS, cardInput, copyOf, findRole, formAsCard, switchRole } from "../model/roles";
 import type { Employee, PermissionMode, RoleCard, RoleCardInput } from "../types";
 import { Avatar } from "./Avatar";
 import { RoleCardDialog } from "./RoleCardDialog";
@@ -123,7 +123,10 @@ function EmployeeForm({
   const [original] = useState(() => (employee ? { role: employee.role, role_emoji: employee.role_emoji } : null));
   const originalGone = original !== null && !findRole(roles, original.role);
   // 📇 the role card dialog: a new card, an edit, a copy of a built-in role, or this form saved as a card
-  const [editing, setEditing] = useState<{ card: RoleCard | null; initial: RoleCardInput } | null>(null);
+  // `follow`: switch this form to the saved card (not for "＋ 새 직무" while editing an existing employee)
+  const [editing, setEditing] = useState<{ card: RoleCard | null; initial: RoleCardInput; follow: boolean } | null>(null);
+  const full = roles.filter((r) => !r.builtin).length >= MAX_ROLE_CARDS;
+  const usableSkillIds = skillIds.filter((id) => library?.some((s) => s.id === id && s.status === "active"));
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -167,11 +170,17 @@ function EmployeeForm({
           onSaved={(r) => {
             onRoleSaved(r);
             setEditing(null);
-            pickRole(r);
+            if (editing.follow) pickRole(r);
           }}
           onRemoved={(id) => {
+            const gone = roles.find((r) => r.id === id);
             onRoleRemoved(id);
             setEditing(null);
+            // the form must not keep a role that no longer exists (unless it is this employee's own, shown as a chip)
+            if (gone && form.role === gone.name && !(original && original.role === gone.name)) {
+              if (original) setForm((f) => ({ ...f, ...original }));
+              else pickRole(roles.find((r) => r.builtin) ?? roles[0]);
+            }
           }}
         />
       )}
@@ -246,16 +255,22 @@ function EmployeeForm({
               )}
             </div>
             <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs">
-              <button type="button" className="text-brand hover:underline" onClick={() => setEditing({ card: null, initial: EMPTY_CARD })}>
+              <button
+                type="button"
+                className="text-brand hover:underline disabled:text-ink-soft disabled:no-underline"
+                disabled={full}
+                title={full ? `직무는 ${MAX_ROLE_CARDS}개까지 만들 수 있어요. 안 쓰는 직무를 지워 주세요.` : undefined}
+                onClick={() => setEditing({ card: null, initial: EMPTY_CARD, follow: !employee })}
+              >
                 ＋ 새 직무
               </button>
               {current && !current.builtin && (
-                <button type="button" className="text-brand hover:underline" onClick={() => setEditing({ card: current, initial: cardInput(current) })}>
+                <button type="button" className="text-brand hover:underline" onClick={() => setEditing({ card: current, initial: cardInput(current), follow: true })}>
                   ✏️ {current.name} 직무 고치기
                 </button>
               )}
               {current?.builtin && (
-                <button type="button" className="text-brand hover:underline" onClick={() => setEditing({ card: null, initial: copyOf(current, roles) })}>
+                <button type="button" className="text-brand hover:underline" disabled={full} onClick={() => setEditing({ card: null, initial: copyOf(current, roles), follow: true })}>
                   📋 {current.name} 복제해서 고치기
                 </button>
               )}
@@ -263,7 +278,7 @@ function EmployeeForm({
                 type="button"
                 className="text-brand hover:underline"
                 title="지금 적힌 업무 스타일·기본 업무·스킬로 직무를 만들거나 고쳐요"
-                onClick={() => setEditing(formAsCard(form, skillIds, roles))}
+                onClick={() => setEditing({ ...formAsCard(form, usableSkillIds, roles), follow: true })}
               >
                 📇 지금 내용으로 직무 저장
               </button>
