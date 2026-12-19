@@ -100,6 +100,7 @@ class Described:
 
 
 FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
+READ_TOOLS = ("Read", "Glob", "Grep", "NotebookRead", "LS")
 RUN_PLAIN = "컴퓨터에서 명령을 실행하려고 해요. 개발을 잘 모르겠다면 거절해도 괜찮아요."
 RISKY_PLAIN = "⚠️ 파일을 지우거나 인터넷에서 받는 것처럼 조심해야 하는 명령이에요. "
 
@@ -154,6 +155,11 @@ def plain(tool: str, tool_input: dict[str, Any], workdir: Optional[str] = None) 
         path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
         name = PurePath(path).name if path else ""
         line = f"{_name(name, 80)} 파일을 만들거나 고치려고 해요." if name else "파일을 만들거나 고치려고 해요."
+        return line if not path or _inside(path, workdir) else line + OUTSIDE_PLAIN
+    if tool in READ_TOOLS:
+        path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or tool_input.get("path") or "")
+        name = PurePath(path).name if path else ""
+        line = f"{_name(name, 80)}을(를) 읽으려고 해요." if name else "파일을 찾거나 읽으려고 해요."
         return line if not path or _inside(path, workdir) else line + OUTSIDE_PLAIN
     if tool == "Bash":
         command = str(tool_input.get("command", ""))

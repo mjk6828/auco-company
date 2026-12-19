@@ -247,3 +247,10 @@ def test_a_file_outside_the_office_folder_is_flagged():
 def test_hidden_direction_marks_in_agent_names_are_dropped():
     line = plain("Write", {"file_path": "invoice\u202egnp.exe"}, None)
     assert "\u202e" not in line and "invoice gnp.exe" in line
+
+
+def test_reading_is_said_plainly_and_flagged_outside_the_office():
+    assert plain("Read", {"file_path": "/w/team/a.md"}, "/w/team") == "a.md을(를) 읽으려고 해요."
+    assert plain("Read", {"file_path": "/w/team-x/a.md"}, "/w/team").endswith(OUTSIDE_PLAIN)
+    assert plain("Grep", {"pattern": "x", "path": "/etc"}, "/w/team").endswith(OUTSIDE_PLAIN)
+    assert plain("Glob", {"pattern": "*.py"}, "/w/team") == "파일을 찾거나 읽으려고 해요."
