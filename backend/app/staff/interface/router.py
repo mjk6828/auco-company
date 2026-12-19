@@ -17,6 +17,7 @@ from ..application.use_cases import (
     ProfilePatch,
     UpdateEmployee,
 )
+from ..domain.access import ACCESS
 
 
 class EmployeeIn(BaseModel):
@@ -32,6 +33,7 @@ class EmployeeIn(BaseModel):
     routine: str = ""
     skills: list[int] = Field(default=[], max_length=50)
     role_emoji: str = Field(default="", max_length=64)
+    access: str = Field(default="", max_length=20)  # 📋 권한 묶음 (research / write / develop)
 
 
 class LeadIn(BaseModel):
@@ -84,6 +86,20 @@ def build_router(
     appoint_lead: AppointLead,
 ) -> APIRouter:
     r = APIRouter(prefix="/api", tags=["staff"])
+
+    @r.get("/access")
+    def access_kits() -> list[dict[str, Any]]:
+        """📋 권한 묶음 the hire form offers."""
+        return [
+            {
+                "key": a.key,
+                "label": a.label,
+                "about": a.about,
+                "permission_mode": a.permission_mode.value,
+                "allowed_tools": list(a.allowed_tools),
+            }
+            for a in ACCESS.values()
+        ]
 
     @r.get("/offices/{office_id}/employees")
     def list_(office_id: int) -> list[dict[str, Any]]:

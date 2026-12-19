@@ -190,3 +190,19 @@ def test_office_icon_and_memo_are_checked(api):
         "POST", "/api/offices", 201, json={"name": "영상팀", "workdir": str(api.workdir), "icon": "📺", "brief": "짧게"}
     )
     assert (made["icon"], made["brief"]) == ("📺", "짧게")
+
+
+def test_hiring_with_an_access_kit_sets_the_mode_and_allow_list_and_the_agent_gets_them(api):
+    kits = api.call("GET", "/api/access")
+    assert [k["key"] for k in kits] == ["research", "write", "develop"]
+    assert all(k["permission_mode"] != "bypassPermissions" for k in kits)
+    o = api.office()
+    writer = api.hire(o["id"], "몽글", access="write", permission_mode="bypassPermissions")  # the kit wins
+    assert (writer["permission_mode"], writer["allowed_tools"]) == ("acceptEdits", ["WebSearch"])
+    t = api.order(writer["id"])
+    api.wait_status(writer["id"], t["id"], "done")
+    req = api.runner.requests[-1]
+    assert (req.permission_mode, list(req.allowed_tools)) == ("acceptEdits", ["WebSearch"])
+    dev = api.hire(o["id"], "토리", access="develop")
+    assert (dev["permission_mode"], dev["allowed_tools"]) == ("default", [])
+    api.call("POST", f"/api/offices/{o['id']}/employees", 400, json={"name": "x", "role": "y", "access": "admin"})

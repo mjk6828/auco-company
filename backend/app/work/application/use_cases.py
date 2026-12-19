@@ -492,6 +492,7 @@ class ApprovalView:
     created_at: Optional[str]
     expires_at: Optional[str]
     decided_at: Optional[str]
+    plain: str = ""  # 📋 쉬운 말: shown first, the technical summary goes under "자세히"
 
 
 def approval_view(a: ApprovalRequest) -> ApprovalView:
@@ -509,6 +510,7 @@ def approval_view(a: ApprovalRequest) -> ApprovalView:
         created_at=iso(a.created_at),
         expires_at=iso(a.expires_at),
         decided_at=iso(a.decided_at),
+        plain=a.plain,
     )
 
 

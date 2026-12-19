@@ -5,6 +5,7 @@ from typing import Optional
 
 from ...shared.domain import NotFound, iso
 from ...shared.events import EventBus
+from ..domain.access import access
 from ..domain.employee import AvatarLook, Employee, PermissionMode, Status
 from ..domain.events import EmployeeChanged, EmployeeRemoved
 from ..domain.ports import EmployeeRepository, OfficeDirectory, SkillLibrary
@@ -75,6 +76,7 @@ class Profile:
     routine: str = ""
     skills: tuple[int, ...] = ()
     role_emoji: str = ""
+    access: str = ""  # 📋 권한 묶음: when given, it sets the permission mode and the allow list
 
 
 @dataclass(frozen=True)
@@ -110,6 +112,7 @@ class HireEmployee:
         if not self.offices.exists(office_id):
             raise NotFound("사무실을 찾을 수 없어요.")
         taken = {e.desk for e in self.repo.list_by_office(office_id)}
+        kit = access(p.access) if p.access else None
         emp = Employee.hire(
             office_id,
             taken,
@@ -117,11 +120,14 @@ class HireEmployee:
             role=p.role,
             persona=p.persona,
             model=p.model,
-            permission_mode=PermissionMode.parse(p.permission_mode),
+            permission_mode=kit.permission_mode if kit else PermissionMode.parse(p.permission_mode),
             look=AvatarLook(p.skin, p.hair, p.hair_style, p.shirt),
             routine=p.routine,
             emoji=p.role_emoji,
         )
+        if kit:
+            for rule in kit.allowed_tools:
+                emp.allow_tool(rule)
         if p.skills:
             emp.set_skills(list(p.skills), self.skills.usable(list(p.skills)))
         self.repo.add(emp)

@@ -10,6 +10,7 @@ from app.work.domain.approval import (
     describe,
     fingerprint,
     is_risky,
+    plain,
 )
 
 
@@ -185,3 +186,30 @@ def test_seconds_left_reads_stored_times_as_utc_and_stops_at_zero():
     stored = replace(a, expires_at=a.expires_at.replace(tzinfo=None))  # how SQLite gives it back
     assert stored.seconds_left(now) == a.seconds_left(now)
     assert a.seconds_left(datetime(2999, 1, 1, tzinfo=UTC)) == 0.0
+
+
+# ---------- 📋 쉬운 말 ----------
+
+
+@pytest.mark.parametrize(
+    ("tool", "tool_input", "expected"),
+    [
+        ("WebSearch", {"query": "초보 캠핑 장비"}, '인터넷에서 "초보 캠핑 장비"을(를) 검색하려고 해요.'),
+        ("WebFetch", {"url": "https://Blog.Naver.com/a?b=1"}, "blog.naver.com 사이트의 글을 읽으려고 해요."),
+        ("WebFetch", {"url": "nonsense"}, "인터넷의 어떤 글을 읽으려고 해요."),
+        ("Write", {"file_path": "/w/out/대본.md", "content": "x"}, "대본.md 파일을 만들거나 고치려고 해요."),
+        ("Edit", {}, "파일을 만들거나 고치려고 해요."),
+        ("Bash", {"command": "npm test"}, "컴퓨터에서 명령을 실행하려고 해요. 개발을 잘 모르겠다면 거절해도 괜찮아요."),
+        ("mcp__x__y", {}, "mcp__x__y 도구를 쓰려고 해요."),
+    ],
+)
+def test_every_request_gets_a_plain_line(tool, tool_input, expected):
+    assert plain(tool, tool_input) == expected
+    assert describe(tool, tool_input).plain == expected
+
+
+def test_a_risky_command_is_flagged_and_agent_text_stays_one_short_line():
+    assert plain("Bash", {"command": "rm -rf out"}).startswith("⚠️")
+    line = plain("WebSearch", {"query": 'a"b\n' + "가" * 200})
+    assert "\n" not in line and "\"a'b" in line and len(line) < 100
+    assert ask("WebSearch", {"query": "x"}).plain == '인터넷에서 "x"을(를) 검색하려고 해요.'

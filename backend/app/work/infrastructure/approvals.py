@@ -29,6 +29,7 @@ class ApprovalRow(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
     expires_at: datetime
     decided_at: Optional[datetime] = None
+    plain: str = Field(default="", sa_column_kwargs={"server_default": ""})
 
 
 def _domain(r: ApprovalRow) -> ApprovalRequest:
@@ -42,6 +43,7 @@ def _domain(r: ApprovalRow) -> ApprovalRequest:
         detail=r.detail,
         rule=r.rule,
         fingerprint=r.fingerprint,
+        plain=r.plain or "",
         status=ApprovalStatus(r.status),
         created_at=r.created_at,
         expires_at=r.expires_at,
@@ -68,6 +70,7 @@ class SqlApprovalRepository:
                 detail=a.detail,
                 rule=a.rule,
                 fingerprint=a.fingerprint,
+                plain=a.plain,
                 status=a.status.value,
                 created_at=a.created_at,
                 expires_at=a.expires_at,

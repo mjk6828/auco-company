@@ -32,7 +32,7 @@ TABLES = {
     "workflow_schedule",
     "alembic_version",
 }
-HEAD = "0016"
+HEAD = "0017"
 
 
 def head(db: Database) -> str:

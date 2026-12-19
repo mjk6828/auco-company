@@ -46,6 +46,7 @@ def test_owner_allows_and_the_agent_hears_yes(api: Api):
     answer = ask(api, task["id"])
     [a] = wait_pending(api, office["id"])
     assert a["summary"] == "Bash: npm test" and a["can_remember"] and a["employee_id"] == emp["id"]
+    assert a["plain"].startswith("컴퓨터에서 명령을 실행하려고 해요")
     assert not answer.done()
 
     decided = api.call("POST", f"/api/approvals/{a['id']}/decision", json={"allow": True})
