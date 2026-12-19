@@ -6,12 +6,22 @@ import type { Employee } from "@/features/staff";
 import { useRuns } from "../hooks/useRuns";
 import { useSchedules } from "../hooks/useSchedules";
 import { useWorkflows } from "../hooks/useWorkflows";
+import { pictureOf } from "../model/aiDraft";
 import { RUN_STATUS } from "../model/run";
 import { schedulesOf } from "../model/schedule";
+import type { WorkflowDraft } from "../types";
+import { DraftDialog } from "./DraftDialog";
 import { RunView } from "./RunView";
 import { WorkflowEditor } from "./WorkflowEditor";
 
-type View = { kind: "workflow"; id: number; schedules?: boolean } | { kind: "new" } | { kind: "run"; id: number } | null;
+type View =
+  | { kind: "workflow"; id: number; schedules?: boolean }
+  // `start`: a ✨ AI draft to begin from (each draft opens a fresh editor: `n`)
+  | { kind: "new"; start?: WorkflowDraft; advice?: string; n?: number }
+  | { kind: "run"; id: number }
+  | null;
+
+let drafts = 0;
 
 /** Where the screen opens: `?w=<id>` a workflow (`&schedule=1` with its ⏰ window), `?run=<id>` a run. */
 function viewFrom(params: URLSearchParams): View {
@@ -40,6 +50,7 @@ export function WorkflowStudio({
   // the open editor has unsaved changes: leaving it asks first
   const dirty = useRef(false);
   const [leaving, setLeaving] = useState<View | undefined>(undefined);
+  const [drawing, setDrawing] = useState(false);
   const markDirty = (d: boolean) => {
     dirty.current = d;
   };
@@ -60,6 +71,14 @@ export function WorkflowStudio({
       <aside className="card flex min-h-0 flex-col gap-3 overflow-y-auto p-3">
         <button type="button" className="btn btn-primary" onClick={() => go({ kind: "new" })}>
           ＋ 새 워크플로우
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={() => setDrawing(true)}
+          title="하고 싶은 일을 한 줄로 적으면 지금 직원들로 초안을 그려요"
+        >
+          ✨ AI로 그리기
         </button>
         <h2 className="px-1 font-display text-sm text-ink-soft">저장한 워크플로우</h2>
         {error && <p className="text-sm text-[#d14b4b]">{error}</p>}
@@ -125,9 +144,11 @@ export function WorkflowStudio({
         )}
         {shown?.kind === "new" && (
           <WorkflowEditor
-            key="new"
+            key={`new-${shown.n ?? 0}`}
             officeId={officeId}
             workflow={null}
+            initial={shown.start}
+            advice={shown.advice}
             employees={employees}
             onDirty={markDirty}
             onSaved={(w) => {
@@ -182,6 +203,17 @@ export function WorkflowStudio({
           </div>
         )}
       </section>
+      {drawing && (
+        <DraftDialog
+          officeId={officeId}
+          employees={employees.length}
+          onClose={() => setDrawing(false)}
+          onDrawn={(d) => {
+            setDrawing(false);
+            go({ kind: "new", start: pictureOf(d), advice: d.advice, n: ++drafts });
+          }}
+        />
+      )}
     </div>
   );
 }

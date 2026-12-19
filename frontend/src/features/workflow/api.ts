@@ -1,8 +1,11 @@
 import { json, req } from "@/shared/api";
-import type { RunDetail, Schedule, ScheduleDraft, Workflow, WorkflowDraft, WorkflowRun } from "./types";
+import type { AiWorkflowDraft, RunDetail, Schedule, ScheduleDraft, Workflow, WorkflowDraft, WorkflowRun } from "./types";
 
 export const workflowApi = {
   list: (officeId: number) => req<Workflow[]>(`/api/offices/${officeId}/workflows`),
+  /** ✨ AI로 그리기. Aborting the signal stops the claude run on the server too. Nothing is saved. */
+  draft: (officeId: number, goal: string, signal?: AbortSignal) =>
+    req<AiWorkflowDraft>(`/api/offices/${officeId}/workflows/draft`, { method: "POST", body: json({ goal }), signal }),
   create: (officeId: number, draft: WorkflowDraft) =>
     req<Workflow>(`/api/offices/${officeId}/workflows`, { method: "POST", body: json(draft) }),
   /** 💾 저장: refused (409) if it changed since `version`. */

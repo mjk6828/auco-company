@@ -41,6 +41,8 @@ export function WorkflowEditor({
   onScheduleRemoved,
   onOpenRun,
   showSchedules = false,
+  initial,
+  advice = "",
 }: {
   officeId: number;
   /** null: a new one. */
@@ -58,6 +60,10 @@ export function WorkflowEditor({
   onOpenRun?: (runId: number) => void;
   /** Open the ⏰ window right away (came here from the office's board). */
   showSchedules?: boolean;
+  /** A new workflow's starting picture: a ✨ AI draft (unsaved; the owner reads and changes it, then saves). */
+  initial?: WorkflowDraft;
+  /** The draft's advice (agent output: text only). */
+  advice?: string;
 }) {
   // what is on screen: the saved picture, or the owner's changes on top of it
   const [edits, setEdits] = useState<Edits | null>(null);
@@ -70,7 +76,7 @@ export function WorkflowEditor({
   const sending = useRef(false);
 
   const latest = useRef<Edits | null>(null); // the newest edits, set in event handlers (read after awaits)
-  const draft = edits?.draft ?? (workflow ? draftOf(workflow) : emptyDraft());
+  const draft = edits?.draft ?? (workflow ? draftOf(workflow) : (initial ?? emptyDraft()));
   const dirty = edits !== null || workflow === null;
   const stale = workflow !== null && edits !== null && edits.base !== workflow.version;
   const memberIds = employees.map((e) => e.id);
@@ -149,6 +155,12 @@ export function WorkflowEditor({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
+      {initial && workflow === null && (
+        <div className="rounded-2xl border-2 border-dashed border-[#c9b8ff] bg-[#f6f2ff] px-3 py-2 text-sm" role="note">
+          <p>✨ AI 초안이에요. 노드마다 지시를 읽어 보고 고친 뒤 💾 저장해 주세요. 저장하기 전에는 아무것도 실행되지 않아요.</p>
+          {advice && <p className="mt-1 text-ink-soft">💡 {advice}</p>}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <input
           className="input min-w-[220px] flex-1 font-display text-lg"
