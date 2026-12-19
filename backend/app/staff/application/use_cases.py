@@ -5,7 +5,7 @@ from typing import Optional
 
 from ...shared.domain import NotFound, iso
 from ...shared.events import EventBus
-from ..domain.access import access
+from ..domain.access import ACCESS, Access, access
 from ..domain.employee import AvatarLook, Employee, PermissionMode, Status
 from ..domain.events import EmployeeChanged, EmployeeRemoved
 from ..domain.ports import EmployeeRepository, OfficeDirectory, SkillLibrary
@@ -309,3 +309,10 @@ class ResetStaffAfterRestart:
             if e.status is not Status.IDLE:
                 e.reset_after_restart()
                 self.repo.save(e)
+
+
+class ListAccess:
+    """📋 권한 묶음 the hire form (and a kit's preview) offers."""
+
+    def __call__(self) -> list[Access]:
+        return list(ACCESS.values())

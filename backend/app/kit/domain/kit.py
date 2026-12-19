@@ -1,0 +1,195 @@
+"""🎁 꾸러미: an example of one kind of work — an office (icon, name, goal, 일 메모), the employees it needs and its
+📋 recipes — that the owner copies and then changes. Not a category list: after it is made it is an ordinary office.
+
+A kit is a JSON file that ships with the app. Reading it checks its shape here; making it goes through the office,
+staff and work use cases, which check everything again. Docs: docs/specs/2026-12-20-my-work.md
+Pure Python."""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Optional
+
+from ...shared.domain import Invalid
+
+MAX_ROLES = 6
+MAX_RECIPES = 5
+MAX_FOLDER_NAME = 40
+MODELS = ("haiku", "sonnet", "opus")
+_ID = re.compile(r"[a-z0-9-]{1,40}")
+_KEY = re.compile(r"[a-z0-9]{1,20}")
+_NOT_IN_FOLDER_NAMES = re.compile(r'[\\/:*?"<>|]')
+
+
+@dataclass(frozen=True)
+class KitRole:
+    key: str  # what the recipe nodes point at
+    name: str  # the employee's name
+    role: str
+    emoji: str
+    persona: str
+    model: str
+    access: str  # 📋 권한 묶음
+    look: tuple[str, str, int, str]  # skin, hair, hair style, shirt
+
+
+@dataclass(frozen=True)
+class KitNode:
+    id: str
+    role: str  # a KitRole.key
+    prompt: str
+    confirm: bool
+    x: int
+    y: int
+
+
+@dataclass(frozen=True)
+class KitRecipe:
+    title: str
+    about: str
+    fields: dict[str, tuple[str, str]]  # blank → (hint, example)
+    nodes: tuple[KitNode, ...]
+    edges: tuple[tuple[str, str], ...]
+    deliverable: Optional[str]
+
+
+@dataclass(frozen=True)
+class Kit:
+    id: str
+    icon: str
+    name: str
+    goal: str
+    brief: str
+    theme: str
+    own_folder: bool  # True: the owner picks the folder (a project they already have), no folder is made
+    roles: tuple[KitRole, ...]
+    recipes: tuple[KitRecipe, ...]
+
+
+def _str(d: dict[str, Any], key: str, default: Optional[str] = None) -> str:
+    value = d.get(key, default)
+    if not isinstance(value, str):
+        raise Invalid(f"꾸러미의 {key}가 글자가 아니에요.")
+    return value
+
+
+def _list(d: dict[str, Any], key: str) -> list[Any]:
+    value = d.get(key, [])
+    if not isinstance(value, list):
+        raise Invalid(f"꾸러미의 {key}가 목록이 아니에요.")
+    return value
+
+
+def _role(d: Any) -> KitRole:
+    if not isinstance(d, dict):
+        raise Invalid("꾸러미의 직원 모양이 이상해요.")
+    key = _str(d, "key")
+    if not _KEY.fullmatch(key):
+        raise Invalid("꾸러미의 직원 key가 올바르지 않아요.")
+    model = _str(d, "model", "sonnet")
+    if model not in MODELS:
+        raise Invalid(f"꾸러미의 모델은 {', '.join(MODELS)} 중 하나예요.")
+    look = d.get("look", {})
+    if not isinstance(look, dict):
+        raise Invalid("꾸러미의 직원 모습이 이상해요.")
+    return KitRole(
+        key=key,
+        name=_str(d, "name"),
+        role=_str(d, "role"),
+        emoji=_str(d, "emoji", ""),
+        persona=_str(d, "persona", ""),
+        model=model,
+        access=_str(d, "access"),
+        look=(
+            _str(look, "skin", "#FFD9B8"),
+            _str(look, "hair", "#5B3A29"),
+            int(look.get("hair_style", 0)),
+            _str(look, "shirt", "#7CC6FE"),
+        ),
+    )
+
+
+def _recipe(d: Any, roles: set[str]) -> KitRecipe:
+    if not isinstance(d, dict):
+        raise Invalid("꾸러미의 레시피 모양이 이상해요.")
+    nodes = []
+    for n in _list(d, "nodes"):
+        if not isinstance(n, dict):
+            raise Invalid("꾸러미의 노드 모양이 이상해요.")
+        role = _str(n, "role")
+        if role not in roles:
+            raise Invalid(f"꾸러미의 노드가 없는 직원({role})을 가리켜요.")
+        nodes.append(
+            KitNode(
+                _str(n, "id"),
+                role,
+                _str(n, "prompt"),
+                bool(n.get("confirm", False)),
+                int(n.get("x", 0)),
+                int(n.get("y", 0)),
+            )
+        )
+    edges = []
+    for e in _list(d, "edges"):
+        if not isinstance(e, dict):
+            raise Invalid("꾸러미의 화살표 모양이 이상해요.")
+        edges.append((_str(e, "source"), _str(e, "target")))
+    raw_fields = d.get("fields", {})
+    if not isinstance(raw_fields, dict) or not all(isinstance(v, dict) for v in raw_fields.values()):
+        raise Invalid("꾸러미의 채울 칸 안내 모양이 이상해요.")
+    fields = {str(k): (_str(v, "hint", ""), _str(v, "example", "")) for k, v in raw_fields.items()}
+    deliverable = d.get("deliverable")
+    if deliverable is not None and deliverable not in {n.id for n in nodes}:
+        raise Invalid("꾸러미의 결과물 노드가 없어요.")
+    return KitRecipe(_str(d, "title"), _str(d, "about", ""), fields, tuple(nodes), tuple(edges), deliverable)
+
+
+def read_kit(d: Any) -> Kit:
+    """A kit file's content, checked for shape (not trusted to be right: the use cases check it again)."""
+    if not isinstance(d, dict):
+        raise Invalid("꾸러미 파일 모양이 이상해요.")
+    kit_id = _str(d, "id")
+    if not _ID.fullmatch(kit_id):
+        raise Invalid("꾸러미 id가 올바르지 않아요.")
+    roles = tuple(_role(r) for r in _list(d, "roles"))
+    keys = [r.key for r in roles]
+    if not 1 <= len(roles) <= MAX_ROLES or len(set(keys)) != len(keys):
+        raise Invalid(f"꾸러미의 직원은 1~{MAX_ROLES}명, key는 서로 달라야 해요.")
+    recipes = tuple(_recipe(r, set(keys)) for r in _list(d, "recipes"))
+    if not 1 <= len(recipes) <= MAX_RECIPES:
+        raise Invalid(f"꾸러미의 레시피는 1~{MAX_RECIPES}개예요.")
+    return Kit(
+        id=kit_id,
+        icon=_str(d, "icon", "🏠"),
+        name=_str(d, "name"),
+        goal=_str(d, "goal", ""),
+        brief=_str(d, "brief", ""),
+        theme=_str(d, "theme", "mint"),
+        own_folder=bool(d.get("own_folder", False)),
+        roles=roles,
+        recipes=recipes,
+    )
+
+
+# ---------- the folder a kit's office works in ----------
+
+
+def folder_name(name: str) -> str:
+    """An office name as a folder name: no path or forbidden characters, no hidden-file dot, short."""
+    kept = "".join(c for c in name if unicodedata.category(c) not in ("Cc", "Cf"))
+    text = " ".join(_NOT_IN_FOLDER_NAMES.sub("-", kept).split()).lstrip(". ").rstrip(". ")
+    return text[:MAX_FOLDER_NAME].rstrip(". ") or "내 일"
+
+
+def pick_folder(root: Path, name: str, used: set[str], free: Callable[[Path], bool]) -> Path:
+    """`root/<name>`, or `<name>-2`, `-3`… : the first that no office uses and that is new or an empty folder."""
+    base = folder_name(name)
+    for i in range(1, 100):
+        path = root / (base if i == 1 else f"{base}-{i}")
+        if str(path) not in used and free(path):
+            return path
+    raise Invalid("쓸 수 있는 폴더 이름을 찾지 못했어요. 이름을 바꿔 주세요.")

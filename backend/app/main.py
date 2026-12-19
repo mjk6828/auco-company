@@ -12,6 +12,10 @@ from typing import Optional
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from .kit.application import use_cases as kit_cases
+from .kit.infrastructure.adapters import OfficesAdapter, RecipesAdapter, StaffAdapter
+from .kit.infrastructure.catalog import FileKitCatalog
+from .kit.interface.router import build_router as kit_router
 from .migrate import upgrade_db
 from .office.application import use_cases as office
 from .office.domain.events import DivisionRemoved, OfficeClosed
@@ -369,6 +373,16 @@ def create_app(
     )
     app.include_router(staff_router(hire, update_employee, fire, list_employees, appoint_lead))
     app.include_router(build_roles_router(list_roles, create_role, update_role, delete_role, draft_role))
+    # ---------- 🎁 kit ----------
+    kit_root = settings.work_root or settings.data_dir / "offices"
+    kit_offices = OfficesAdapter(open_office, list_offices, close_office)
+    kit_catalog, kit_staff = FileKitCatalog(), StaffAdapter(hire, staff.ListAccess())
+    app.include_router(
+        kit_router(
+            kit_cases.ListKits(kit_catalog, kit_offices, kit_staff, kit_root),
+            kit_cases.InstallKit(kit_catalog, kit_offices, kit_staff, RecipesAdapter(create_workflow), kit_root),
+        )
+    )
     app.include_router(
         work_router(
             assign,

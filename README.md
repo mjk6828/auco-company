@@ -21,7 +21,7 @@ auco-company/
 ├─ frontend/   Next.js 16 + TypeScript + Tailwind v4, 기능 단위 폴더
 │              (office 로비·본부, office-floor 사무실 맵, staff 직원·직무, work 업무·보고,
 │               issues 이슈·회의, divisions 본부 이슈, workflow, skill)
-├─ backend/    Python + FastAPI + SQLite/Alembic, DDD 컨텍스트 office·staff·work·skill
+├─ backend/    Python + FastAPI + SQLite/Alembic, DDD 컨텍스트 office·staff·work·skill·kit
 │              (claude CLI 실행, 대기열, 승인 MCP, WebSocket)
 └─ docs/specs/ 기능별 설계 문서
 ```
@@ -192,5 +192,6 @@ claude 호출 수는 회의(2 + 참석자 × 바퀴) + 계획 업무 수 + 보�
 | `AUTOCO_CLAUDE_HOME` | `~/.claude` | 🧰 스킬 보관함이 "이 컴퓨터의 스킬"을 찾는 곳(읽기만 함) |
 | `AUTOCO_DRAFT_MODEL` | `sonnet` | 📇 직무 카드의 ✨ AI로 채우기와 🧩 ✨ AI로 그리기에 쓰는 모델 |
 | `AUTOCO_GH_BIN` | `gh` | 🐙 GitHub 이슈 가져오기에 쓰는 GitHub CLI 경로 |
+| `AUTOCO_WORK_ROOT` | `~/auco-company` | 🎁 꾸러미로 만든 사무실의 새 폴더가 생기는 곳 |
 | `AUTOCO_APPROVAL_WAIT_S` | `7200` | 🙋 승인 요청이 사장을 기다리는 시간(초, 60~86400). 지나면 거절로 끝나요 |
 | `AUTOCO_MCP_URL` | `http://127.0.0.1:8000/mcp` | 직원 claude가 승인을 물으러 오는 이 백엔드의 주소. `make dev`는 `BACKEND_PORT`에 맞춰 자동으로 넣는다. uvicorn을 직접 띄우면 포트에 맞게 바꾼다 |

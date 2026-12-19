@@ -12,12 +12,12 @@ from ..application.use_cases import (
     AppointLead,
     FireEmployee,
     HireEmployee,
+    ListAccess,
     ListEmployees,
     Profile,
     ProfilePatch,
     UpdateEmployee,
 )
-from ..domain.access import ACCESS
 
 
 class EmployeeIn(BaseModel):
@@ -98,7 +98,7 @@ def build_router(
                 "permission_mode": a.permission_mode.value,
                 "allowed_tools": list(a.allowed_tools),
             }
-            for a in ACCESS.values()
+            for a in ListAccess()()
         ]
 
     @r.get("/offices/{office_id}/employees")
