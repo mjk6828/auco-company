@@ -6,7 +6,7 @@ import asyncio
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Any, Optional
 
 from ...shared.domain import Conflict, DomainEvent, Invalid, NotFound, iso
 from ...shared.events import EventBus
@@ -22,7 +22,7 @@ from ..domain.ports import (
     WorkplaceDirectory,
 )
 from ..domain.task import Task, TaskKind, TaskStatus
-from ..domain.workflow import Edge, FieldHint, Node, Workflow
+from ..domain.workflow import KEEP, Edge, FieldHint, Node, PublishTarget, Workflow
 from ..domain.workflow_run import NodeState, Rating, RunStatus, WorkflowRun
 from .use_cases import CancelTask, TaskView, task_view
 
@@ -71,6 +71,8 @@ class WorkflowView:
     deliverable: Optional[str] = None
     result_node: Optional[str] = None  # the node whose result is the 결과물 (the chosen one or the last)
     publish_stage: str = "ready"
+    publish_to: Optional[dict[str, str]] = None  # 📤 {"kind", "branch_blank"}
+    auto_off_reason: str = ""  # 📤 why 🤖 was turned off by the app
 
 
 @dataclass(frozen=True)
@@ -127,6 +129,8 @@ def workflow_view(w: Workflow) -> WorkflowView:
         deliverable=w.deliverable,
         result_node=w.result_node() if w.nodes else None,
         publish_stage=w.publish_stage,
+        publish_to={"kind": w.publish_to.kind, "branch_blank": w.publish_to.branch_blank} if w.publish_to else None,
+        auto_off_reason=w.auto_off_reason,
     )
 
 
@@ -175,13 +179,17 @@ class LookIn:
     fields: Optional[dict[str, tuple[str, str]]] = None  # blank → (hint, example)
     deliverable: Optional[str] = ""  # "": unchanged, None: the last node
     publish_stage: Optional[str] = None
+    publish_to: Any = KEEP  # 📤 (kind, branch blank), None: no target, KEEP: unchanged
 
 
 def _present(wf: Workflow, look: Optional[LookIn]) -> None:
     if look is None:
         return
     fields = None if look.fields is None else {k: FieldHint.of(h, e) for k, (h, e) in look.fields.items()}
-    wf.present(look.about, fields, look.deliverable, look.publish_stage)
+    target = look.publish_to
+    if target is not KEEP and target is not None:
+        target = PublishTarget.of(*target)
+    wf.present(look.about, fields, look.deliverable, look.publish_stage, target)
 
 
 def _picture(nodes: list[NodeIn], edges: list[EdgeIn], members: set[int]) -> tuple[list[Node], list[Edge]]:

@@ -10,6 +10,7 @@ from .approval import ApprovalRequest
 from .division_issue import DivisionIssue, DivisionNote, DivisionStatus
 from .github import TrackerIssue
 from .issue import Issue, IssueStatus, MeetingNote
+from .publication import Publication
 from .schedule import Schedule
 from .task import LogEntry, LogKind, Task, TaskStatus
 from .workflow import Workflow
@@ -201,6 +202,10 @@ class RunRepository(Protocol):
         ...
 
     def list_by_office(self, office_id: int, limit: int) -> list[WorkflowRun]: ...
+    def list_by_workflow(self, workflow_id: int, limit: int) -> list[WorkflowRun]:
+        """Newest first."""
+        ...
+
     def list_by_status(self, *status: RunStatus) -> list[WorkflowRun]: ...
     def forget_workflow(self, workflow_id: int) -> None:
         """The workflow was deleted: its runs stay, without the link."""
@@ -385,4 +390,27 @@ class IssueTracker(Protocol):
 
     async def close(self, repo: str, number: int) -> None:
         """🐙 writes: close the issue as completed (only when the owner asked)."""
+        ...
+
+
+class PublicationRepository(Protocol):
+    """📤 the record of every try at publishing a run (rows are only added)."""
+
+    def add(self, publication: Publication) -> Publication: ...
+    def list_by_run(self, run_id: int) -> list[Publication]: ...
+    def list_by_workflow(self, workflow_id: int, limit: int) -> list[Publication]:
+        """Newest first."""
+        ...
+
+    def delete_by_office(self, office_id: int) -> None: ...
+
+
+class PullRequests(Protocol):
+    """📤 GitHub pull requests through the owner's own `git` and `gh`. Errors are Unavailable (Korean);
+    PublishUnsure when a write took too long and may have happened."""
+
+    async def has_branch(self, workdir: str, branch: str) -> bool: ...
+    async def default_branch(self, repo: str) -> str: ...
+    async def open_pull_request(self, workdir: str, repo: str, branch: str, title: str, body: str) -> str:
+        """Push the branch (never forced) and open a pull request into the default branch: its URL."""
         ...

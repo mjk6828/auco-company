@@ -12,12 +12,14 @@ import asyncio
 import json
 import logging
 import os
+import re
 import shutil
 from typing import Any, Optional
 
 from ...shared.domain import Unavailable
 from ..domain.github import GitHubLink, TrackerIssue, comment_body, comment_url, repo_of_remote, search_text
 from ..domain.ports import TrackerStatus
+from ..domain.publication import BRANCH_PREFIX, PublishUnsure, pr_body, pr_title, pr_url
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +38,7 @@ _QUIET = {
     "NO_COLOR": "1",
     "GH_PAGER": "cat",
     "PAGER": "cat",
+    "GIT_TERMINAL_PROMPT": "0",  # 📤 a push never stops to ask for a password
 }
 
 
@@ -117,6 +120,7 @@ class GitHubCliTracker:
         stdin: Optional[str] = None,
         wait_s: Optional[float] = None,
         late: str = NO_ANSWER,
+        late_error: type[Unavailable] = Unavailable,
     ) -> str:
         """Run once, return stdout; _Failed on a non-zero exit, Unavailable when it can't run or takes too long."""
         path = shutil.which(binary)
@@ -134,7 +138,7 @@ class GitHubCliTracker:
             data = None if stdin is None else stdin.encode()
             out, err = await asyncio.wait_for(proc.communicate(data), wait_s or self.timeout_s)
         except TimeoutError:
-            raise Unavailable(late) from None
+            raise late_error(late) from None
         finally:
             if proc.returncode is None:  # timed out or cancelled: no orphan gh
                 proc.kill()
@@ -214,3 +218,101 @@ class GitHubCliTracker:
     async def close(self, repo: str, number: int) -> None:
         link = GitHubLink(repo, number)
         await self._write("issue", "close", str(link.number), "-R", link.repo, "--reason", "completed")
+
+    # ---------- 📤 pull requests ----------
+
+    async def has_branch(self, workdir: str, branch: str) -> bool:
+        _check_branch(branch)
+        try:
+            await self._run(self.git_bin, "-C", workdir, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")
+        except _Failed:
+            return False
+        return True
+
+    async def default_branch(self, repo: str) -> str:
+        GitHubLink(repo, 1)
+        raw = await self._gh_json("repo", "view", repo, "--json", "defaultBranchRef")
+        name = raw.get("defaultBranchRef", {}).get("name") if isinstance(raw, dict) else None
+        if not isinstance(name, str) or not _BASE.fullmatch(name):
+            raise Unavailable(NO_ANSWER)
+        return name
+
+    async def open_pull_request(self, workdir: str, repo: str, branch: str, title: str, body: str) -> str:
+        GitHubLink(repo, 1)  # checked again right before they reach argv
+        _check_branch(branch)
+        payload = json.dumps({"title": pr_title(title), "body": pr_body(body), "head": branch}, ensure_ascii=False)
+        if not await self.has_branch(workdir, branch):
+            raise Unavailable(NO_BRANCH)
+        base = await self.default_branch(repo)
+        ref = f"refs/heads/{branch}"
+        try:  # never forced: a branch that moved on GitHub is not overwritten
+            await self._run(
+                self.git_bin,
+                "-C",
+                workdir,
+                "push",
+                "--porcelain",
+                "origin",
+                f"{ref}:{ref}",
+                wait_s=self.write_timeout_s,
+                late=PUSH_LATE,
+            )
+        except _Failed as e:
+            log.info("git push failed with exit code %s", e.code)  # not its message: may name accounts or hosts
+            raise Unavailable(_push_reason(e.err)) from None
+        data = json.loads(payload)
+        data["base"] = base
+        try:
+            out = await self._run(
+                self.gh_bin,
+                "api",
+                f"repos/{repo}/pulls",
+                "--method",
+                "POST",
+                "--input",
+                "-",
+                stdin=json.dumps(data, ensure_ascii=False),
+                wait_s=self.write_timeout_s,
+                late=MAYBE_WRITTEN,
+                late_error=PublishUnsure,
+            )
+        except _Failed as e:
+            log.info("gh api pulls failed with exit code %s", e.code)
+            raise Unavailable(_pr_reason(e.err)) from None
+        try:
+            said = json.loads(out).get("html_url", "")
+        except (json.JSONDecodeError, RecursionError, AttributeError):
+            said = ""
+        url = pr_url(repo, said if isinstance(said, str) else "")
+        if url is None:
+            raise PublishUnsure("PR을 만든 것 같지만 주소를 읽지 못했어요. GitHub에서 확인해 주세요.")
+        return url
+
+
+NO_BRANCH = "올릴 브랜치가 사무실 폴더에 없어요. 실행이 브랜치를 만들었는지 확인해 주세요."
+PUSH_LATE = "브랜치를 올리는 데 너무 오래 걸렸어요. 잠시 뒤 다시 해 주세요."
+_BASE = re.compile(r"[A-Za-z0-9._/-]{1,100}")
+_OUR_BRANCH = re.compile(re.escape(BRANCH_PREFIX) + r"[a-z0-9](?:[a-z0-9-]{0,28}[a-z0-9])?")
+
+
+def _check_branch(branch: str) -> None:
+    if not _OUR_BRANCH.fullmatch(branch):
+        raise Unavailable("올릴 수 있는 브랜치는 auco/로 시작하는 것뿐이에요.")
+
+
+def _push_reason(err: str) -> str:
+    low = err.lower()
+    if "rejected" in low or "non-fast-forward" in low or "fetch first" in low:
+        return "GitHub의 같은 브랜치가 앞서 있어서 올리지 못했어요. 강제로 덮어쓰지는 않아요."
+    if "permission" in low or "denied" in low or "authentication" in low or "could not read" in low or "403" in low:
+        return "이 저장소에 브랜치를 올릴 권한이 없어요. git 로그인과 저장소 권한을 확인해 주세요."
+    return "브랜치를 GitHub에 올리지 못했어요. 인터넷과 저장소 설정을 확인해 주세요."
+
+
+def _pr_reason(err: str) -> str:
+    low = err.lower()
+    if "already exists" in low:
+        return "이 브랜치의 PR이 이미 있어요. GitHub에서 확인해 주세요."
+    if "no commits between" in low:
+        return "기본 브랜치와 다른 커밋이 없어서 PR을 만들 수 없어요."
+    return _write_reason(err)

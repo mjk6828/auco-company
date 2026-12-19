@@ -213,3 +213,71 @@ async def test_a_late_write_says_it_may_have_happened(gh, monkeypatch):
     with pytest.raises(Unavailable) as e:
         await gh.comment("o/r", 3, "보고")
     assert e.value.message == MAYBE_WRITTEN
+
+
+# ---------- 📤 pull requests ----------
+
+
+def folder_with_branch(tmp_path: Path, branch: str = "auco/fix-login") -> tuple[Path, Path]:
+    """A work folder whose origin is a local bare repository (pushes never leave the machine)."""
+    bare, work = tmp_path / "origin.git", tmp_path / "work"
+    git("init", "-q", "--bare", str(bare))
+    git("init", "-q", "-b", "main", str(work))
+    w = ("-C", str(work), "-c", "user.name=t", "-c", "user.email=t@t")
+    git(*w, "commit", "-q", "--allow-empty", "-m", "first")
+    git(*w, "checkout", "-q", "-b", branch)
+    git(*w, "commit", "-q", "--allow-empty", "-m", "fix")
+    git("-C", str(work), "remote", "add", "origin", str(bare))
+    return work, bare
+
+
+@pytest.mark.anyio
+async def test_a_pull_request_pushes_the_branch_and_sends_its_words_on_stdin(gh, record, tmp_path):
+    work, bare = folder_with_branch(tmp_path)
+    assert await gh.has_branch(str(work), "auco/fix-login")
+    assert not await gh.has_branch(str(work), "auco/nope")
+    body = "고쳤어요\n$(rm -rf ~) --web"
+    url = await gh.open_pull_request(str(work), "o/r", "auco/fix-login", "로그인 고침", body)
+    assert url == "https://github.com/o/r/pull/7"
+    git("-C", str(bare), "rev-parse", "-q", "--verify", "refs/heads/auco/fix-login")  # it is on "GitHub" now
+    view, pr = calls(record)
+    assert view["argv"][:3] == ["repo", "view", "o/r"]
+    assert pr["argv"] == ["api", "repos/o/r/pulls", "--method", "POST", "--input", "-"]
+    assert json.loads(pr["stdin"]) == {"title": "로그인 고침", "body": body, "head": "auco/fix-login", "base": "main"}
+    assert all(body not in a for a in pr["argv"])
+
+
+@pytest.mark.anyio
+async def test_only_our_branches_go_up_and_never_by_force(gh, record, tmp_path):
+    work, bare = folder_with_branch(tmp_path)
+    for bad in ("main", "auco/../main", "auco/X", "--force", "auco/a b"):
+        with pytest.raises(Unavailable):
+            await gh.open_pull_request(str(work), "o/r", bad, "t", "b")
+    with pytest.raises(Invalid):
+        await gh.open_pull_request(str(work), "o/r", "auco/fix-login", " ", "b")
+    with pytest.raises(Unavailable):
+        await gh.open_pull_request(str(work), "o/r", "auco/missing", "t", "b")
+    assert not record.exists()  # none of these reached gh
+
+    # GitHub's branch moved on: the push is rejected, not forced
+    await gh.open_pull_request(str(work), "o/r", "auco/fix-login", "t", "b")
+    w = ("-C", str(work), "-c", "user.name=t", "-c", "user.email=t@t")
+    git(*w, "reset", "-q", "--hard", "main")
+    git(*w, "commit", "-q", "--allow-empty", "-m", "other")
+    with pytest.raises(Unavailable) as e:
+        await gh.open_pull_request(str(work), "o/r", "auco/fix-login", "t", "b")
+    assert "강제로 덮어쓰지는 않아요" in e.value.message
+
+
+@pytest.mark.anyio
+async def test_pull_request_failures_are_said_plainly(gh, monkeypatch, tmp_path):
+    from app.work.domain.publication import PublishUnsure
+
+    work, _ = folder_with_branch(tmp_path)
+    scenario(monkeypatch, "pr_exists")
+    with pytest.raises(Unavailable) as e:
+        await gh.open_pull_request(str(work), "o/r", "auco/fix-login", "t", "b")
+    assert "이미 있어요" in e.value.message
+    scenario(monkeypatch, "odd_url")
+    with pytest.raises(PublishUnsure):
+        await gh.open_pull_request(str(work), "o/r", "auco/fix-login", "t", "b")

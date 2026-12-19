@@ -10,10 +10,10 @@ from typing import Any, Optional, TypeVar
 
 from sqlmodel import Field, SQLModel, col, delete, select, update
 
-from ...shared.domain import utcnow
+from ...shared.domain import Invalid, utcnow
 from ...shared.infrastructure.db import Database
 from ..domain.schedule import Schedule, checked
-from ..domain.workflow import Edge, FieldHint, Node, Workflow
+from ..domain.workflow import PUBLISH_STAGES, Edge, FieldHint, Node, PublishTarget, Workflow
 from ..domain.workflow_run import NodeState, Rating, RunStatus, WorkflowRun
 
 log = logging.getLogger(__name__)
@@ -34,6 +34,8 @@ class WorkflowRow(SQLModel, table=True):
     fields: str = Field(default="{}", sa_column_kwargs={"server_default": "{}"})  # JSON {blank: {hint, example}}
     deliverable: Optional[str] = None
     publish_stage: str = Field(default="ready", sa_column_kwargs={"server_default": "ready"})
+    publish_to: Optional[str] = None  # 📤 JSON {"kind", "branch_blank"}
+    auto_off_reason: str = Field(default="", sa_column_kwargs={"server_default": ""})
 
 
 class WorkflowRunRow(SQLModel, table=True):
@@ -145,14 +147,29 @@ def _fields_json(fields: dict[str, FieldHint]) -> str:
     return json.dumps({k: {"hint": v.hint, "example": v.example} for k, v in fields.items()}, ensure_ascii=False)
 
 
+def _target(raw: Optional[str]) -> Optional[PublishTarget]:
+    """📤 an unreadable target (bad JSON, a kind from a newer version) reads as none: the recipe stays 발행 직전까지."""
+    if not raw:
+        return None
+    try:
+        d = json.loads(raw)
+        return PublishTarget.of(d.get("kind"), d.get("branch_blank")) if isinstance(d, dict) else None
+    except (ValueError, RecursionError, Invalid):
+        return None
+
+
 def _workflow(r: WorkflowRow) -> Workflow:
     nodes = _nodes(r.nodes)
     ids = {n.id for n in nodes}
+    target = _target(r.publish_to)
+    stage = r.publish_stage if r.publish_stage in PUBLISH_STAGES and target is not None else "ready"
     return Workflow(
         about=r.about or "",
         fields=_fields(r.fields),
         deliverable=r.deliverable if r.deliverable in ids else None,
-        publish_stage=r.publish_stage or "ready",
+        publish_stage=stage,
+        publish_to=target,
+        auto_off_reason=r.auto_off_reason or "",
         id=r.id,
         office_id=r.office_id,
         title=r.title,
@@ -238,6 +255,9 @@ def _write_workflow(r: WorkflowRow, w: Workflow) -> None:
     r.nodes, r.edges = _nodes_json(w.nodes), _edges_json(w.edges)
     r.created_at, r.updated_at = w.created_at, w.updated_at
     r.about, r.fields, r.deliverable, r.publish_stage = w.about, _fields_json(w.fields), w.deliverable, w.publish_stage
+    t = w.publish_to
+    r.publish_to = json.dumps({"kind": t.kind, "branch_blank": t.branch_blank}, ensure_ascii=False) if t else None
+    r.auto_off_reason = w.auto_off_reason
 
 
 def _write_run(r: WorkflowRunRow, x: WorkflowRun) -> None:
@@ -344,6 +364,16 @@ class SqlRunRepository:
             q = (
                 select(WorkflowRunRow)
                 .where(WorkflowRunRow.office_id == office_id)
+                .order_by(col(WorkflowRunRow.id).desc())
+                .limit(limit)
+            )
+            return _readable(s.exec(q).all(), _run)
+
+    def list_by_workflow(self, workflow_id: int, limit: int) -> list[WorkflowRun]:
+        with self.db.session() as s:
+            q = (
+                select(WorkflowRunRow)
+                .where(WorkflowRunRow.workflow_id == workflow_id)
                 .order_by(col(WorkflowRunRow.id).desc())
                 .limit(limit)
             )

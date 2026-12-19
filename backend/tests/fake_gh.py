@@ -1,7 +1,7 @@
 """A fake `gh` CLI for adapter tests (run through a sh wrapper with the test's Python).
 
 FAKE_GH_SCENARIO picks the answer: ok (default), empty, no_login, rate_limit, no_repo, no_issue, pull_request,
-no_write, odd_url, junk, weird, huge, slow, crash. FAKE_GH_RECORD, if set, is a file where argv, stdin and
+no_write, odd_url, pr_exists, junk, weird, huge, slow, crash. FAKE_GH_RECORD, if set, is a file where argv, stdin and
 selected env go as JSON lines.
 """
 
@@ -96,5 +96,22 @@ if args[:2] == ["issue", "close"]:
     if scenario == "no_write":
         fail("GraphQL: Resource not accessible by integration (closeIssue)")
     print(f"✓ Closed issue o/r#{args[2]} (제목)")
+    sys.exit(0)
+if args[:2] == ["repo", "view"]:  # 📤
+    print(json.dumps({"defaultBranchRef": {"name": "main"}}))
+    sys.exit(0)
+if args[:1] == ["api"] and args[1].endswith("/pulls"):
+    if scenario == "pr_exists":
+        fail('gh: Validation Failed (HTTP 422)\n{"message":"A pull request already exists for o:auco/x."}')
+    if scenario == "no_write":
+        fail("gh: Resource not accessible by integration (HTTP 403)")
+    if scenario == "odd_url":
+        print(json.dumps({"html_url": "https://evil.example/pull/1"}))
+        sys.exit(0)
+    print(
+        json.dumps(
+            {"number": 7, "html_url": f"https://github.com/{args[1].split('/')[1]}/{args[1].split('/')[2]}/pull/7"}
+        )
+    )
     sys.exit(0)
 fail(f"unknown command {args}")

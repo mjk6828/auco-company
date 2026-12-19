@@ -7,6 +7,7 @@ from ...shared.domain import DomainEvent
 from .approval import ApprovalRequest
 from .division_issue import DivisionNote
 from .issue import Issue, MeetingNote
+from .publication import Publication
 from .schedule import Schedule
 from .task import LogEntry, Task, TaskStatus
 from .workflow import Workflow
@@ -118,3 +119,10 @@ class DivisionNoted(DomainEvent):
 
     division_id: int
     note: DivisionNote
+
+
+@dataclass(frozen=True, kw_only=True)
+class PublicationAdded(DomainEvent):
+    """📤 a run was published (or a try failed)."""
+
+    publication: Publication

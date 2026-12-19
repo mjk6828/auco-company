@@ -27,6 +27,7 @@ from ..application.workflows import (
     StartRun,
     UpdateWorkflow,
 )
+from ..domain.workflow import KEEP
 
 # request sizes: generous over the domain limits (which give the Korean messages), small enough to refuse junk
 MAX_NODES_IN = 20
@@ -49,6 +50,11 @@ class EdgeBody(BaseModel):
     target: str = Field(max_length=40)
 
 
+class PublishToBody(BaseModel):
+    kind: str = Field(max_length=40)
+    branch_blank: str = Field(max_length=40)
+
+
 class FieldBody(BaseModel):
     hint: str = Field(default="", max_length=500)
     example: str = Field(default="", max_length=1000)
@@ -63,6 +69,7 @@ class WorkflowBody(BaseModel):
     fields: Optional[dict[str, FieldBody]] = Field(default=None, max_length=MAX_INPUTS_IN)
     deliverable: Optional[str] = Field(default="", max_length=40)  # "": unchanged, null: the last node
     publish_stage: Optional[str] = Field(default=None, max_length=20)
+    publish_to: Optional[PublishToBody] = None  # 📤 left out: unchanged, null: no target
 
 
 class WorkflowEditBody(WorkflowBody):
@@ -79,7 +86,10 @@ class RunBody(BaseModel):
 
 def _look(body: WorkflowBody) -> LookIn:
     fields = None if body.fields is None else {k: (v.hint, v.example) for k, v in body.fields.items()}
-    return LookIn(body.about, fields, body.deliverable, body.publish_stage)
+    target: Any = KEEP
+    if "publish_to" in body.model_fields_set:
+        target = None if body.publish_to is None else (body.publish_to.kind, body.publish_to.branch_blank)
+    return LookIn(body.about, fields, body.deliverable, body.publish_stage, target)
 
 
 def _picture(body: WorkflowBody) -> tuple[list[NodeIn], list[EdgeIn]]:
