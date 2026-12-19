@@ -68,7 +68,7 @@ describe("graph", () => {
   it("tells what stops saving and running", () => {
     const d = { ...addNode(picture(), null, 0, 0), title: " " };
     const p = problems(d, [1, 2, 3]);
-    expect(p.save).toEqual(["워크플로우 이름을 적어 주세요."]);
+    expect(p.save).toEqual(["레시피 이름을 적어 주세요."]);
     expect(p.nodes.n4).toEqual(["직원을 골라 주세요."]); // 4 left the office
     expect(p.nodes.n5).toEqual(["직원을 골라 주세요.", "할 일을 적어 주세요.", "화살표로 이어 주세요."]);
     expect(p.run).toHaveLength(3);

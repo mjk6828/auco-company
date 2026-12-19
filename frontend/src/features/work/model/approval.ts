@@ -97,3 +97,13 @@ export function toolLabel(tool: string): string {
     }[tool] ?? tool
   );
 }
+
+/** The friendly line shown first: the plain words, else (older requests) the technical summary. */
+export function plainLine(a: Pick<Approval, "plain" | "summary">): string {
+  return a.plain?.trim() || a.summary;
+}
+
+/** "이 사이트는 늘 허용" is offered for a WebFetch rule (one site). */
+export function isSiteRule(rule: string | null): boolean {
+  return rule !== null && rule.startsWith("WebFetch(domain:");
+}

@@ -32,11 +32,11 @@ export function ReportDialog({
         <Reader report={open} who={byId.get(open.employee_id)} onBack={() => setOpenId(null)} onOpenTask={onOpenTask} />
       ) : (
         <>
-          <p className="text-xs text-ink-soft">이슈나 🧩 워크플로우 실행이 끝나면 👑 팀장이 쓴 최종 보고예요. 최근 30개까지 보여요. 누르면 크게 열려요.</p>
+          <p className="text-xs text-ink-soft">이슈나 📋 레시피 실행이 끝나면 👑 팀장이 쓴 최종 보고예요. 최근 30개까지 보여요. 누르면 크게 열려요.</p>
           {error && <p className="mt-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-600">{error}</p>}
           {reports === null && !error && <p className="mt-3 text-sm text-ink-soft">보고함 여는 중… 📂</p>}
           {reports?.length === 0 && (
-            <p className="mt-3 text-sm text-ink-soft">아직 들어온 보고가 없어요. 이슈나 🧩 워크플로우 실행이 끝나면 팀장이 최종 보고를 넣어요.</p>
+            <p className="mt-3 text-sm text-ink-soft">아직 들어온 보고가 없어요. 이슈나 📋 레시피 실행이 끝나면 팀장이 최종 보고를 넣어요.</p>
           )}
           <ul className="mt-3 space-y-2">
             {reports?.map((t) => {

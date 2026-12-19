@@ -167,3 +167,42 @@ def test_failed_run_keeps_its_cost(api, runner):
     e = api.hire(api.office()["id"])
     t = api.order(e["id"])
     assert api.wait_status(e["id"], t["id"], "failed")["cost_usd"] == 0.5
+
+
+def test_the_offices_work_memo_goes_into_every_work_tasks_system_prompt(api):
+    o = api.office("블로그팀")
+    assert (o["icon"], o["brief"]) == ("🏠", "")
+    o = api.call("PATCH", f"/api/offices/{o['id']}", json={"icon": "✍️", "brief": "반말 금지\n1,500자 안팎"})
+    assert (o["icon"], o["brief"]) == ("✍️", "반말 금지\n1,500자 안팎")
+    e = api.hire(o["id"])
+    t = api.order(e["id"])
+    api.wait_status(e["id"], t["id"], "done")
+    prompt = api.runner.requests[-1].system_prompt
+    assert "standing rules" in prompt and "반말 금지\n1,500자 안팎" in prompt
+    assert "반말" not in api.runner.requests[-1].prompt  # the memo is not mixed into the order itself
+
+
+def test_office_icon_and_memo_are_checked(api):
+    o = api.office()
+    api.call("PATCH", f"/api/offices/{o['id']}", 400, json={"icon": "abc"})
+    api.call("PATCH", f"/api/offices/{o['id']}", 400, json={"brief": "가" * 1001})
+    made = api.call(
+        "POST", "/api/offices", 201, json={"name": "영상팀", "workdir": str(api.workdir), "icon": "📺", "brief": "짧게"}
+    )
+    assert (made["icon"], made["brief"]) == ("📺", "짧게")
+
+
+def test_hiring_with_an_access_kit_sets_the_mode_and_allow_list_and_the_agent_gets_them(api):
+    kits = api.call("GET", "/api/access")
+    assert [k["key"] for k in kits] == ["research", "write", "develop"]
+    assert all(k["permission_mode"] != "bypassPermissions" for k in kits)
+    o = api.office()
+    writer = api.hire(o["id"], "몽글", access="write", permission_mode="bypassPermissions")  # the kit wins
+    assert (writer["permission_mode"], writer["allowed_tools"]) == ("acceptEdits", ["WebSearch"])
+    t = api.order(writer["id"])
+    api.wait_status(writer["id"], t["id"], "done")
+    req = api.runner.requests[-1]
+    assert (req.permission_mode, list(req.allowed_tools)) == ("acceptEdits", ["WebSearch"])
+    dev = api.hire(o["id"], "토리", access="develop")
+    assert (dev["permission_mode"], dev["allowed_tools"]) == ("default", [])
+    api.call("POST", f"/api/offices/{o['id']}/employees", 400, json={"name": "x", "role": "y", "access": "admin"})

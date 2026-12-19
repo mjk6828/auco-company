@@ -17,7 +17,14 @@ export function emptyDraft(): WorkflowDraft {
 }
 
 export function draftOf(w: Workflow): WorkflowDraft {
-  return { title: w.title, nodes: w.nodes, edges: w.edges };
+  return {
+    title: w.title,
+    nodes: w.nodes,
+    edges: w.edges,
+    about: w.about ?? "",
+    fields: w.fields ?? {},
+    deliverable: w.deliverable ?? null,
+  };
 }
 
 function clamp(v: number): number {
@@ -149,7 +156,7 @@ export interface Problems {
 /** What is wrong with the picture. `memberIds`: who works in this office now. */
 export function problems(d: WorkflowDraft, memberIds: number[]): Problems {
   const save: string[] = [];
-  if (!d.title.trim()) save.push("워크플로우 이름을 적어 주세요.");
+  if (!d.title.trim()) save.push("레시피 이름을 적어 주세요.");
   if (d.title.trim().length > MAX_TITLE) save.push(`이름은 ${MAX_TITLE}자까지예요.`);
   if (d.nodes.length === 0) save.push("직원을 캔버스에 놓아 노드를 만들어 주세요.");
   if (blanksOf(d).length > MAX_BLANKS) save.push(`빈칸({이름})은 ${MAX_BLANKS}개까지예요.`);

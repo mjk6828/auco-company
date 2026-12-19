@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { ApiError } from "@/shared/api";
 import { workApi } from "../api";
-import { formatLeft, isClipped, revealHidden, riskHints, secondsLeft, toolLabel } from "../model/approval";
+import { formatLeft, isClipped, isSiteRule, plainLine, revealHidden, riskHints, secondsLeft, toolLabel } from "../model/approval";
 import type { Approval } from "../types";
 
 function useNow(ms: number) {
@@ -16,7 +16,8 @@ function useNow(ms: number) {
 }
 
 /**
- * "❗ 승인 요청": what the employee wants to run, and allow / deny / always allow.
+ * "❗ 승인 요청": what the employee wants to do in plain words (the command itself under 자세히), and allow / deny /
+ * always allow (for one site: "이 사이트는 늘 허용").
  * Everything shown comes from the agent: text only, never HTML.
  */
 export function ApprovalCard({
@@ -42,6 +43,8 @@ export function ApprovalCard({
   const hints = riskHints(approval, workdir);
   const shown = revealHidden(approval.detail || approval.summary);
   const rule = approval.rule ? revealHidden(approval.rule).text : null;
+  const plain = revealHidden(plainLine(approval));
+  const site = isSiteRule(approval.rule);
 
   async function decide(allow: boolean, remember = false) {
     setBusy(true);
@@ -80,23 +83,31 @@ export function ApprovalCard({
         </div>
       </div>
 
-      {/* always scrollable: nothing of the command may be out of reach when deciding */}
-      <pre
-        tabIndex={0}
-        aria-label="실행하려는 내용"
-        className={`mt-2 overflow-y-auto whitespace-pre-wrap break-all rounded-xl bg-[#3d3a4b] px-3 py-2 font-mono text-xs leading-relaxed text-[#f6f3ff] ${
-          showAll ? "max-h-96" : "max-h-40"
-        }`}
-      >
-        {shown.text}
-      </pre>
-      <div className="mt-1 flex items-center gap-2 text-[11px] text-ink-soft">
-        <button type="button" className="underline" onClick={() => setShowAll((v) => !v)}>
-          {showAll ? "작게 보기" : "크게 보기"}
-        </button>
-        {isClipped(approval.detail) && <span>✂️ 너무 길어 앞부분만 보여요. 잘 모르겠으면 거절해 주세요.</span>}
-      </div>
-      {shown.hidden && (
+      <p className="mt-2 whitespace-pre-wrap break-words font-display text-base leading-snug">{plain.text}</p>
+
+      {/* hidden characters: open from the start, what is shown may not be what runs */}
+      <details className="mt-2" open={shown.hidden || plain.hidden}>
+        <summary className="cursor-pointer text-xs text-ink-soft">자세히 (실제로 하려는 내용)</summary>
+        {/* always scrollable: nothing of the command may be out of reach when deciding */}
+        <pre
+          tabIndex={0}
+          aria-label="실행하려는 내용"
+          className={`mt-2 overflow-y-auto whitespace-pre-wrap break-all rounded-xl bg-[#3d3a4b] px-3 py-2 font-mono text-xs leading-relaxed text-[#f6f3ff] ${
+            showAll ? "max-h-96" : "max-h-40"
+          }`}
+        >
+          {shown.text}
+        </pre>
+        <div className="mt-1 flex items-center gap-2 text-[11px] text-ink-soft">
+          <button type="button" className="underline" onClick={() => setShowAll((v) => !v)}>
+            {showAll ? "작게 보기" : "크게 보기"}
+          </button>
+        </div>
+      </details>
+      {isClipped(approval.detail) && (
+        <p className="mt-1 text-xs text-ink-soft">✂️ 너무 길어 앞부분만 보여요. 잘 모르겠으면 거절해 주세요.</p>
+      )}
+      {(shown.hidden || plain.hidden) && (
         <p className="mt-1 rounded-xl bg-[#ffeaea] px-3 py-1.5 text-xs text-[#d14b4b]">
           ⚠️ 화면에 안 보이는 문자가 들어 있어요(⟨U+…⟩로 표시). 보이는 것과 실제 실행이 다를 수 있어요.
         </p>
@@ -118,7 +129,17 @@ export function ApprovalCard({
           🚫 거절
         </button>
       </div>
-      {approval.can_remember && rule && !shown.hidden ? (
+      {approval.can_remember && rule && !shown.hidden && site ? (
+        <button
+          type="button"
+          className="btn btn-ghost mt-2 w-full !py-1.5 !text-sm"
+          disabled={busy || expired}
+          onClick={() => decide(true, true)}
+          title={`다음부터 이 직원은 이 사이트를 묻지 않고 읽어요. 정보 수정에서 지울 수 있어요. (${rule})`}
+        >
+          🌐 이 사이트는 늘 허용
+        </button>
+      ) : approval.can_remember && rule && !shown.hidden ? (
         <button
           type="button"
           className="mt-2 w-full rounded-xl border-2 border-dashed border-[#f5d48a] px-2 py-1.5 text-left text-xs text-ink-soft hover:border-brand disabled:opacity-50"

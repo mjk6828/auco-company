@@ -17,7 +17,16 @@ export interface WorkflowEdge {
   target: string;
 }
 
-/** 🧩 a saved workflow (backend work/application/workflows.py `WorkflowView`). */
+/** 채울 칸: what to write in a blank, and an example (the owner's own words). */
+export interface FieldGuide {
+  hint: string;
+  example: string;
+}
+
+/** 📋 how a finished run's 결과물 was used (null: not rated). */
+export type RunRating = "used" | "edited" | "unused";
+
+/** 📋 a saved recipe, called a workflow in code (backend work/application/workflows.py `WorkflowView`). */
 export interface Workflow {
   id: number;
   office_id: number;
@@ -30,6 +39,16 @@ export interface Workflow {
   version: number;
   created_at: string;
   updated_at: string;
+  /** 📋 the recipe card's one line (≤80). */
+  about: string;
+  /** 채울 칸 guides, only for blanks it has. */
+  fields: Record<string, FieldGuide>;
+  /** The node chosen as the 결과물 (null: the last node). */
+  deliverable: string | null;
+  /** The node whose result is the 결과물: the chosen one or the last. */
+  result_node: string | null;
+  /** 발행 단계: only "ready" (발행 직전까지) for now. */
+  publish_stage: string;
 }
 
 export type NodeState = "pending" | "running" | "waiting" | "done" | "failed" | "skipped";
@@ -53,6 +72,9 @@ export interface WorkflowRun {
   version: number;
   created_at: string;
   updated_at: string;
+  /** 📋 the 결과물 node, fixed when it started (null for old runs: the last node). */
+  deliverable?: string | null;
+  rating?: RunRating | null;
 }
 
 export interface RunDetail {
@@ -91,11 +113,15 @@ export interface ScheduleDraft {
   enabled: boolean;
 }
 
-/** What the editor holds. */
+/** What the editor holds. The recipe look (left out: what is saved stays) comes along for saved recipes. */
 export interface WorkflowDraft {
   title: string;
   nodes: WorkflowNode[];
   edges: WorkflowEdge[];
+  about?: string;
+  fields?: Record<string, FieldGuide>;
+  /** null: the last node. */
+  deliverable?: string | null;
 }
 
 /** ✨ AI로 그리기's answer (backend work/application/workflow_draft.py): never saved; agent output, text only. */

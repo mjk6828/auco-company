@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { DivisionBoard } from "@/features/divisions";
-import { theme } from "@/features/office";
+import { OfficeMemoDialog, theme } from "@/features/office";
 import { Avatar, EmployeeDialog } from "@/features/staff";
 import { IssueBoard, needsOwner, useIssues } from "@/features/issues";
 import { SkillLibrary } from "@/features/skill";
@@ -24,10 +24,10 @@ import { ReportDialog } from "./ReportDialog";
 /** The office screen: header, floor map, roster chips, employee drawer and dialogs. */
 export function OfficeView({ officeId }: { officeId: number }) {
   const [selected, setSelected] = useState<number | null>(null);
-  const [dialog, setDialog] = useState<"hire" | "edit" | "morning" | "reports" | null>(null);
+  const [dialog, setDialog] = useState<"hire" | "edit" | "morning" | "reports" | "memo" | null>(null);
   // a task picked in the 📥 보고함: the drawer opens on it
   const [focusTask, setFocusTask] = useState<number | null>(null);
-  const { office, employees, setEmployees, error, online } = useOfficeRoster(officeId, (id) =>
+  const { office, setOffice, employees, setEmployees, error, online } = useOfficeRoster(officeId, (id) =>
     setSelected((s) => (s === id ? null : s)),
   );
   const { bubbles, say } = useBubbles(officeId);
@@ -81,6 +81,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
         <Link href="/" className="btn btn-ghost !px-3" aria-label="로비로">←</Link>
         <div className="min-w-0 flex-1">
           <OfficeSwitcher office={office} accent={t.accent} />
+          {office.blurb && <p className="truncate text-sm">{office.blurb}</p>}
           <p className="truncate font-mono text-xs text-ink-soft" title={office.workdir}>📁 {office.workdir}</p>
         </div>
         <div className="flex items-center gap-2 text-sm">
@@ -117,6 +118,13 @@ export function OfficeView({ officeId }: { officeId: number }) {
           </button>
           <NotifyButton />
         </div>
+        <button
+          className="btn btn-ghost"
+          onClick={() => setDialog("memo")}
+          title="아이콘·한 줄 목표와, 모든 직원이 모든 일에서 늘 지킬 규칙"
+        >
+          📋 일 메모{office.brief ? "" : " ＋"}
+        </button>
         <button className="btn btn-ghost" onClick={() => setLibrary(true)} title="직원에게 붙일 스킬을 들여오고 검토해요">
           🧰 스킬
         </button>
@@ -128,8 +136,8 @@ export function OfficeView({ officeId }: { officeId: number }) {
         <button className="btn btn-ghost" onClick={openBoard} title="이슈 등록하고 팀에 맡기기">
           📌 이슈{waitingIssues > 0 && <span className="ml-1 rounded-full bg-[#ff7a59] px-1.5 text-xs text-white">확인 {waitingIssues}</span>}
         </button>
-        <button className="btn btn-ghost" onClick={openWorkflows} title="워크플로우 목록: 바로 실행하고 예약을 확인해요">
-          🧩 워크플로우
+        <button className="btn btn-ghost" onClick={openWorkflows} title="레시피 목록: 바로 돌리고 예약을 확인해요">
+          📋 레시피
           {flowingRuns > 0 && <span className="ml-1 rounded-full bg-[#3d8fd6] px-1.5 text-xs text-white">🏃 {flowingRuns}</span>}
           {waitingRuns > 0 && <span className="ml-1 rounded-full bg-[#ff7a59] px-1.5 text-xs text-white">확인 {waitingRuns}</span>}
         </button>
@@ -242,6 +250,16 @@ export function OfficeView({ officeId }: { officeId: number }) {
             setDialog(null);
             pick(e.id);
             say(e.id, { text: "👋 안녕하세요! 잘 부탁드려요", tone: "done" }, 5000);
+          }}
+        />
+      )}
+      {dialog === "memo" && (
+        <OfficeMemoDialog
+          office={office}
+          onClose={() => setDialog(null)}
+          onSaved={(o) => {
+            setOffice(o);
+            setDialog(null);
           }}
         />
       )}

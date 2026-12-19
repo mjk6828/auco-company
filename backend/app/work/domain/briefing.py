@@ -14,6 +14,10 @@ def system_prompt(member: Member, workplace: Workplace, skills: tuple[str, ...] 
     ]
     if member.persona.strip():
         parts.append(member.persona.strip())
+    if workplace.brief.strip():  # the owner wrote it in the office settings: an order, like the persona
+        parts.append(
+            f"The owner's standing rules for this team's work (always follow them):\n{workplace.brief.strip()}"
+        )
     if skills:  # slugs are ours (made from the library), never text from the skill itself
         names = ", ".join(f"{SKILL_PLUGIN}:{s}" for s in skills)
         parts.append(f"Your skills: {names}. When a task fits one of them, use that skill first.")

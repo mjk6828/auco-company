@@ -12,6 +12,10 @@ from typing import Optional
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from .kit.application import use_cases as kit_cases
+from .kit.infrastructure.adapters import OfficesAdapter, RecipesAdapter, StaffAdapter
+from .kit.infrastructure.catalog import FileKitCatalog
+from .kit.interface.router import build_router as kit_router
 from .migrate import upgrade_db
 from .office.application import use_cases as office
 from .office.domain.events import DivisionRemoved, OfficeClosed
@@ -182,7 +186,7 @@ def create_app(
     )
     approval_repo, waiter = SqlApprovalRepository(db), AsyncioApprovalWaiter()
     request_approval = work.RequestApproval(
-        approval_repo, task_repo, waiter, bus, timedelta(seconds=settings.approval_wait_s), members
+        approval_repo, task_repo, waiter, bus, timedelta(seconds=settings.approval_wait_s), members, workplaces
     )
     decide_approval = work.DecideApproval(approval_repo, task_repo, ToolAllowlistAdapter(allow_tool), waiter, bus)
     list_approvals = work.ListApprovals(approval_repo)
@@ -251,6 +255,7 @@ def create_app(
     start_run, advance_run = workflow_cases.StartRun(*run_deps, workflow_repo), workflow_cases.AdvanceRun(*run_deps)
     hand_off_node, retry_run = workflow_cases.HandOffNode(*run_deps), workflow_cases.RetryRun(*run_deps)
     cancel_run = workflow_cases.CancelRun(run_repo, task_repo, cancel, bus)
+    rate_run = workflow_cases.RateRun(run_repo, bus)
     list_runs, get_run = workflow_cases.ListRuns(run_repo), workflow_cases.GetRun(run_repo, task_repo)
     clear_office_workflows = workflow_cases.ClearOfficeWorkflows(workflow_repo, run_repo, task_repo, schedule_repo)
     schedule_deps = (schedule_repo, workflow_repo, bus, utcnow)
@@ -368,6 +373,16 @@ def create_app(
     )
     app.include_router(staff_router(hire, update_employee, fire, list_employees, appoint_lead))
     app.include_router(build_roles_router(list_roles, create_role, update_role, delete_role, draft_role))
+    # ---------- 🎁 kit ----------
+    kit_root = (settings.work_root or settings.data_dir / "offices").resolve()  # offices store resolved paths
+    kit_offices = OfficesAdapter(open_office, list_offices, close_office)
+    kit_catalog, kit_staff = FileKitCatalog(), StaffAdapter(hire, staff.ListAccess())
+    app.include_router(
+        kit_router(
+            kit_cases.ListKits(kit_catalog, kit_offices, kit_staff, kit_root),
+            kit_cases.InstallKit(kit_catalog, kit_offices, kit_staff, RecipesAdapter(create_workflow), kit_root),
+        )
+    )
     app.include_router(
         work_router(
             assign,
@@ -415,6 +430,7 @@ def create_app(
             hand_off_node,
             retry_run,
             cancel_run,
+            rate_run,
         )
     )
     app.include_router(schedules_router(create_schedule, update_schedule, delete_schedule, list_schedules))

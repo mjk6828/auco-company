@@ -46,5 +46,5 @@ export function useOfficeRoster(officeId: number, onRemoved?: (employeeId: numbe
     }
   });
 
-  return { office, employees, setEmployees, error, online };
+  return { office, setOffice, employees, setEmployees, error, online };
 }

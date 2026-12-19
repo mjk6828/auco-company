@@ -13,8 +13,8 @@ from sqlmodel import Field, SQLModel, col, delete, select, update
 from ...shared.domain import utcnow
 from ...shared.infrastructure.db import Database
 from ..domain.schedule import Schedule, checked
-from ..domain.workflow import Edge, Node, Workflow
-from ..domain.workflow_run import NodeState, RunStatus, WorkflowRun
+from ..domain.workflow import Edge, FieldHint, Node, Workflow
+from ..domain.workflow_run import NodeState, Rating, RunStatus, WorkflowRun
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +30,10 @@ class WorkflowRow(SQLModel, table=True):
     version: int = 1
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
+    about: str = Field(default="", sa_column_kwargs={"server_default": ""})
+    fields: str = Field(default="{}", sa_column_kwargs={"server_default": "{}"})  # JSON {blank: {hint, example}}
+    deliverable: Optional[str] = None
+    publish_stage: str = Field(default="ready", sa_column_kwargs={"server_default": "ready"})
 
 
 class WorkflowRunRow(SQLModel, table=True):
@@ -49,6 +53,8 @@ class WorkflowRunRow(SQLModel, table=True):
     version: int = 1
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
+    deliverable: Optional[str] = None
+    rating: Optional[str] = None
 
 
 class ScheduleRow(SQLModel, table=True):
@@ -113,9 +119,40 @@ def _edges(raw: str, nodes: tuple[Node, ...]) -> tuple[Edge, ...]:
     return edges
 
 
+def _fields(raw: str) -> dict[str, FieldHint]:
+    """Guides are only looks: one we can't read is left out, the recipe still opens."""
+    try:
+        data = json.loads(raw or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        str(k): FieldHint(str(v.get("hint") or ""), str(v.get("example") or ""))
+        for k, v in data.items()
+        if isinstance(v, dict)
+    }
+
+
+def _rating(raw: Optional[str]) -> Optional[Rating]:
+    try:
+        return Rating(raw) if raw else None
+    except ValueError:  # from a newer version: the run still shows, without its rating
+        return None
+
+
+def _fields_json(fields: dict[str, FieldHint]) -> str:
+    return json.dumps({k: {"hint": v.hint, "example": v.example} for k, v in fields.items()}, ensure_ascii=False)
+
+
 def _workflow(r: WorkflowRow) -> Workflow:
     nodes = _nodes(r.nodes)
+    ids = {n.id for n in nodes}
     return Workflow(
+        about=r.about or "",
+        fields=_fields(r.fields),
+        deliverable=r.deliverable if r.deliverable in ids else None,
+        publish_stage=r.publish_stage or "ready",
         id=r.id,
         office_id=r.office_id,
         title=r.title,
@@ -147,6 +184,8 @@ def _run(r: WorkflowRunRow) -> WorkflowRun:
         status=RunStatus(r.status),
         failure=r.failure,
         schedule_id=r.schedule_id,
+        deliverable=r.deliverable,
+        rating=_rating(r.rating),
         version=r.version,
         created_at=r.created_at,
         updated_at=r.updated_at,
@@ -198,6 +237,7 @@ def _write_workflow(r: WorkflowRow, w: Workflow) -> None:
     r.office_id, r.title, r.version = w.office_id, w.title, w.version
     r.nodes, r.edges = _nodes_json(w.nodes), _edges_json(w.edges)
     r.created_at, r.updated_at = w.created_at, w.updated_at
+    r.about, r.fields, r.deliverable, r.publish_stage = w.about, _fields_json(w.fields), w.deliverable, w.publish_stage
 
 
 def _write_run(r: WorkflowRunRow, x: WorkflowRun) -> None:
@@ -206,6 +246,7 @@ def _write_run(r: WorkflowRunRow, x: WorkflowRun) -> None:
     r.inputs = json.dumps(x.inputs, ensure_ascii=False)
     r.states = json.dumps({k: v.value for k, v in x.states.items()})
     r.status, r.failure, r.schedule_id = x.status.value, x.failure, x.schedule_id
+    r.deliverable, r.rating = x.deliverable, x.rating.value if x.rating else None
     r.created_at, r.updated_at = x.created_at, x.updated_at
 
 

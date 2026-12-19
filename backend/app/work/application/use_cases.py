@@ -492,6 +492,7 @@ class ApprovalView:
     created_at: Optional[str]
     expires_at: Optional[str]
     decided_at: Optional[str]
+    plain: str = ""  # 📋 쉬운 말: shown first, the technical summary goes under "자세히"
 
 
 def approval_view(a: ApprovalRequest) -> ApprovalView:
@@ -509,6 +510,7 @@ def approval_view(a: ApprovalRequest) -> ApprovalView:
         created_at=iso(a.created_at),
         expires_at=iso(a.expires_at),
         decided_at=iso(a.decided_at),
+        plain=a.plain,
     )
 
 
@@ -538,9 +540,10 @@ class RequestApproval:
         bus: EventBus,
         wait: timedelta,
         members: MemberDirectory,
+        workplaces: Optional[WorkplaceDirectory] = None,
     ) -> None:
         self.approvals, self.tasks, self.waiter, self.bus, self.wait = approvals, tasks, waiter, bus, wait
-        self.members = members
+        self.members, self.workplaces = members, workplaces
         # auto-refusals already written to a task's diary: an agent stuck in a loop gets one line, not hundreds
         self._noted: set[tuple[int, str]] = set()
 
@@ -554,6 +557,7 @@ class RequestApproval:
         task = self.tasks.get(task_id)
         if task is None or task.status is not TaskStatus.RUNNING:
             return Verdict(False, CANCELLED_MESSAGE)
+        place = self.workplaces.find(task.office_id) if self.workplaces else None
         ask = ApprovalRequest.ask(
             task_id=task_id,
             employee_id=task.employee_id,
@@ -561,6 +565,7 @@ class RequestApproval:
             tool=tool,
             tool_input=tool_input,
             wait=self.wait,
+            workdir=place.workdir if place else None,
         )
         # "항상 허용" saved while this claude was already running: its --allowedTools is from the start, so the rule
         # is honoured here. The rule is recomputed from this very request, so it matches exactly what was saved.

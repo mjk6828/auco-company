@@ -41,7 +41,7 @@ export function clockTime(iso: string) {
 export function kindTag(kind: TaskKind): { label: string; title: string } | null {
   switch (kind) {
     case "workflow":
-      return { label: "🧩 워크플로우", title: "워크플로우의 한 노드" };
+      return { label: "📋 레시피", title: "레시피의 한 단계" };
     case "routine":
       return { label: "🔁 기본", title: "기본 업무" };
     case "meeting_open":
@@ -49,7 +49,7 @@ export function kindTag(kind: TaskKind): { label: string; title: string } | null
     case "meeting_close":
       return { label: "🗣️ 회의", title: "이슈 회의 차례 (도구 없이 말만 해요)" };
     case "issue":
-      return { label: "📋 이슈", title: "이슈 업무 계획의 업무" };
+      return { label: "📌 이슈", title: "이슈 업무 계획의 업무" };
     case "report":
       return { label: "📝 보고", title: "이슈 결과 보고" };
     case "division_open":

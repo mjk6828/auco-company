@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Approval } from "../types";
-import { applyApproval, formatLeft, isClipped, mergeSnapshot, revealHidden, riskHints, secondsLeft, toolLabel } from "./approval";
+import { applyApproval, formatLeft, isClipped, isSiteRule, mergeSnapshot, plainLine, revealHidden, riskHints, secondsLeft, toolLabel } from "./approval";
 
 function approval(over: Partial<Approval> = {}): Approval {
   return {
@@ -127,4 +127,19 @@ it("isClipped spots input the server cut short", () => {
   expect(isClipped("a".repeat(3999) + "…")).toBe(true);
   expect(isClipped("short…")).toBe(false);
   expect(isClipped("a".repeat(4000))).toBe(false);
+});
+
+describe("plainLine / isSiteRule", () => {
+  it("shows the plain words, else the summary", () => {
+    expect(plainLine({ plain: "naver.com 사이트의 글을 읽으려고 해요", summary: "WebFetch: https://naver.com" })).toBe(
+      "naver.com 사이트의 글을 읽으려고 해요",
+    );
+    expect(plainLine({ plain: "", summary: "Bash: ls" })).toBe("Bash: ls");
+    expect(plainLine({ summary: "Bash: ls" })).toBe("Bash: ls");
+  });
+  it("knows a one-site rule", () => {
+    expect(isSiteRule("WebFetch(domain:naver.com)")).toBe(true);
+    expect(isSiteRule("Bash(npm test)")).toBe(false);
+    expect(isSiteRule(null)).toBe(false);
+  });
 });

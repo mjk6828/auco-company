@@ -8,6 +8,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import Enum
+from pathlib import PurePath
 from typing import Any, Optional
 from urllib.parse import urlparse
 
@@ -95,17 +96,87 @@ class Described:
     summary: str  # one line for bubbles and the diary
     detail: str  # what the owner reads before deciding
     rule: Optional[str]  # the "always allow" rule this would become, None when it must not
+    plain: str = ""  # 📋 쉬운 말: one line anyone can judge (names in it come from the agent: text only)
 
 
-def describe(tool: str, tool_input: dict[str, Any]) -> Described:
-    """Domain service: turn a tool call into something a person can judge. Never executes or interprets it."""
+FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
+READ_TOOLS = ("Read", "Glob", "Grep", "NotebookRead", "LS")
+RUN_PLAIN = "컴퓨터에서 명령을 실행하려고 해요. 개발을 잘 모르겠다면 거절해도 괜찮아요."
+RISKY_PLAIN = "⚠️ 파일을 지우거나 인터넷에서 받는 것처럼 조심해야 하는 명령이에요. "
+
+
+ODD_URL_PLAIN = "주소가 이상해서 어느 사이트인지 알기 어려운 글을 읽으려고 해요. 잘 모르겠다면 거절해도 괜찮아요."
+OUTSIDE_PLAIN = " ⚠️ 사무실 폴더 밖의 파일이에요. 잘 모르겠다면 거절해도 괜찮아요."
+MAX_HOST_SHOWN = 60
+
+
+def _name(text: str, n: int) -> str:
+    """A name from the agent's input for the plain line: printable characters only (no bidi or zero-width tricks),
+    one line, no quotes to break out of, clipped."""
+    shown = "".join(c if c.isprintable() else " " for c in text)
+    return _one_line(shown.replace('"', "'"), n)
+
+
+def _site(url: str) -> Optional[str]:
+    """The site a person can trust to be the one fetched: only for a plain http(s) address that also passes the
+    "always allow" check (no backslash, no user@, ASCII labels, not an IP). The end of a long name is kept: that is
+    where the real domain is."""
+    rule = webfetch_rule(url)
+    if rule is None:
+        return None
+    host = rule[len("WebFetch(domain:") : -1]
+    return host if len(host) <= MAX_HOST_SHOWN else "…" + host[-MAX_HOST_SHOWN:]
+
+
+def _inside(path: str, workdir: Optional[str]) -> bool:
+    """Whether a file the agent names is inside the office folder (relative paths count from there)."""
+    if workdir is None:
+        return True  # nothing to compare with: say nothing rather than warn wrongly
+    base = PurePath(workdir)
+    full = PurePath(path) if PurePath(path).is_absolute() else base / path
+    parts: list[str] = []
+    for p in full.parts:
+        if p == "..":
+            if len(parts) > 1:
+                parts.pop()
+        elif p != ".":
+            parts.append(p)
+    return PurePath(*parts).is_relative_to(base) if parts else False
+
+
+def plain(tool: str, tool_input: dict[str, Any], workdir: Optional[str] = None) -> str:
+    """📋 쉬운 말 승인: what the employee wants to do, in words for someone who doesn't code."""
+    if tool == "WebSearch":
+        return f'인터넷에서 "{_name(str(tool_input.get("query", "")), 60)}"을(를) 검색하려고 해요.'
+    if tool == "WebFetch":
+        site = _site(str(tool_input.get("url", "")))
+        return f"{site} 사이트의 글을 읽으려고 해요." if site else ODD_URL_PLAIN
+    if tool in FILE_TOOLS:
+        path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
+        name = PurePath(path).name if path else ""
+        line = f"{_name(name, 80)} 파일을 만들거나 고치려고 해요." if name else "파일을 만들거나 고치려고 해요."
+        return line if not path or _inside(path, workdir) else line + OUTSIDE_PLAIN
+    if tool in READ_TOOLS:
+        path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or tool_input.get("path") or "")
+        name = PurePath(path).name if path else ""
+        line = f"{_name(name, 80)}을(를) 읽으려고 해요." if name else "파일을 찾거나 읽으려고 해요."
+        return line if not path or _inside(path, workdir) else line + OUTSIDE_PLAIN
     if tool == "Bash":
         command = str(tool_input.get("command", ""))
-        return Described(f"Bash: {_one_line(command, 160)}", _clip(command, MAX_DETAIL), bash_rule(command))
+        return (RISKY_PLAIN if is_risky(command) else "") + RUN_PLAIN
+    return f"{_name(tool, 60)} 도구를 쓰려고 해요."
+
+
+def describe(tool: str, tool_input: dict[str, Any], workdir: Optional[str] = None) -> Described:
+    """Domain service: turn a tool call into something a person can judge. Never executes or interprets it."""
+    easy = plain(tool, tool_input, workdir)
+    if tool == "Bash":
+        command = str(tool_input.get("command", ""))
+        return Described(f"Bash: {_one_line(command, 160)}", _clip(command, MAX_DETAIL), bash_rule(command), easy)
     if tool == "WebFetch":
         url = str(tool_input.get("url", ""))
-        return Described(f"WebFetch: {_one_line(url, 160)}", _clip(url, MAX_DETAIL), webfetch_rule(url))
-    if tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+        return Described(f"WebFetch: {_one_line(url, 160)}", _clip(url, MAX_DETAIL), webfetch_rule(url), easy)
+    if tool in FILE_TOOLS:
         path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
         body = json.dumps(
             {k: v for k, v in tool_input.items() if k not in ("file_path", "notebook_path")},
@@ -113,10 +184,10 @@ def describe(tool: str, tool_input: dict[str, Any]) -> Described:
             default=str,
         )
         # file edits: allow them all with the "파일 수정 허용" permission instead of one rule per file
-        return Described(f"{tool}: {_one_line(path, 160)}", _clip(f"{path}\n\n{body}", MAX_DETAIL), None)
+        return Described(f"{tool}: {_one_line(path, 160)}", _clip(f"{path}\n\n{body}", MAX_DETAIL), None, easy)
     text = json.dumps(tool_input, ensure_ascii=False, default=str)
     rule = tool if tool in REMEMBERABLE_TOOLS else None
-    return Described(f"{tool}: {_one_line(text, 160)}", _clip(text, MAX_DETAIL), rule)
+    return Described(f"{tool}: {_one_line(text, 160)}", _clip(text, MAX_DETAIL), rule, easy)
 
 
 def fingerprint(tool: str, tool_input: dict[str, Any]) -> str:
@@ -147,15 +218,24 @@ class ApprovalRequest:
     fingerprint: str
     expires_at: datetime
     status: ApprovalStatus = ApprovalStatus.PENDING
+    plain: str = ""  # 📋 쉬운 말 (empty for requests saved before it existed)
     id: Optional[int] = None
     created_at: datetime = field(default_factory=utcnow)
     decided_at: Optional[datetime] = None
 
     @classmethod
-    def ask(
-        cls, *, task_id: int, employee_id: int, office_id: int, tool: str, tool_input: dict[str, Any], wait: timedelta
+    def ask(  # noqa: PLR0913
+        cls,
+        *,
+        task_id: int,
+        employee_id: int,
+        office_id: int,
+        tool: str,
+        tool_input: dict[str, Any],
+        wait: timedelta,
+        workdir: Optional[str] = None,
     ) -> ApprovalRequest:
-        d = describe(tool, tool_input)
+        d = describe(tool, tool_input, workdir)
         now = utcnow()
         return cls(
             task_id=task_id,
@@ -166,6 +246,7 @@ class ApprovalRequest:
             detail=d.detail,
             rule=d.rule,
             fingerprint=fingerprint(tool, tool_input),
+            plain=d.plain,
             expires_at=now + wait,
             created_at=now,
         )

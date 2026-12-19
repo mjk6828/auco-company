@@ -36,13 +36,14 @@
 | `work` | `Workflow` | 🧩 저장된 그림: 노드(직원·사용자 지시·✋ 확인·위치) 1~8개와 화살표 0~16개, 고리 금지, 빈칸 `{이름}` 5개까지. 미완성도 저장(직원 없음·빈 지시), 실행은 `problems()`가 비어야. 고치기는 `version`이 같을 때만(409). 직원이 나가면 그 노드는 `employee_id=None`. 설계: `docs/specs/2026-12-19-workflow.md` |
 | `work` | `WorkflowRun` | 한 번의 실행: 그림을 복사(빈칸 채움, 채운 지시 8000자까지). 노드 `pending→running→(waiting→)done`, `failed`, `skipped`(그만함). 앞 노드가 모두 `done`이면 시작. 노드가 실패하면 새 노드는 시작하지 않고 일하던 것이 끝나면 실행 `failed`(실패한 노드만 다시). 상태는 노드에서 계산(`_settle`). 저장은 `version` 조건부 UPDATE 한 번. 노드 업무(`Task.run_id/node_id`)는 직원이 나가도 남고 사무실을 닫으면 지운다. ⏰ 예약으로 시작한 실행은 `schedule_id`를 가진다 |
 | `work` | `Schedule` | ⏰ 워크플로우 예약: 요일(0=월, 하나 이상)·시각(`HH:MM`, 5분 단위, 이 컴퓨터 시간)·빈칸 값, 워크플로우마다 5개까지. `next_at`(UTC)은 지금보다 뒤의 다음 시각(서머타임으로 없는 시각은 건너뜀). 켠 예약만 빈칸 값이 모두 있어야 한다. 실행기(`infrastructure/scheduler.Ticker`, `Settings.schedule_tick_s`초마다, 테스트는 0으로 끄고 `app.state.fire_schedules.tick`을 직접 부름)가 때가 된 예약을 `version` 조건부 저장으로 먼저 차지한 뒤 실행한다: 2분 넘게 늦으면 놓침(따라잡지 않음), 같은 워크플로우에 돌거나 확인을 기다리거나 멈춘 실행이 있으면 건너뜀. 워크플로우를 지우거나 사무실을 닫으면 같이 지운다 |
+| `kit` | `Kit` (저장 안 함) | 🎁 꾸러미: 앱에 들어 있는 JSON(`app/kit/kits/*.json`, `read_kit`으로 모양 검사)으로 사무실·직원(권한 묶음 `access`)·레시피를 한 번에 만든다. 사무실·직원·레시피는 각 컨텍스트의 유스케이스(`OpenOffice`·`HireEmployee`·`CreateWorkflow`)로만 만들어 같은 검사를 다시 거친다. 폴더는 `Settings.work_root`(기본 `~/auco-company`, 테스트는 `<data>/offices`) 아래 이름 폴더, 이미 쓰이거나 비어 있지 않으면 `-2`…. `own_folder` 꾸러미는 사용자가 폴더를 고른다. 중간에 실패하면 사무실을 닫고 이번에 만든 빈 폴더를 지운다. 한 번에 하나(잠금). 설계: `docs/specs/2026-12-20-my-work.md` |
 | `work` | `ApprovalRequest` | `pending→approved/denied/expired/cancelled`, 결정은 한 번(저장소 `close()`가 조건부 UPDATE). 업무가 끝나면 cancelled, 재시작하면 expired, 앱 종료 시 기다리던 요청을 모두 닫음. 위험한 명령은 "항상 허용" 불가(`is_risky`) |
 
 ## 폴더 구조
 
 ```
 app/
-├─ <context>/                  office | staff | work | skill
+├─ <context>/                  office | staff | work | skill | kit
 │  ├─ domain/                  엔티티, 값 객체, 도메인 서비스, 도메인 이벤트, 저장소·포트 인터페이스(Protocol)
 │  ├─ application/             유스케이스(HireEmployee, AssignTask, CancelTask …), 커맨드/결과 DTO
 │  ├─ infrastructure/          SQLModel 테이블과 저장소 구현, claude CLI 어댑터, WebSocket 발행

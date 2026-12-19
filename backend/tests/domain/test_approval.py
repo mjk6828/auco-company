@@ -5,11 +5,14 @@ import pytest
 from app.shared.domain import Conflict, Invalid
 from app.work.domain.approval import (
     MAX_DETAIL,
+    ODD_URL_PLAIN,
+    OUTSIDE_PLAIN,
     ApprovalRequest,
     ApprovalStatus,
     describe,
     fingerprint,
     is_risky,
+    plain,
 )
 
 
@@ -185,3 +188,69 @@ def test_seconds_left_reads_stored_times_as_utc_and_stops_at_zero():
     stored = replace(a, expires_at=a.expires_at.replace(tzinfo=None))  # how SQLite gives it back
     assert stored.seconds_left(now) == a.seconds_left(now)
     assert a.seconds_left(datetime(2999, 1, 1, tzinfo=UTC)) == 0.0
+
+
+# ---------- 📋 쉬운 말 ----------
+
+
+@pytest.mark.parametrize(
+    ("tool", "tool_input", "expected"),
+    [
+        ("WebSearch", {"query": "초보 캠핑 장비"}, '인터넷에서 "초보 캠핑 장비"을(를) 검색하려고 해요.'),
+        ("WebFetch", {"url": "https://Blog.Naver.com/a?b=1"}, "blog.naver.com 사이트의 글을 읽으려고 해요."),
+        ("WebFetch", {"url": "nonsense"}, ODD_URL_PLAIN),
+        ("Write", {"file_path": "/w/out/대본.md", "content": "x"}, "대본.md 파일을 만들거나 고치려고 해요."),
+        ("Edit", {}, "파일을 만들거나 고치려고 해요."),
+        ("Bash", {"command": "npm test"}, "컴퓨터에서 명령을 실행하려고 해요. 개발을 잘 모르겠다면 거절해도 괜찮아요."),
+        ("mcp__x__y", {}, "mcp__x__y 도구를 쓰려고 해요."),
+    ],
+)
+def test_every_request_gets_a_plain_line(tool, tool_input, expected):
+    assert plain(tool, tool_input) == expected
+    assert describe(tool, tool_input).plain == expected
+
+
+def test_a_risky_command_is_flagged_and_agent_text_stays_one_short_line():
+    assert plain("Bash", {"command": "rm -rf out"}).startswith("⚠️")
+    line = plain("WebSearch", {"query": 'a"b\n' + "가" * 200})
+    assert "\n" not in line and "\"a'b" in line and len(line) < 100
+    assert ask("WebSearch", {"query": "x"}).plain == '인터넷에서 "x"을(를) 검색하려고 해요.'
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://evil.com\\@naver.com/",  # another parser would fetch evil.com: never name naver.com
+        "https://naver.com@evil.com/",
+        "https://nаver.com/",  # Cyrillic а
+        "http://127.0.0.1/",
+        "file:///etc/passwd",
+    ],
+)
+def test_an_address_we_cannot_name_honestly_says_so(url):
+    assert plain("WebFetch", {"url": url}) == ODD_URL_PLAIN
+
+
+def test_a_long_site_name_keeps_its_end_where_the_real_domain_is():
+    line = plain("WebFetch", {"url": "https://naver.com." + "a" * 70 + ".evil.com/x"})
+    assert line.startswith("…") and "evil.com 사이트" in line and "naver.com" not in line
+
+
+def test_a_file_outside_the_office_folder_is_flagged():
+    inside = plain("Write", {"file_path": "/w/team/결과물/대본.md"}, "/w/team")
+    assert inside == "대본.md 파일을 만들거나 고치려고 해요."
+    assert plain("Write", {"file_path": "결과물/a.md"}, "/w/team") == "a.md 파일을 만들거나 고치려고 해요."
+    for outside in ("/Users/me/.ssh/authorized_keys", "/w/team/../other/a.md", "../../x.md", "/w/teammate/a.md"):
+        assert plain("Edit", {"file_path": outside}, "/w/team").endswith(OUTSIDE_PLAIN), outside
+
+
+def test_hidden_direction_marks_in_agent_names_are_dropped():
+    line = plain("Write", {"file_path": "invoice\u202egnp.exe"}, None)
+    assert "\u202e" not in line and "invoice gnp.exe" in line
+
+
+def test_reading_is_said_plainly_and_flagged_outside_the_office():
+    assert plain("Read", {"file_path": "/w/team/a.md"}, "/w/team") == "a.md을(를) 읽으려고 해요."
+    assert plain("Read", {"file_path": "/w/team-x/a.md"}, "/w/team").endswith(OUTSIDE_PLAIN)
+    assert plain("Grep", {"pattern": "x", "path": "/etc"}, "/w/team").endswith(OUTSIDE_PLAIN)
+    assert plain("Glob", {"pattern": "*.py"}, "/w/team") == "파일을 찾거나 읽으려고 해요."

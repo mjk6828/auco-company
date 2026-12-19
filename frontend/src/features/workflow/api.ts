@@ -1,5 +1,5 @@
 import { json, req } from "@/shared/api";
-import type { AiWorkflowDraft, RunDetail, Schedule, ScheduleDraft, Workflow, WorkflowDraft, WorkflowRun } from "./types";
+import type { AiWorkflowDraft, RunDetail, RunRating, Schedule, ScheduleDraft, Workflow, WorkflowDraft, WorkflowRun } from "./types";
 
 export const workflowApi = {
   list: (officeId: number) => req<Workflow[]>(`/api/offices/${officeId}/workflows`),
@@ -20,6 +20,9 @@ export const workflowApi = {
   /** ▶ 넘기기 (after the owner looked at a ✋ node's result). */
   handOff: (runId: number, nodeId: string) =>
     req<WorkflowRun>(`/api/runs/${runId}/nodes/${encodeURIComponent(nodeId)}/hand-off`, { method: "POST" }),
+  /** 📋 👍 / ✏️ / 👎 on a finished run's 결과물 (null: take it back). Refused (409) unless the run is done. */
+  rate: (runId: number, rating: RunRating | null) =>
+    req<WorkflowRun>(`/api/runs/${runId}/rating`, { method: "PUT", body: json({ rating }) }),
   /** 🔁 실패한 곳부터 다시. */
   retry: (runId: number) => req<WorkflowRun>(`/api/runs/${runId}/retry`, { method: "POST" }),
   /** ■ 그만하기. */

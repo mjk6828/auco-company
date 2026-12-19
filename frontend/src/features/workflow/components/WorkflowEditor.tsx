@@ -18,6 +18,7 @@ import {
   problems as problemsOf,
   removeNode,
 } from "../model/graph";
+import { MAX_ABOUT, MAX_EXAMPLE, MAX_HINT, guideOf, nodeOrder, recipeBody } from "../model/recipe";
 import type { Schedule, Workflow, WorkflowDraft, WorkflowRun } from "../types";
 import { NodeInspector } from "./NodeInspector";
 import { RunDialog } from "./RunDialog";
@@ -123,7 +124,7 @@ export function WorkflowEditor({
   const save = () =>
     act(async () => {
       const sent = edits;
-      const body = { ...draft, title: draft.title.trim() };
+      const body = recipeBody(draft);
       const saved = workflow
         ? await workflowApi.update(workflow.id, edits?.base ?? workflow.version, body)
         : await workflowApi.create(officeId, body);
@@ -153,8 +154,12 @@ export function WorkflowEditor({
   const node = selected?.kind === "node" && draft.nodes.some((n) => n.id === selected.id) ? selected.id : null;
   const cannotRun = dirty ? "먼저 💾 저장해 주세요." : issues.run[0] ?? null;
 
+  const nameOf = (id: number | null) => employees.find((e) => e.id === id)?.name ?? "직원 없음";
+  const order = nodeOrder(draft.nodes, draft.edges);
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
+      <p className="font-display text-sm text-ink-soft">🛠 고급: 워크플로우 편집</p>
       {initial && workflow === null && (
         <div className="rounded-2xl border-2 border-dashed border-[#c9b8ff] bg-[#f6f2ff] px-3 py-2 text-sm" role="note">
           <p>✨ AI 초안이에요. 노드마다 지시를 읽어 보고 고친 뒤 💾 저장해 주세요. 저장하기 전에는 아무것도 실행되지 않아요.</p>
@@ -164,8 +169,8 @@ export function WorkflowEditor({
       <div className="flex flex-wrap items-center gap-2">
         <input
           className="input min-w-[220px] flex-1 font-display text-lg"
-          placeholder="워크플로우 이름 (예: 주간 보고서 만들기)"
-          aria-label="워크플로우 이름"
+          placeholder="레시피 이름 (예: 주간 보고서 만들기)"
+          aria-label="레시피 이름"
           maxLength={MAX_TITLE}
           value={draft.title}
           onChange={(e) => change({ ...draft, title: e.target.value })}
@@ -184,10 +189,10 @@ export function WorkflowEditor({
             type="button"
             className="btn btn-primary"
             disabled={busy || cannotRun !== null}
-            title={cannotRun ?? (blanks.length ? `빈칸 ${blanks.join(", ")}을(를) 채우고 실행해요` : "지금 실행해요")}
+            title={cannotRun ?? (blanks.length ? `칸 ${blanks.join(", ")}을(를) 채우고 돌려요` : "지금 돌려요")}
             onClick={() => (blanks.length ? setRunning(true) : act(() => start({})))}
           >
-            ▶ 실행
+            ▶ 돌리기
           </button>
         )}
         {workflow && (
@@ -220,7 +225,7 @@ export function WorkflowEditor({
 
       {stale && (
         <p className="rounded-2xl bg-[#fff3d6] px-3 py-2 text-sm">
-          다른 곳에서 이 워크플로우가 바뀌었어요. 저장하면 거절돼요.{" "}
+          다른 곳에서 이 레시피가 바뀌었어요. 저장하면 거절돼요.{" "}
           <button
             type="button"
             className="underline"
@@ -239,6 +244,76 @@ export function WorkflowEditor({
           {note ?? issues.save[0] ?? `실행하려면: ${issues.run.join(" ")}`}
         </p>
       )}
+
+      <details className="rounded-2xl bg-white px-3 py-2 shadow-sm">
+        <summary className="cursor-pointer font-display text-sm">
+          📋 레시피 카드 <span className="text-xs text-ink-soft">— 한 줄 설명 · 칸 안내 · 결과물</span>
+        </summary>
+        <div className="mt-2 grid gap-3 md:grid-cols-2">
+          <label className="flex flex-col gap-1">
+            <span className="label">한 줄 설명</span>
+            <input
+              className="input !py-1 text-sm"
+              maxLength={MAX_ABOUT}
+              placeholder="예: 주제 하나로 영상 기획부터 대본까지"
+              value={draft.about ?? ""}
+              onChange={(e) => change({ ...draft, about: e.target.value })}
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="label">결과물로 보여 줄 단계</span>
+            <select
+              className="input !py-1 text-sm"
+              value={draft.deliverable && draft.nodes.some((n) => n.id === draft.deliverable) ? draft.deliverable : ""}
+              onChange={(e) => change({ ...draft, deliverable: e.target.value || null })}
+            >
+              <option value="">마지막 단계</option>
+              {order.map((id, i) => {
+                const n = draft.nodes.find((x) => x.id === id)!;
+                return (
+                  <option key={id} value={id}>
+                    {i + 1}. {nameOf(n.employee_id)} — {n.prompt.slice(0, 24) || "(할 일 없음)"}
+                  </option>
+                );
+              })}
+            </select>
+          </label>
+          {blanks.length === 0 ? (
+            <p className="text-xs text-ink-soft md:col-span-2">
+              지시에 <code className="rounded bg-cream px-1">{"{주제}"}</code>처럼 칸을 넣으면 돌릴 때마다 채울 수 있어요. 칸마다 안내와 예시를 여기서 적어요.
+            </p>
+          ) : (
+            blanks.map((b) => {
+              const g = guideOf(draft.fields, b);
+              const put = (patch: Partial<typeof g>) =>
+                change({ ...draft, fields: { ...(draft.fields ?? {}), [b]: { ...g, ...patch } } });
+              return (
+                <div key={b} className="flex flex-col gap-1 md:col-span-2">
+                  <span className="label">채울 칸 {`{${b}}`}</span>
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      className="input !w-auto min-w-0 flex-1 !py-1 text-sm"
+                      maxLength={MAX_HINT}
+                      placeholder="안내 (예: 어떤 영상인가요?)"
+                      aria-label={`${b} 안내`}
+                      value={g.hint}
+                      onChange={(e) => put({ hint: e.target.value })}
+                    />
+                    <input
+                      className="input !w-auto min-w-0 flex-1 !py-1 text-sm"
+                      maxLength={MAX_EXAMPLE}
+                      placeholder="예시 (예: 초보 캠핑 장비 5가지)"
+                      aria-label={`${b} 예시`}
+                      value={g.example}
+                      onChange={(e) => put({ example: e.target.value })}
+                    />
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </details>
 
       <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-white px-3 py-2 shadow-sm">
         <span className="text-xs text-ink-soft">직원을 캔버스로 끌어다 놓거나 ＋</span>
@@ -318,7 +393,7 @@ export function WorkflowEditor({
         />
       )}
       {running && workflow && (
-        <RunDialog title={workflow.title} blanks={blanks} onRun={start} onClose={() => setRunning(false)} />
+        <RunDialog title={workflow.title} blanks={blanks} fields={workflow.fields} onRun={start} onClose={() => setRunning(false)} />
       )}
     </div>
   );

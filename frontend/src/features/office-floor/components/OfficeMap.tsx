@@ -212,7 +212,7 @@ function Whiteboard({ count, flowing, waiting, onOpen }: { count: number; flowin
       className="absolute flex flex-col items-center rounded-lg border-4 border-[#b9c7d8] bg-white shadow-sm transition hover:-translate-y-0.5"
       style={{ left: WHITEBOARD.x, top: WHITEBOARD.y, width: WHITEBOARD.w, height: WHITEBOARD.h, zIndex: 5 }}
       onClick={onOpen}
-      aria-label={`워크플로우 보드 열기 (${count}개${flowing ? `, 도는 실행 ${flowing}개` : ""}${waiting ? `, 확인할 실행 ${waiting}개` : ""})`}
+      aria-label={`레시피 보드 열기 (${count}개${flowing ? `, 도는 실행 ${flowing}개` : ""}${waiting ? `, 확인할 실행 ${waiting}개` : ""})`}
     >
       <svg viewBox="0 0 100 36" className="mt-1 h-9 w-[92px]" aria-hidden>
         {count > 0 ? (
@@ -227,7 +227,7 @@ function Whiteboard({ count, flowing, waiting, onOpen }: { count: number; flowin
           <path d="M14 22 q10 -12 20 0 t20 0 t20 0" fill="none" stroke="#d5deea" strokeWidth="2.5" strokeLinecap="round" />
         )}
       </svg>
-      <span className="font-display text-[10px] leading-3 text-[#6f86a6]">🧩 워크플로우</span>
+      <span className="font-display text-[10px] leading-3 text-[#6f86a6]">📋 레시피</span>
       {waiting > 0 && (
         <span className="absolute -right-2 -top-2 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#ff7a59] px-1 text-[10px] font-bold text-white">
           {waiting}
