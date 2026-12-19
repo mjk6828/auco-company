@@ -124,3 +124,8 @@ export const STEP_LABEL: Record<StepState, string> = {
   cancelled: "🚫 취소",
   skipped: "— 안 함",
 };
+
+/** The lead's final report of a relay (not a step: no relay_step), the latest if there are several. */
+export function finalReport(tasks: Task[], relayId: number): Task | undefined {
+  return tasks.filter((t) => t.relay_id === relayId && t.kind === "report").at(-1);
+}

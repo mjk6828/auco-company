@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { Task } from "../types";
-import { REPORT_LIMIT, applyReport, isReport, reportTime } from "./reports";
+import { REPORT_LIMIT, applyReport, isReport, ownerTodos, reportSource, reportTime, reportTitle } from "./reports";
 
 const task = (id: number, over: Partial<Task> = {}): Task => ({
   id,
   office_id: 1,
   employee_id: 1,
   prompt: "일",
-  kind: "order",
+  kind: "report",
   status: "done",
   result: "끝",
   cost_usd: null,
@@ -16,13 +16,16 @@ const task = (id: number, over: Partial<Task> = {}): Task => ({
   finished_at: null,
   relay_id: null,
   relay_step: null,
+  issue_id: 9,
   ...over,
 });
 
 describe("isReport", () => {
-  it("takes done and failed work, not talk, unfinished or cancelled work", () => {
+  it("takes the lead's final reports that ended, nothing else", () => {
     expect(isReport(task(1))).toBe(true);
-    expect(isReport(task(1, { status: "failed", kind: "report" }))).toBe(true);
+    expect(isReport(task(1, { status: "failed" }))).toBe(true);
+    expect(isReport(task(1, { kind: "order" }))).toBe(false);
+    expect(isReport(task(1, { kind: "relay" }))).toBe(false);
     expect(isReport(task(1, { kind: "meeting_opinion" }))).toBe(false);
     expect(isReport(task(1, { status: "running" }))).toBe(false);
     expect(isReport(task(1, { status: "cancelled" }))).toBe(false);
@@ -42,7 +45,7 @@ describe("applyReport", () => {
     const list = [task(5)];
     expect(applyReport(list, task(7, { office_id: 2 }), 1)).toBe(list);
     expect(applyReport(list, task(7, { status: "running" }), 1)).toBe(list);
-    expect(applyReport(list, task(7, { kind: "meeting_close" }), 1)).toBe(list);
+    expect(applyReport(list, task(7, { kind: "relay" }), 1)).toBe(list);
   });
 
   it("keeps at most the page size", () => {
@@ -50,6 +53,38 @@ describe("applyReport", () => {
     const next = applyReport(full, task(100), 1);
     expect(next).toHaveLength(REPORT_LIMIT);
     expect(next[0].id).toBe(100);
+  });
+});
+
+describe("report title, source and to-dos", () => {
+  const report = [
+    "",
+    "  [일부 완료] 비밀번호 찾기 — 화면은 됐고 메일은 남음  ",
+    "결론.",
+    "■ 사용자가 할 일",
+    "1. backend/.env 에 SMTP 값 넣기",
+    "   2) 다시 맡기기",
+    "- 메모(번호 아님)",
+    "■ 참고",
+    "3. 이건 세지 않음",
+  ].join("\n");
+
+  it("takes the first line as the title, none for a failed run or an empty report", () => {
+    expect(reportTitle(task(1, { result: report }))).toBe("[일부 완료] 비밀번호 찾기 — 화면은 됐고 메일은 남음");
+    expect(reportTitle(task(1, { result: "x".repeat(200) }), 10)).toBe("xxxxxxxxx…");
+    expect(reportTitle(task(1, { status: "failed", result: "오류" }))).toBeNull();
+    expect(reportTitle(task(1, { result: " \n " }))).toBeNull();
+  });
+
+  it("counts only the numbered items of the owner's section", () => {
+    expect(ownerTodos(report)).toBe(2);
+    expect(ownerTodos("■ 사용자가 할 일\n없음\n■ 참고")).toBe(0);
+    expect(ownerTodos(null)).toBe(0);
+  });
+
+  it("names where the report comes from", () => {
+    expect(reportSource(task(1))).toBe("📋 이슈");
+    expect(reportSource(task(1, { issue_id: null, relay_id: 3 }))).toBe("🔗 이어 달리기");
   });
 });
 

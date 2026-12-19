@@ -30,6 +30,8 @@ export interface Task {
   /** A 🔗 relay step: which relay, which step (0-based). */
   relay_id: number | null;
   relay_step: number | null;
+  /** 📋 issue work (its plan's tasks, meeting turns, the lead's report). */
+  issue_id: number | null;
 }
 
 export interface TaskEvent {
