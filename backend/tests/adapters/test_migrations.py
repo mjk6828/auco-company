@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -23,12 +24,11 @@ TABLES = {
     "meeting_note",
     "skill",
     "role_card",
-    "relay",
     "workflow",
     "workflow_run",
     "alembic_version",
 }
-HEAD = "0008"
+HEAD = "0009"
 
 
 def head(db: Database) -> str:
@@ -109,7 +109,6 @@ def test_later_migrations_fill_defaults_for_existing_rows(tmp_path: Path):
         assert c.execute(text("select issue_id from task")).scalar_one() is None  # 0004
         assert c.execute(text("select skills from employee")).scalar_one() == "[]"  # 0005
         assert c.execute(text("select role_emoji from employee")).scalar_one() == "🔍"  # 0006: QA's emoji
-        assert c.execute(text("select relay_id from task")).scalar_one() is None  # 0007
         assert c.execute(text("select run_id from task")).scalar_one() is None  # 0008
 
 
@@ -319,7 +318,7 @@ def test_0006_downgrade_removes_role_cards_and_role_emoji(tmp_path: Path):
 
 def test_0007_downgrade_drops_relays_and_relay_work_that_0006_cannot_read(tmp_path: Path):
     db = Database(tmp_path)
-    upgrade_db(db.engine)
+    alembic(db, command.upgrade, "0007")
     _office_and_staff(db)
     with db.engine.begin() as c:
         c.execute(
@@ -344,7 +343,7 @@ def test_0007_downgrade_drops_relays_and_relay_work_that_0006_cannot_read(tmp_pa
         assert c.execute(text("select kind from task")).scalars().all() == ["order"]
         assert c.execute(text("select count(*) from taskevent")).scalar_one() == 0
     alembic(db, command.upgrade, "head")
-    assert "relay" in inspect(db.engine).get_table_names() and "relay_step" in columns(db, "task")
+    assert "relay" not in inspect(db.engine).get_table_names() and "relay_step" not in columns(db, "task")
 
 
 def test_0008_downgrade_drops_workflows_and_their_work_that_0007_cannot_read(tmp_path: Path):
@@ -375,3 +374,70 @@ def test_0008_downgrade_drops_workflows_and_their_work_that_0007_cannot_read(tmp
         assert c.execute(text("select count(*) from taskevent")).scalar_one() == 0
     alembic(db, command.upgrade, "head")
     assert "workflow_run" in inspect(db.engine).get_table_names() and "node_id" in columns(db, "task")
+
+
+def test_0009_turns_each_relay_into_a_one_line_workflow_and_a_run(tmp_path: Path):
+    db = Database(tmp_path)
+    alembic(db, command.upgrade, "0008")
+    _office_and_staff(db)
+    steps = json.dumps(
+        [
+            {"employee_id": 1, "prompt": "보기"},
+            {"employee_id": 2, "prompt": "고치기"},
+            {"employee_id": 1, "prompt": "정리"},
+        ],
+        ensure_ascii=False,
+    )
+    with db.engine.begin() as c:
+        for title, status, at in (("가" * 50, "waiting", 1), ("", "cancelled", 1), ("깨짐", "running", 9)):
+            c.execute(
+                text(
+                    "insert into relay (office_id, title, steps, confirm_each, status, at, failure, created_at,"
+                    " updated_at) values (1, :t, :s, 1, :st, :at, NULL, '2026-01-01', '2026-01-02')"
+                ),
+                {"t": title, "s": steps, "st": status, "at": at},
+            )
+        for relay, step, status in (
+            (1, 0, "done"),
+            (1, 1, "done"),
+            (2, 0, "done"),
+            (2, 1, "cancelled"),
+            (3, 0, "done"),
+        ):
+            c.execute(
+                text(
+                    "insert into task (office_id, employee_id, prompt, status, created_at, kind, relay_id, relay_step)"
+                    " values (1, 1, '일', :st, '2026-01-01', 'relay', :r, :step)"
+                ),
+                {"st": status, "r": relay, "step": step},
+            )
+        c.execute(text("insert into taskevent (task_id, kind, summary, created_at) values (5, 'text', 'x', '2026')"))
+    alembic(db, command.upgrade, "0009")
+    assert "relay" not in inspect(db.engine).get_table_names() and "relay_id" not in columns(db, "task")
+    with db.engine.connect() as c:
+        wfs = c.execute(text("select id, title, nodes, edges from workflow order by id")).all()
+        runs = c.execute(text("select id, workflow_id, title, states, status from workflow_run order by id")).all()
+        tasks = c.execute(text("select id, kind, run_id, node_id from task order by id")).all()
+        assert c.execute(text("select count(*) from taskevent")).scalar_one() == 0  # the unreadable relay's work
+    assert [w.title for w in wfs] == ["가" * 39 + "…", "이어 달리기"]
+    nodes = json.loads(wfs[0].nodes)
+    assert [(n["id"], n["employee_id"], n["prompt"], n["confirm"]) for n in nodes] == [
+        ("n1", 1, "보기", True),
+        ("n2", 2, "고치기", True),
+        ("n3", 1, "정리", True),
+    ]
+    assert json.loads(wfs[0].edges) == [{"source": "n1", "target": "n2"}, {"source": "n2", "target": "n3"}]
+    assert [(r.workflow_id, r.status, json.loads(r.states)) for r in runs] == [
+        (wfs[0].id, "waiting", {"n1": "done", "n2": "waiting", "n3": "pending"}),
+        (wfs[1].id, "cancelled", {"n1": "done", "n2": "skipped", "n3": "skipped"}),
+    ]
+    assert [(t.kind, t.run_id, t.node_id) for t in tasks] == [
+        ("workflow", runs[0].id, "n1"),
+        ("workflow", runs[0].id, "n2"),
+        ("workflow", runs[1].id, "n1"),
+        ("workflow", runs[1].id, "n2"),
+    ]
+    alembic(db, command.downgrade, "0008")  # the converted relays stay workflows
+    assert "relay" in inspect(db.engine).get_table_names()
+    with db.engine.connect() as c:
+        assert c.execute(text("select count(*) from workflow_run")).scalar_one() == 2

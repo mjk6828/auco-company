@@ -38,10 +38,8 @@ export function clockTime(iso: string) {
 }
 
 /** A small tag for task kinds other than a plain order (null: no tag). */
-export function kindTag(kind: TaskKind, relayStep?: number | null): { label: string; title: string } | null {
+export function kindTag(kind: TaskKind): { label: string; title: string } | null {
   switch (kind) {
-    case "relay":
-      return { label: `🔗 ${relayStep != null ? `${relayStep + 1}단계` : "이어 달리기"}`, title: "이어 달리기의 한 단계" };
     case "workflow":
       return { label: "🧩 워크플로우", title: "워크플로우의 한 노드" };
     case "routine":

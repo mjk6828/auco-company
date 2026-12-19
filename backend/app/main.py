@@ -46,7 +46,6 @@ from .staff.infrastructure.skill_library import SkillLibraryAdapter
 from .staff.interface.router import build_roles_router
 from .staff.interface.router import build_router as staff_router
 from .work.application import issues as issue_cases
-from .work.application import relays as relay_cases
 from .work.application import use_cases as work
 from .work.application import workflows as workflow_cases
 from .work.application.ask_once import AskOnce
@@ -63,7 +62,6 @@ from .work.infrastructure.directories import (
 from .work.infrastructure.issues import SqlIssueRepository
 from .work.infrastructure.live import publish_work_to_live
 from .work.infrastructure.queue import AsyncioTaskQueue
-from .work.infrastructure.relays import SqlRelayRepository
 from .work.infrastructure.repository import SqlTaskRepository
 from .work.infrastructure.skill_shelf import SkillShelfAdapter
 from .work.infrastructure.tokens import InMemoryRunTokens
@@ -71,7 +69,6 @@ from .work.infrastructure.workflows import SqlRunRepository, SqlWorkflowReposito
 from .work.interface.issues import build_router as issues_router
 from .work.interface.mcp import PATH as MCP_PATH
 from .work.interface.mcp import build_mcp
-from .work.interface.relays import build_router as relays_router
 from .work.interface.router import build_router as work_router
 from .work.interface.workflows import build_router as workflows_router
 
@@ -179,14 +176,6 @@ def create_app(
     advance_issue = issue_cases.AdvanceIssue(*meeting_deps)
     revise_plan, approve_plan = issue_cases.RevisePlan(*meeting_deps), issue_cases.ApprovePlan(*meeting_deps)
     finish_issue = issue_cases.FinishIssue(issue_repo, bus)
-    relay_repo = SqlRelayRepository(db)
-    relay_deps = (relay_repo, task_repo, members, queue, bus)
-    start_relay = relay_cases.StartRelay(*relay_deps, workplaces)
-    advance_relay = relay_cases.AdvanceRelay(*relay_deps)
-    hand_off_relay, retry_relay = relay_cases.HandOffRelay(*relay_deps), relay_cases.RetryRelayStep(*relay_deps)
-    cancel_relay = relay_cases.CancelRelay(relay_repo, task_repo, cancel, bus)
-    list_relays, get_relay = relay_cases.ListRelays(relay_repo), relay_cases.GetRelay(relay_repo, task_repo)
-    clear_office_relays = relay_cases.ClearOfficeRelays(relay_repo, task_repo)
     workflow_repo, run_repo = SqlWorkflowRepository(db), SqlRunRepository(db)
     create_workflow = workflow_cases.CreateWorkflow(workflow_repo, members, bus, workplaces)
     update_workflow = workflow_cases.UpdateWorkflow(workflow_repo, members, bus)
@@ -208,14 +197,12 @@ def create_app(
     # ---------- cross-context reactions ----------
     async def _office_closed(ev: OfficeClosed) -> None:
         clear_office_issues(ev.office_id)  # first: cancellations while the staff leaves must not move issues on
-        clear_office_relays(ev.office_id)  # (nor relays)
         clear_office_workflows(ev.office_id)  # (nor workflow runs)
         await dismiss_office_staff(ev.office_id)
 
     async def _employee_removed(ev: EmployeeRemoved) -> None:
         await clear_employee_work(ev.employee_id)
         await advance_issue.after_leaving(ev.office_id)  # an issue waiting on their (now deleted) queue goes on
-        await advance_relay.after_leaving(ev.office_id, ev.employee_id)  # a relay that needs them stops
         await advance_run.after_leaving(ev.office_id, ev.employee_id)  # their unfinished nodes fail
         await forget_leaver(ev.office_id, ev.employee_id)  # their nodes in saved workflows wait for someone else
 
@@ -235,7 +222,6 @@ def create_app(
 
     async def _task_changed(ev: TaskChanged) -> None:
         await advance_issue(ev.task)
-        await advance_relay(ev.task)
         await advance_run(ev.task)
 
     bus.subscribe(OfficeClosed, _office_closed)
@@ -257,9 +243,7 @@ def create_app(
             recover_work()  # before the staff reset, so recovery does not flag anyone as failed
             for t in advance_issue.after_restart():  # after recovery: a turn or task that was running is gone now
                 queue.submit(t.employee_id, t.id)  # type: ignore[arg-type]
-            for t in advance_relay.after_restart():  # likewise: a step that ended unheard moves its relay on
-                queue.submit(t.employee_id, t.id)  # type: ignore[arg-type]
-            for t in advance_run.after_restart():  # and a node that ended unheard moves its run on
+            for t in advance_run.after_restart():  # likewise: a node that ended unheard moves its run on
                 queue.submit(t.employee_id, t.id)  # type: ignore[arg-type]
             reset_staff()
             async with mcp_server.session_manager.run():
@@ -313,7 +297,6 @@ def create_app(
             finish_issue,
         )
     )
-    app.include_router(relays_router(start_relay, list_relays, get_relay, hand_off_relay, retry_relay, cancel_relay))
     app.include_router(
         workflows_router(
             create_workflow,

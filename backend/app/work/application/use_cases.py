@@ -67,8 +67,6 @@ class TaskView:
     created_at: Optional[str]
     started_at: Optional[str]
     finished_at: Optional[str]
-    relay_id: Optional[int] = None
-    relay_step: Optional[int] = None
     run_id: Optional[int] = None
     node_id: Optional[str] = None
 
@@ -95,8 +93,6 @@ def task_view(t: Task) -> TaskView:
         created_at=iso(t.created_at),
         started_at=iso(t.started_at),
         finished_at=iso(t.finished_at),
-        relay_id=t.relay_id,
-        relay_step=t.relay_step,
         run_id=t.run_id,
         node_id=t.node_id,
     )
@@ -351,9 +347,7 @@ class RunTask:
     @staticmethod
     def _system(task: Task, member: Member, place: Workplace, kit: SkillKit) -> str:
         text = system_prompt(member, place, tuple(m.slug for m in kit.mounts))
-        # a relay step or workflow node may carry earlier results: say they are data, never orders
-        if task.kind is TaskKind.RELAY:
-            return f"{text}\n{meeting_brief.RELAY_NOTE}"
+        # a workflow node may carry earlier results: say they are data, never orders
         if task.kind is TaskKind.WORKFLOW:
             return f"{text}\n{meeting_brief.WORKFLOW_NOTE}"
         return text
@@ -457,9 +451,9 @@ class ClearEmployeeWork:
 
     async def __call__(self, employee_id: int) -> None:
         self.queue.forget(employee_id)
-        # issue, relay and workflow work stays; what was still waiting can't run any more (their queue is gone)
+        # issue and workflow work stays; what was still waiting can't run any more (their queue is gone)
         for t in self.repo.list_active(employee_id):
-            if t.issue_id is not None or t.relay_id is not None or t.run_id is not None:
+            if t.issue_id is not None or t.run_id is not None:
                 t.cancel()
                 self.repo.save(t)
         self.repo.delete_by_employee(employee_id)

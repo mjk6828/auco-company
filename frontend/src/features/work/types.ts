@@ -2,8 +2,8 @@ export type TaskStatus = "queued" | "running" | "done" | "failed" | "cancelled";
 /**
  * order = the owner wrote it, routine = the employee's default work ("▶ 기본 업무").
  * Issue work: meeting_* = a turn in an issue's meeting (talk only), issue = one task of an approved plan,
- * report = the lead's report on the plan. relay = one step of a 🔗 relay (its prompt may carry the previous
- * step's result, agent output: text only).
+ * report = the lead's report on the plan. workflow = one node of a 🧩 workflow run (its prompt may carry earlier
+ * nodes' results, agent output: text only).
  */
 export type TaskKind =
   | "order"
@@ -13,7 +13,6 @@ export type TaskKind =
   | "meeting_close"
   | "issue"
   | "report"
-  | "relay"
   | "workflow";
 
 export interface Task {
@@ -28,9 +27,6 @@ export interface Task {
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
-  /** A 🔗 relay step: which relay, which step (0-based). */
-  relay_id: number | null;
-  relay_step: number | null;
   /** A 🧩 workflow node: which run, which node. */
   run_id: number | null;
   node_id: string | null;

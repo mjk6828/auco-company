@@ -24,20 +24,18 @@ class TaskKind(str, Enum):
     MEETING_CLOSE = "meeting_close"  # the lead writes the plan (no tools, structured answer)
     ISSUE = "issue"  # one task of an approved plan (normal work, with tools)
     REPORT = "report"  # the lead puts the plan's results together (normal work, with tools)
-    RELAY = "relay"  # one step of a 🔗 relay (normal work, with tools; may carry the previous step's result)
     WORKFLOW = "workflow"  # one node of a 🧩 workflow run (normal work, with tools; may carry earlier results)
 
     @property
     def keeps_session(self) -> bool:
         """Runs in (and updates) the employee's work session. Talk and the report don't: what they read is other
-        agents' output, which must not stay in anyone's working context. A relay step may carry the previous
-        step's result, so it neither continues nor keeps a session either."""
+        agents' output, which must not stay in anyone's working context. A workflow node may carry earlier
+        nodes' results, so it neither continues nor keeps a session either."""
         return self not in (
             TaskKind.MEETING_OPEN,
             TaskKind.MEETING_OPINION,
             TaskKind.MEETING_CLOSE,
             TaskKind.REPORT,
-            TaskKind.RELAY,
             TaskKind.WORKFLOW,
         )
 
@@ -80,8 +78,6 @@ class Task:
     cost_usd: Optional[float] = None
     issue_id: Optional[int] = None  # part of an issue (a meeting turn, a planned task or the lead's report)
     issue_step: Optional[int] = None  # meeting turn: which meeting of the issue; planned task: its plan index
-    relay_id: Optional[int] = None  # a step of a 🔗 relay
-    relay_step: Optional[int] = None  # which step (0-based)
     run_id: Optional[int] = None  # a node of a 🧩 workflow run
     node_id: Optional[str] = None  # which node
     id: Optional[int] = None
@@ -99,8 +95,6 @@ class Task:
         kind: TaskKind = TaskKind.ORDER,
         issue_id: Optional[int] = None,
         issue_step: Optional[int] = None,
-        relay_id: Optional[int] = None,
-        relay_step: Optional[int] = None,
         run_id: Optional[int] = None,
         node_id: Optional[str] = None,
     ) -> Task:
@@ -113,8 +107,6 @@ class Task:
             kind=kind,
             issue_id=issue_id,
             issue_step=issue_step,
-            relay_id=relay_id,
-            relay_step=relay_step,
             run_id=run_id,
             node_id=node_id,
         )

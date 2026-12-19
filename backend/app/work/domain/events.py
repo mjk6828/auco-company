@@ -6,7 +6,6 @@ from typing import Optional
 from ...shared.domain import DomainEvent
 from .approval import ApprovalRequest
 from .issue import Issue, MeetingNote
-from .relay import Relay
 from .task import LogEntry, Task, TaskStatus
 from .workflow import Workflow
 from .workflow_run import WorkflowRun
@@ -67,13 +66,6 @@ class MeetingNoted(DomainEvent):
 
     office_id: int
     note: MeetingNote
-
-
-@dataclass(frozen=True, kw_only=True)
-class RelayChanged(DomainEvent):
-    """Started, moved on, stopped or ended. Carries a snapshot for live views."""
-
-    relay: Relay
 
 
 @dataclass(frozen=True, kw_only=True)
