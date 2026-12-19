@@ -45,9 +45,10 @@ class TaskKind(str, Enum):
         return self in (TaskKind.MEETING_OPEN, TaskKind.MEETING_OPINION, TaskKind.MEETING_CLOSE)
 
 
-# 📥 보고함: work that ended with something to show (a meeting turn is talk, not a report; a cancelled task has none)
+# 📥 보고함: the lead's final reports (an issue's or a relay's end) that ended, written for the owner to read.
+# Other work's results stay in each employee's work log. docs/specs/2026-12-19-final-report.md
 REPORTED_STATUSES = (TaskStatus.DONE, TaskStatus.FAILED)
-TALK_KINDS = tuple(k for k in TaskKind if k.is_talk)
+REPORT_KINDS = (TaskKind.REPORT,)
 
 
 class LogKind(str, Enum):

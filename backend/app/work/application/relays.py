@@ -210,7 +210,25 @@ class AdvanceRelay(_Relays):
         go_on = relay.step_done()
         if not self.relays.save(relay, expect=RelayStatus.RUNNING, at=at):
             return _Changes()
-        return self._start_step(relay) if go_on else _Changes(relay=relay)
+        if go_on:
+            return self._start_step(relay)
+        report = self._final_report(relay) if relay.status is RelayStatus.DONE else None  # not when WAITING
+        return _Changes(relay=relay, tasks=[report] if report else [])
+
+    def _final_report(self, relay: Relay) -> Optional[Task]:
+        """The relay is done: the 👑 lead writes its final report for the 📥 보고함 (no lead → no report). Not a
+        step (no relay_step): it never moves the relay."""
+        writer = next((m for m in self.members.members_of(relay.office_id) if m.is_lead), None)
+        if writer is None:
+            return None
+        done = [t for t in self.tasks.list_by_relay(relay.id) if t.status is TaskStatus.DONE]  # type: ignore[arg-type]
+        steps = []
+        for i, step in enumerate(relay.steps):
+            last = [t for t in done if t.relay_step == i][-1:]
+            who = self.members.find(last[0].employee_id) if last else None
+            steps.append(brief.StepReport(who.name if who else "?", step.prompt, last[0].result or "" if last else ""))
+        prompt = brief.relay_report_prompt(relay, steps)
+        return self.tasks.add(Task.assign(relay.office_id, writer.id, prompt, TaskKind.REPORT, relay_id=relay.id))
 
     async def after_leaving(self, office_id: int, employee_id: int) -> None:
         """Someone left: their waiting relay tasks were cancelled with no event (a working employee can't leave).
