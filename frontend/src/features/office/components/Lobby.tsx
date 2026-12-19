@@ -7,9 +7,11 @@ import { SkillLibrary } from "@/features/skill";
 import { Avatar } from "@/features/staff";
 import { officeApi } from "../api";
 import { useOffices } from "../hooks/useOffices";
+import { MAX_DIVISIONS, groupOffices } from "../model/divisions";
 import { theme } from "../model/themes";
-import type { Health, OfficeSummary } from "../types";
+import type { Division, Health, OfficeSummary } from "../types";
 import { CreateOfficeDialog } from "./CreateOfficeDialog";
+import { DivisionHeader, DivisionPicker, NewDivision } from "./DivisionPanel";
 
 function HealthBadge({ health, error }: { health: Health | null; error: string | null }) {
   if (error) return <span className="rounded-full bg-[#ffeaea] px-3 py-1 text-sm text-[#d14b4b]">🔌 백엔드 꺼짐</span>;
@@ -23,7 +25,17 @@ function HealthBadge({ health, error }: { health: Health | null; error: string |
   );
 }
 
-function OfficeCard({ office, onDeleted }: { office: OfficeSummary; onDeleted: () => void }) {
+function OfficeCard({
+  office,
+  divisions,
+  onDeleted,
+  onMoved,
+}: {
+  office: OfficeSummary;
+  divisions: Division[];
+  onDeleted: () => void;
+  onMoved: () => void;
+}) {
   const t = theme(office.theme);
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -72,6 +84,8 @@ function OfficeCard({ office, onDeleted }: { office: OfficeSummary; onDeleted: (
           <div className="mt-1 text-sm text-ink-soft">
             👥 {office.headcount}명 · {office.working > 0 ? `⌨️ ${office.working}명 일하는 중` : "🌿 한가해요"}
           </div>
+          {office.blurb && <div className="mt-0.5 truncate text-xs text-ink-soft">{office.blurb}</div>}
+          <DivisionPicker office={office} divisions={divisions} onMoved={onMoved} />
           {error && <div className="mt-1 text-xs text-red-500">{error}</div>}
         </div>
         <button
@@ -87,7 +101,7 @@ function OfficeCard({ office, onDeleted }: { office: OfficeSummary; onDeleted: (
 
 export function Lobby() {
   const router = useRouter();
-  const { offices, health, error, reload: load } = useOffices();
+  const { offices, divisions, health, error, reload: load } = useOffices();
   const [creating, setCreating] = useState(false);
   const [library, setLibrary] = useState(false);
 
@@ -123,9 +137,36 @@ export function Lobby() {
         </div>
       )}
 
-      <h2 className="mb-3 font-display text-xl text-ink-soft">🗂 팀 사무실</h2>
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <h2 className="flex-1 font-display text-xl text-ink-soft">🗂 팀 사무실</h2>
+        {!error && divisions.length < MAX_DIVISIONS && <NewDivision onCreated={load} />}
+      </div>
+      {offices &&
+        groupOffices(offices, divisions)
+          .filter((g) => g.division)
+          .map((g) => (
+            <section key={g.division!.id} className="mb-8">
+              <DivisionHeader division={g.division!} offices={offices} onChanged={load} />
+              {g.offices.length === 0 ? (
+                <p className="rounded-2xl border-2 border-dashed border-line p-4 text-sm text-ink-soft">
+                  아직 팀이 없어요. 팀 카드 아래의 🏢 칸에서 이 본부를 골라 넣어 주세요.
+                </p>
+              ) : (
+                <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                  {g.offices.map((o) => (
+                    <OfficeCard key={o.id} office={o} divisions={divisions} onDeleted={load} onMoved={load} />
+                  ))}
+                </div>
+              )}
+            </section>
+          ))}
+      {divisions.length > 0 && <h2 className="mb-3 font-display text-lg text-ink-soft">본부 없는 팀</h2>}
       <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-        {offices?.map((o) => <OfficeCard key={o.id} office={o} onDeleted={load} />)}
+        {offices &&
+          groupOffices(offices, divisions)
+            .filter((g) => !g.division)
+            .flatMap((g) => g.offices)
+            .map((o) => <OfficeCard key={o.id} office={o} divisions={divisions} onDeleted={load} onMoved={load} />)}
         <button
           onClick={() => setCreating(true)}
           disabled={!!error}

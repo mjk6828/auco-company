@@ -4,11 +4,12 @@ import { useCallback, useEffect, useState } from "react";
 import type { StaffLiveMessage } from "@/features/staff";
 import { useLive } from "@/shared/live";
 import { officeApi } from "../api";
-import type { Health, OfficeSummary } from "../types";
+import type { Division, Health, OfficeSummary } from "../types";
 
-/** Lobby data: all offices with headcount, plus backend/claude health. Refreshes on staff changes. */
+/** Lobby data: all offices with headcount, 🏢 divisions, plus backend/claude health. Refreshes on staff changes. */
 export function useOffices() {
   const [offices, setOffices] = useState<OfficeSummary[] | null>(null);
+  const [divisions, setDivisions] = useState<Division[]>([]);
   const [health, setHealth] = useState<Health | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -20,6 +21,7 @@ export function useOffices() {
       },
       (e) => setError(e.message),
     );
+    officeApi.divisions().then(setDivisions, () => {});
     officeApi.health().then(setHealth, () => {});
   }, []);
 
@@ -28,5 +30,5 @@ export function useOffices() {
     if (m.type === "employee" || m.type === "employee_removed") reload();
   });
 
-  return { offices, health, error, reload };
+  return { offices, divisions, health, error, reload };
 }

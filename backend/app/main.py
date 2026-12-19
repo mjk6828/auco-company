@@ -16,7 +16,7 @@ from .migrate import upgrade_db
 from .office.application import use_cases as office
 from .office.domain.events import OfficeClosed
 from .office.infrastructure.folders import LocalFolderBrowser
-from .office.infrastructure.repository import SqlOfficeRepository
+from .office.infrastructure.repository import SqlDivisionRepository, SqlOfficeRepository
 from .office.infrastructure.staff_directory import StaffDirectoryAdapter
 from .office.interface.router import build_router as office_router
 from .settings import Settings
@@ -150,7 +150,13 @@ def create_app(
     open_office = office.OpenOffice(office_repo)
     list_offices = office.ListOffices(office_repo, staff_directory)
     update_office = office.UpdateOffice(office_repo)
-    close_office = office.CloseOffice(office_repo, staff_directory, bus)
+    division_repo = SqlDivisionRepository(db)
+    close_office = office.CloseOffice(office_repo, staff_directory, bus, division_repo)
+    list_divisions = office.ListDivisions(division_repo, office_repo)
+    create_division = office.CreateDivision(division_repo)
+    update_division = office.UpdateDivision(division_repo, office_repo)
+    delete_division = office.DeleteDivision(division_repo)
+    move_office = office.MoveOffice(office_repo, division_repo)
     browse_folders = office.BrowseFolders(LocalFolderBrowser())
 
     # ---------- work ----------
@@ -299,7 +305,19 @@ def create_app(
     )
     register_error_handlers(app)
     app.include_router(
-        office_router(open_office, get_office, list_offices, update_office, close_office, browse_folders)
+        office_router(
+            open_office,
+            get_office,
+            list_offices,
+            update_office,
+            close_office,
+            browse_folders,
+            list_divisions,
+            create_division,
+            update_division,
+            delete_division,
+            move_office,
+        )
     )
     app.include_router(staff_router(hire, update_employee, fire, list_employees, appoint_lead))
     app.include_router(build_roles_router(list_roles, create_role, update_role, delete_role, draft_role))
