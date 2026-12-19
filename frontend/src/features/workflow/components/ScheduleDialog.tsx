@@ -59,7 +59,7 @@ export function ScheduleDialog({
 
         {schedules.map((s) => (
           <ScheduleCard
-            key={`${s.id}-${s.version}`}
+            key={s.id} // not the version: the ticker's updates must not throw away a form being filled in
             schedule={s}
             blanks={workflow.blanks}
             onSaved={onSaved}
