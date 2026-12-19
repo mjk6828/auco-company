@@ -10,7 +10,7 @@ from typing import Optional
 
 from sqlalchemy import Index
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Field, SQLModel, col, delete, select
+from sqlmodel import Field, SQLModel, col, delete, select, update
 
 from ...shared.domain import Conflict, DomainError, utcnow
 from ...shared.infrastructure.db import Database
@@ -221,6 +221,15 @@ class SqlIssueRepository:
         with self.db.session() as s:
             q = select(IssueRow).where(IssueRow.parent_id == parent_id).order_by(col(IssueRow.id))
             return _readable(s.exec(q).all())
+
+    def detach_parts(self, parent_ids: list[int]) -> None:
+        with self.db.session() as s:
+            s.exec(
+                update(IssueRow)  # type: ignore[call-overload]
+                .where(col(IssueRow.parent_id).in_(parent_ids))
+                .values(parent_id=None, part_index=None, handoff="[]")
+            )
+            s.commit()
 
     def github_numbers(self, office_id: int, repo: str) -> dict[int, int]:
         """🐙 GitHub issue number → board issue id, for what this office already imported from `repo`."""

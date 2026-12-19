@@ -288,12 +288,15 @@ class DivisionIssue:
     def collect_step(self) -> int:
         return COLLECT_STEP + self.collects
 
-    def start_collect(self, head_id: int, head_office_id: int, note: str = "") -> None:
-        """Every part ended (or 🔁 다시 모으기 after the report, or after the report failed)."""
-        again = self.status is DivisionStatus.REVIEW or (
-            self.status is DivisionStatus.FAILED and self.failed_in == "collect"
-        )
-        if self.status is not DivisionStatus.RUNNING and not again:
+    def start_collect(self, head_id: int, head_office_id: int, note: str = "", again: bool = False) -> None:
+        """Every part ended (from RUNNING), or 🔁 다시 모으기 (`again`: after the report, or after it failed)."""
+        if again:
+            if not (
+                self.status is DivisionStatus.REVIEW
+                or (self.status is DivisionStatus.FAILED and self.failed_in == "collect")
+            ):
+                raise Conflict("보고가 나온 뒤(또는 보고에 실패한 뒤)에만 다시 모을 수 있어요.")
+        elif self.status is not DivisionStatus.RUNNING:
             raise Conflict("지금은 보고를 모을 수 없어요.")
         self._memo(note)
         self.head_id, self.head_office_id = head_id, head_office_id

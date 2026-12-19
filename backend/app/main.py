@@ -235,7 +235,7 @@ def create_app(
         close=division_cases.CloseDivisionIssue(*division_deps, cancel=cancel, close_team_issue=close_issue),
     )
     advance_division = division_cases.AdvanceDivision(*division_deps)
-    clear_division_issues = division_cases.ClearDivisionIssues(division_issue_repo, task_repo, cancel)
+    clear_division_issues = division_cases.ClearDivisionIssues(division_issue_repo, issue_repo, task_repo, cancel)
     workflow_repo, run_repo, schedule_repo = SqlWorkflowRepository(db), SqlRunRepository(db), SqlScheduleRepository(db)
     create_workflow = workflow_cases.CreateWorkflow(workflow_repo, members, bus, workplaces)
     # its own AskOnce and lock: a role draft and a workflow draft may run at once (two talk-only claude runs at most)

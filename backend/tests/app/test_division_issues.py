@@ -286,4 +286,16 @@ def test_deleting_the_division_takes_its_board_but_team_issues_stay(api: Api, tm
     first = approve(api, i)["parts"][0]["issue_id"]
     api.call("DELETE", f"/api/divisions/{d['id']}", 204)
     api.call("GET", f"/api/division-issues/{i['id']}", 404)
-    assert team_issue(api, first)["issue"]["office_id"] == offices[0]["id"]
+    kept = team_issue(api, first)["issue"]
+    assert (kept["office_id"], kept["parent_id"], kept["part_index"]) == (offices[0]["id"], None, None)
+    other = api.call("POST", "/api/divisions", 201, json={"name": "새 본부"})
+    api.call("PUT", f"/api/offices/{offices[0]['id']}/division", json={"division_id": other["id"]})
+    assert post(api, other["id"])["id"] != i["id"]  # a deleted division issue's id is never given again
+
+
+def test_collecting_again_only_after_the_report(api: Api, tmp_path: Path):
+    _, _, _, i = split_ready(api, tmp_path)
+    approve(api, i)
+    r = api.c.post(f"/api/division-issues/{i['id']}/recollect", json={})
+    assert r.status_code == 409 and "보고가 나온 뒤" in r.json()["detail"]
+    assert detail(api, i["id"])["issue"]["status"] == "running"

@@ -120,7 +120,9 @@ def note_view(n: DivisionNote) -> DivisionNoteView:
 
 
 def _team_issues(issues: IssueRepository, d: DivisionIssue) -> dict[int, Issue]:
-    return {i.id: i for i in issues.list_by_parent(d.id) if i.id is not None}  # type: ignore[arg-type]
+    """The team issues this division issue made (by its own record of them, not only their parent_id)."""
+    own = {i for i in d.part_issues if i is not None}
+    return {i.id: i for i in issues.list_by_parent(d.id) if i.id in own}  # type: ignore[arg-type]
 
 
 def _issue_states(d: DivisionIssue, team: dict[int, Issue]) -> list[Optional[str]]:
@@ -468,7 +470,7 @@ class _Division:
 
     # ---------- the report ----------
 
-    def _collect(self, d: DivisionIssue, done: _Changes, note: str = "") -> _Changes:
+    def _collect(self, d: DivisionIssue, done: _Changes, note: str = "", again: bool = False) -> _Changes:
         """Every part ended (or 🔁 다시 모으기): the division's head team's lead, now, writes the report."""
         before = d.status
         head: Optional[Member] = None
@@ -478,7 +480,7 @@ class _Division:
             head, head_office = self._head(d)
         except DomainError as exc:
             reason = str(exc)
-        d.start_collect(head.id if head else 0, head_office or 0, note)
+        d.start_collect(head.id if head else 0, head_office or 0, note, again)
         if head is None:
             d.fail(f"보고를 모으지 못했어요: {reason}")
             if not self.repo.save(d, expect=before):
@@ -601,7 +603,7 @@ class Recollect(_Division):
         self._ensure_idle(d)
         if d.split is None:
             raise Conflict("나누기 안이 없어 모을 수 없어요.")
-        done = self._collect(d, _Changes(), note=note)
+        done = self._collect(d, _Changes(), note=note, again=True)
         if done.issue is None:
             raise Conflict("본부 이슈가 그사이 바뀌었어요. 다시 확인해 주세요.")
         await self._announce(done)
@@ -637,8 +639,9 @@ class CloseDivisionIssue(_Division):
         self.repo.save(d)  # closed first: nothing that ends from now on moves it on
         await self._announce(_Changes(issue=d))
         await self._stop_turns(d, self.cancel)
+        own = {i for i in d.part_issues if i is not None}
         for team_issue in _team_issues(self.issues, d).values():
-            if team_issue.status not in (IssueStatus.DONE, IssueStatus.CLOSED):
+            if team_issue.id in own and team_issue.status not in (IssueStatus.DONE, IssueStatus.CLOSED):
                 try:
                     await self.close_team_issue(team_issue.id)  # type: ignore[arg-type]
                 except DomainError:
@@ -718,8 +721,10 @@ class ClearDivisionIssues:
     """The division was deleted: its board goes (the turns still running stop). Team issues stay on their
     teams' boards as ordinary issues."""
 
-    def __init__(self, repo: DivisionIssueRepository, tasks: TaskRepository, cancel: CancelTask) -> None:
-        self.repo, self.tasks, self.cancel = repo, tasks, cancel
+    def __init__(
+        self, repo: DivisionIssueRepository, issues: IssueRepository, tasks: TaskRepository, cancel: CancelTask
+    ) -> None:
+        self.repo, self.issues, self.tasks, self.cancel = repo, issues, tasks, cancel
 
     async def __call__(self, division_id: int) -> None:
         active = [d for d in self.repo.list_by_division(division_id) if d.is_active]
@@ -732,6 +737,7 @@ class ClearDivisionIssues:
                     await _stop(self.cancel, task.id)  # type: ignore[arg-type]
         ids = self.repo.delete_by_division(division_id)
         if ids:
+            self.issues.detach_parts(ids)  # ordinary issues from now on: no later division issue can claim them
             self.tasks.delete_division_work(ids)
 
 

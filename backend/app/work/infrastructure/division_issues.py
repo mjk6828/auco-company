@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 
 class DivisionIssueRow(SQLModel, table=True):
     __tablename__ = "division_issue"
+    __table_args__ = {"sqlite_autoincrement": True}  # a deleted id is never given again (team issues point at it)
 
     id: Optional[int] = Field(default=None, primary_key=True)
     division_id: int = Field(index=True)

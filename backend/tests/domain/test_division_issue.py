@@ -88,10 +88,14 @@ def test_the_steps():
     with pytest.raises(Conflict):
         d.skip(0)
     d.skip(1)
+    with pytest.raises(Conflict, match="보고가 나온 뒤"):
+        d.start_collect(10, 1, again=True)  # 다시 모으기 while the teams work
     d.start_collect(10, 1)
     assert (d.status, d.collect_step) == (DivisionStatus.COLLECTING, 100_001)
     d.fail("보고 실패")
-    d.start_collect(10, 1, "짧게")  # 🔁 다시 모으기 after a failed report
+    with pytest.raises(Conflict):
+        d.start_collect(10, 1)  # not running any more: only 다시 모으기
+    d.start_collect(10, 1, "짧게", again=True)  # 🔁 다시 모으기 after a failed report
     d.collected("[완료] 본부 보고\x00")
     assert d.report == "[완료] 본부 보고" and d.status is DivisionStatus.REVIEW
     d.finish()
