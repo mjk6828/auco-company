@@ -182,7 +182,7 @@ def create_app(
     )
     approval_repo, waiter = SqlApprovalRepository(db), AsyncioApprovalWaiter()
     request_approval = work.RequestApproval(
-        approval_repo, task_repo, waiter, bus, timedelta(seconds=settings.approval_wait_s), members
+        approval_repo, task_repo, waiter, bus, timedelta(seconds=settings.approval_wait_s), members, workplaces
     )
     decide_approval = work.DecideApproval(approval_repo, task_repo, ToolAllowlistAdapter(allow_tool), waiter, bus)
     list_approvals = work.ListApprovals(approval_repo)

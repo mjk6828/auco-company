@@ -104,38 +104,66 @@ RUN_PLAIN = "컴퓨터에서 명령을 실행하려고 해요. 개발을 잘 모
 RISKY_PLAIN = "⚠️ 파일을 지우거나 인터넷에서 받는 것처럼 조심해야 하는 명령이에요. "
 
 
+ODD_URL_PLAIN = "주소가 이상해서 어느 사이트인지 알기 어려운 글을 읽으려고 해요. 잘 모르겠다면 거절해도 괜찮아요."
+OUTSIDE_PLAIN = " ⚠️ 사무실 폴더 밖의 파일이에요. 잘 모르겠다면 거절해도 괜찮아요."
+MAX_HOST_SHOWN = 60
+
+
 def _name(text: str, n: int) -> str:
-    """A name from the agent's input for the plain line: one line, no quotes to break out of, clipped."""
-    return _one_line(text.replace('"', "'"), n)
+    """A name from the agent's input for the plain line: printable characters only (no bidi or zero-width tricks),
+    one line, no quotes to break out of, clipped."""
+    shown = "".join(c if c.isprintable() else " " for c in text)
+    return _one_line(shown.replace('"', "'"), n)
 
 
-def _host(url: str) -> str:
-    try:
-        return (urlparse(url).hostname or "").lower()
-    except ValueError:
-        return ""
+def _site(url: str) -> Optional[str]:
+    """The site a person can trust to be the one fetched: only for a plain http(s) address that also passes the
+    "always allow" check (no backslash, no user@, ASCII labels, not an IP). The end of a long name is kept: that is
+    where the real domain is."""
+    rule = webfetch_rule(url)
+    if rule is None:
+        return None
+    host = rule[len("WebFetch(domain:") : -1]
+    return host if len(host) <= MAX_HOST_SHOWN else "…" + host[-MAX_HOST_SHOWN:]
 
 
-def plain(tool: str, tool_input: dict[str, Any]) -> str:
+def _inside(path: str, workdir: Optional[str]) -> bool:
+    """Whether a file the agent names is inside the office folder (relative paths count from there)."""
+    if workdir is None:
+        return True  # nothing to compare with: say nothing rather than warn wrongly
+    base = PurePath(workdir)
+    full = PurePath(path) if PurePath(path).is_absolute() else base / path
+    parts: list[str] = []
+    for p in full.parts:
+        if p == "..":
+            if len(parts) > 1:
+                parts.pop()
+        elif p != ".":
+            parts.append(p)
+    return PurePath(*parts).is_relative_to(base) if parts else False
+
+
+def plain(tool: str, tool_input: dict[str, Any], workdir: Optional[str] = None) -> str:
     """📋 쉬운 말 승인: what the employee wants to do, in words for someone who doesn't code."""
     if tool == "WebSearch":
         return f'인터넷에서 "{_name(str(tool_input.get("query", "")), 60)}"을(를) 검색하려고 해요.'
     if tool == "WebFetch":
-        host = _host(str(tool_input.get("url", "")))
-        return f"{_name(host, 80)} 사이트의 글을 읽으려고 해요." if host else "인터넷의 어떤 글을 읽으려고 해요."
+        site = _site(str(tool_input.get("url", "")))
+        return f"{site} 사이트의 글을 읽으려고 해요." if site else ODD_URL_PLAIN
     if tool in FILE_TOOLS:
         path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
         name = PurePath(path).name if path else ""
-        return f"{_name(name, 80)} 파일을 만들거나 고치려고 해요." if name else "파일을 만들거나 고치려고 해요."
+        line = f"{_name(name, 80)} 파일을 만들거나 고치려고 해요." if name else "파일을 만들거나 고치려고 해요."
+        return line if not path or _inside(path, workdir) else line + OUTSIDE_PLAIN
     if tool == "Bash":
         command = str(tool_input.get("command", ""))
         return (RISKY_PLAIN if is_risky(command) else "") + RUN_PLAIN
     return f"{_name(tool, 60)} 도구를 쓰려고 해요."
 
 
-def describe(tool: str, tool_input: dict[str, Any]) -> Described:
+def describe(tool: str, tool_input: dict[str, Any], workdir: Optional[str] = None) -> Described:
     """Domain service: turn a tool call into something a person can judge. Never executes or interprets it."""
-    easy = plain(tool, tool_input)
+    easy = plain(tool, tool_input, workdir)
     if tool == "Bash":
         command = str(tool_input.get("command", ""))
         return Described(f"Bash: {_one_line(command, 160)}", _clip(command, MAX_DETAIL), bash_rule(command), easy)
@@ -190,10 +218,18 @@ class ApprovalRequest:
     decided_at: Optional[datetime] = None
 
     @classmethod
-    def ask(
-        cls, *, task_id: int, employee_id: int, office_id: int, tool: str, tool_input: dict[str, Any], wait: timedelta
+    def ask(  # noqa: PLR0913
+        cls,
+        *,
+        task_id: int,
+        employee_id: int,
+        office_id: int,
+        tool: str,
+        tool_input: dict[str, Any],
+        wait: timedelta,
+        workdir: Optional[str] = None,
     ) -> ApprovalRequest:
-        d = describe(tool, tool_input)
+        d = describe(tool, tool_input, workdir)
         now = utcnow()
         return cls(
             task_id=task_id,
