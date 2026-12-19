@@ -179,3 +179,62 @@ def test_odd_parts_are_left_out_and_the_rest_is_kept():
 def test_a_draft_needs_a_short_wish(api: Api):
     api.call("POST", "/api/kits/draft", 400, json={"goal": "  "})
     api.call("POST", "/api/kits/draft", 400, json={"goal": "가" * 301})
+
+
+@pytest.mark.parametrize("where", ["role", "access", "from", "model"])
+def test_odd_types_in_the_answer_fail_softly_not_with_a_crash(where: str):
+    answer = good()
+    if where == "role":
+        answer["recipe"]["nodes"][1]["role"] = ["writer"]
+    elif where == "from":
+        answer["recipe"]["edges"] = [{"from": ["a"], "to": {"b": 1}}]
+    else:
+        answer["roles"][1][where] = {"x": 1}
+    try:
+        d = kit_draft.read(json.dumps(answer), ACCESS)
+    except Unavailable:
+        return
+    assert all(r.access in ACCESS and r.model in ("haiku", "sonnet") for r in d.kit.roles)
+
+
+def test_a_left_out_step_is_bridged_and_steps_without_arrows_go_in_order():
+    answer = good()
+    answer["recipe"]["nodes"].insert(1, {"key": "x", "role": "nobody", "prompt": "남의 일", "confirm": False})
+    answer["recipe"]["nodes"].append({"key": "c", "role": "writer", "prompt": "마무리", "confirm": False})
+    answer["recipe"]["edges"] = [{"from": "a", "to": "x"}, {"from": "x", "to": "b"}, {"from": "b", "to": "c"}]
+    [recipe] = kit_draft.read(json.dumps(answer), ACCESS).kit.recipes
+    assert recipe.edges == (("n1", "n2"), ("n2", "n3"))
+    answer["recipe"]["edges"] = []
+    [recipe] = kit_draft.read(json.dumps(answer), ACCESS).kit.recipes
+    assert recipe.edges == (("n1", "n2"), ("n2", "n3"))
+    answer["recipe"]["edges"] = [{"from": "a", "to": "b"}]  # c is left loose
+    with pytest.raises(Unavailable):
+        kit_draft.read(json.dumps(answer), ACCESS)
+
+
+def test_a_drafted_role_title_fits_the_staff_rules_and_makes(api: Api, runner: FakeRunner):
+    answer = good()
+    answer["roles"][0]["role"] = '"아주 아주 긴 직무 이름이 스무 글자를 훌쩍 넘어요"'
+    answer["roles"][1]["name"] = "몽'글`"
+    answering(runner, answer)
+    doc = api.call("POST", "/api/kits/draft", json={"goal": "캠핑 블로그"})["kit"]["doc"]
+    assert len(doc["roles"][0]["role"]) <= 20 and '"' not in doc["roles"][0]["role"]
+    assert doc["roles"][1]["name"] == "몽글"
+    api.call("POST", "/api/kits/install", 201, json={"kit": doc})
+
+
+def test_a_sent_kit_is_capped_before_anything_is_made(api: Api):
+    doc = json.loads((Path(__file__).parents[2] / "app/kit/kits/blog-post.json").read_text(encoding="utf-8"))
+    doc["roles"][0]["persona"] = "가" * 5000
+    api.call("POST", "/api/kits/install", 400, json={"kit": doc})
+    doc["roles"][0]["persona"] = "짧게"
+    doc["recipes"][0]["nodes"] *= 3
+    api.call("POST", "/api/kits/install", 400, json={"kit": doc})
+    assert api.call("GET", "/api/offices") == []
+
+
+def test_a_blank_named_again_and_again_counts_once():
+    answer = good()
+    answer["recipe"]["nodes"][1]["prompt"] = "{이름} 폴더, {이름} 브랜치, {이름} 커밋, { 주제 }"
+    [recipe] = kit_draft.read(json.dumps(answer), ACCESS).kit.recipes
+    assert list(recipe.fields) == ["주제"]

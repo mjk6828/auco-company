@@ -23,7 +23,7 @@ MAX_ROLES = 4
 MAX_STEPS = 6
 MAX_BLANKS = 3
 MAX_NAME = 30
-MAX_ROLE = 30
+MAX_ROLE = 20  # the staff domain's role name limit
 MAX_PERSONA = 1500
 MAX_BRIEF = 600
 MAX_PROMPT = 2500
@@ -32,6 +32,7 @@ MAX_ABOUT = 80
 MAX_HINT = 60
 MAX_EXAMPLE = 100
 MAX_ADVICE = 300
+MAX_EDGES = 15
 MAX_EXAMPLE_SHOWN = 6000
 DRAFT_MODELS = ("haiku", "sonnet")
 THEMES = ("mint", "peach", "lemon", "sky", "lavender")  # the office themes
@@ -50,6 +51,7 @@ _KEY = re.compile(r"[a-z0-9]{1,20}")
 _BLANK = re.compile(r"\{([\w ]{1,20})\}")  # the same blanks a 📋 recipe has (checked again when it is saved)
 _AT = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 _ALNUM = re.compile(r"\w", re.UNICODE)
+_QUOTES = str.maketrans("", "", "'\"`")  # names sit inside quotes in system prompts
 
 SYSTEM = (
     "You plan a small team for auco-company, an app where AI employees (claude CLI agents) do the owner's work in a "
@@ -62,7 +64,8 @@ SYSTEM = (
     "- brief: 2-4 short Korean lines of standing rules every employee follows (tone, what not to do, where to put "
     "files: under '결과물/' in the work folder). Always include not making up facts.\n"
     f"- roles: 1 to {MAX_ROLES} employees. key (lowercase letters/digits), a cute Korean name (2-3 syllables), a "
-    "Korean role title, one emoji, persona (2-4 Korean sentences starting '당신은 …예요.' saying how they work), and "
+    "Korean role title (at most 20 characters, no quotes), "
+    "one emoji, persona (2-4 Korean sentences starting '당신은 …예요.' saying how they work), and "
     "access: 'research' (searches the web and reads sites, changes no files), 'write' (writes and edits files in the "
     "folder, searches the web) or 'develop' (changes code and runs commands; asks the owner before each). Pick the "
     "narrowest that fits. model: 'sonnet' (or 'haiku' for simple steps).\n"
@@ -262,12 +265,15 @@ def _roles(answer: dict[str, Any], access: set[str]) -> list[KitRole]:
         roles.append(
             KitRole(
                 key=key,
-                name=name.replace('"', "'"),
-                role=_text(item.get("role"), MAX_ROLE, one_line=True).replace('"', "'") or "팀원",
+                name=name.translate(_QUOTES).strip() or "팀원",
+                role=_text(item.get("role"), MAX_ROLE * 2, one_line=True).translate(_QUOTES).strip()[:MAX_ROLE].strip()
+                or "팀원",
                 emoji=_emoji(item.get("emoji"), "🙂"),
                 persona=_text(item.get("persona"), MAX_PERSONA),
-                model=model if model in DRAFT_MODELS else "sonnet",
-                access=kind if kind in access else "research",  # never wider than asked: the narrowest one
+                model=model if isinstance(model, str) and model in DRAFT_MODELS else "sonnet",
+                access=kind
+                if isinstance(kind, str) and kind in access
+                else "research",  # never wider than asked: the narrowest one
                 look=LOOKS[len(roles) % len(LOOKS)],
             )
         )
@@ -277,23 +283,30 @@ def _roles(answer: dict[str, Any], access: set[str]) -> list[KitRole]:
 def _recipe(raw: Any, roles: set[str]) -> KitRecipe:
     if not isinstance(raw, dict):
         raise Unavailable(FAILED)
+    seen: set[str] = set()  # every key, kept or not: a repeated key never takes another's arrows
     kept: dict[str, tuple[str, str, bool]] = {}
     for item in raw.get("nodes") if isinstance(raw.get("nodes"), list) else []:
-        if not isinstance(item, dict) or len(kept) >= MAX_STEPS:
+        if not isinstance(item, dict) or not isinstance(key := item.get("key"), str) or key in seen:
             continue
-        key, role = item.get("key"), item.get("role")
+        seen.add(key)
+        role = item.get("role")
         order = _text(item.get("prompt"), MAX_PROMPT)
-        if not isinstance(key, str) or key in kept or role not in roles or not order:
-            continue  # a repeated key, an employee we do not have or no work order: leave it out
-        kept[key] = (str(role), order, item.get("confirm") is True)
+        if not isinstance(role, str) or role not in roles or not order or len(kept) >= MAX_STEPS:
+            continue  # an employee we do not have, no work order or one step too many: leave it out
+        kept[key] = (role, order, item.get("confirm") is True)
     if not kept:
         raise Unavailable(FAILED)
-    arrows: list[tuple[str, str]] = []
+    nexts: dict[str, list[str]] = {k: [] for k in seen}
     for e in raw.get("edges") if isinstance(raw.get("edges"), list) else []:
-        if isinstance(e, dict) and (a := e.get("from")) in kept and (b := e.get("to")) in kept:
-            if a != b and (a, b) not in arrows:
-                arrows.append((a, b))
+        if isinstance(e, dict) and isinstance(a := e.get("from"), str) and isinstance(b := e.get("to"), str):
+            if a in nexts and b in nexts and a != b and b not in nexts[a]:
+                nexts[a].append(b)
+    arrows = [(a, b) for a in kept for b in _reach(a, nexts, kept)][:MAX_EDGES]
     keys = list(kept)
+    if not arrows and len(keys) > 1:
+        arrows = list(zip(keys, keys[1:], strict=False))  # no arrows at all: one after another, in the order given
+    if not _joined(keys, arrows):
+        raise Unavailable(FAILED)  # a step that nothing leads to or from would stop every run
     depth = _depths(keys, arrows)
     if depth is None:
         raise Unavailable(FAILED)  # the arrows go round in a loop
@@ -308,7 +321,9 @@ def _recipe(raw: Any, roles: set[str]) -> KitRecipe:
         nodes.append(KitNode(ids[k], role, order, confirm, LEFT + col * COLUMN, TOP + row * ROW))
     blanks: list[str] = []
     for n in nodes:
-        blanks += [b for b in _BLANK.findall(n.prompt) if b not in blanks]
+        for b in (x.strip() for x in _BLANK.findall(n.prompt)):
+            if b and b not in blanks:  # each blank once, however often a step names it
+                blanks.append(b)
     if len(blanks) > MAX_BLANKS:
         raise Unavailable(FAILED)
     fields: dict[str, tuple[str, str]] = {}
@@ -320,6 +335,35 @@ def _recipe(raw: Any, roles: set[str]) -> KitRecipe:
     title = _text(raw.get("title"), MAX_TITLE, one_line=True) or "✨ 새 레시피"
     edges = tuple((ids[a], ids[b]) for a, b in arrows)
     return KitRecipe(title, _text(raw.get("about"), MAX_ABOUT, True), fields, tuple(nodes), edges, deliverable)
+
+
+def _reach(start: str, nexts: dict[str, list[str]], kept: dict[str, Any]) -> list[str]:
+    """The kept steps after `start`, going through left-out ones (a → x → b keeps a → b when x was left out)."""
+    out: list[str] = []
+    todo, passed = list(nexts[start]), {start}
+    while todo:
+        n = todo.pop(0)
+        if n in passed:
+            continue
+        passed.add(n)
+        if n in kept:
+            out.append(n)
+        else:
+            todo += nexts[n]
+    return out
+
+
+def _joined(keys: list[str], arrows: list[tuple[str, str]]) -> bool:
+    near: dict[str, set[str]] = {k: set() for k in keys}
+    for a, b in arrows:
+        near[a].add(b)
+        near[b].add(a)
+    seen, todo = {keys[0]}, [keys[0]]
+    while todo:
+        for j in near[todo.pop()] - seen:
+            seen.add(j)
+            todo.append(j)
+    return len(seen) == len(keys)
 
 
 def _schedule(raw: Any) -> Optional[tuple[list[int], str]]:
