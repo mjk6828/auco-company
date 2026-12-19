@@ -38,11 +38,14 @@ def _steps(raw: str) -> tuple[RelayStep, ...]:
 
 
 def _relay(r: RelayRow) -> Relay:
+    steps = _steps(r.steps)
+    if not 0 <= r.at < len(steps):
+        raise ValueError("step out of range")
     return Relay(
         id=r.id,
         office_id=r.office_id,
         title=r.title,
-        steps=_steps(r.steps),
+        steps=steps,
         confirm_each=r.confirm_each,
         status=RelayStatus(r.status),
         at=r.at,

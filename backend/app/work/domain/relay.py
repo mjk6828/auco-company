@@ -98,8 +98,9 @@ class Relay:
         return step == self.at
 
     def still_to_run(self) -> set[int]:
-        """Employees of the current step and the ones after it."""
-        return {s.employee_id for s in self.steps[self.at :]}
+        """Employees of the steps not done yet (waiting: the current step is done already)."""
+        start = self.at + 1 if self.status is RelayStatus.WAITING else self.at
+        return {s.employee_id for s in self.steps[start:]}
 
     # ---------- the run ----------
 
@@ -130,6 +131,8 @@ class Relay:
         """Someone who still has a step to run left the office: the relay can't go on as written."""
         if not self.status.is_active:
             raise Conflict("이미 멈춘 이어 달리기예요.")
+        if self.status is RelayStatus.WAITING:
+            self.at += 1  # the current step was done: a retry starts at the next one, with that result
         self._stop(reason)
 
     def retry(self, members: set[int]) -> None:

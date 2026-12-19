@@ -70,6 +70,7 @@ def test_an_unreadable_row_is_skipped(db):
     good = repo.add(make())
     with db.session() as s:
         s.add(RelayRow(office_id=1, title="깨짐", steps="not json"))
+        s.add(RelayRow(office_id=1, title="범위 밖", steps='[{"employee_id": 1, "prompt": "a"}]', at=3))
         s.commit()
     assert [x.id for x in repo.list_by_office(1, 20)] == [good.id]
     assert repo.get(good.id + 1) is None
