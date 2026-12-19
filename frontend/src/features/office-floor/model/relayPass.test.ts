@@ -32,7 +32,15 @@ describe("relayPass", () => {
     expect(relayPass(seen, relay({ id: 2, at: 1 }))).toBeNull(); // retry of step 2 after it stopped there
   });
 
-  it("passes for a relay first heard of after its first step (a hand-off)", () => {
-    expect(relayPass(new Map(), relay({ at: 2 }))).toEqual({ from: 2, to: 3 });
+  it("only notes a relay first heard of later on (the page opened after it started)", () => {
+    const seen = new Map<number, number>();
+    expect(relayPass(seen, relay({ at: 1 }))).toBeNull();
+    expect(relayPass(seen, relay({ at: 2 }))).toEqual({ from: 2, to: 3 });
+  });
+
+  it("passes on a hand-off after waiting", () => {
+    const seen = new Map<number, number>();
+    relayPass(seen, relay({ status: "waiting" }));
+    expect(relayPass(seen, relay({ at: 1 }))).toEqual({ from: 1, to: 2 });
   });
 });

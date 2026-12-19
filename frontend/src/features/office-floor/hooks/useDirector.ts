@@ -252,11 +252,16 @@ export class Stage {
   relayPass(fromId: number, toId: number) {
     const from = this.actors.get(fromId);
     if (!from || from.leaving) return;
-    clearTimeout(from.sceneTimer); // the report walk for the step that just ended: this is where the result goes
-    const to = this.actors.get(toId);
-    if (this.reduced || !to || to.leaving || to === from) this.say(from, PASS_BUBBLE, 3000);
-    else this.play(from, passScript(to.standing.desk));
-    this.changed();
+    // in place of the report walk for the step that just ended (this is where its result goes), and like it a
+    // moment later: by then their status has caught up and their work script has ended
+    clearTimeout(from.sceneTimer);
+    from.sceneTimer = setTimeout(() => {
+      if (from.leaving || this.actors.get(fromId) !== from) return;
+      const to = this.actors.get(toId);
+      const walk = !this.reduced && to && !to.leaving && to !== from;
+      if (!walk || !this.play(from, passScript(to.standing.desk))) this.say(from, PASS_BUBBLE, 3000);
+      this.changed();
+    }, REPORT_SETTLE_MS);
   }
 
   private say(a: Actor, bubble: Bubble, ms: number) {
