@@ -25,7 +25,8 @@
 
 | 컨텍스트 | 애그리거트 루트 | 주요 규칙 |
 |---|---|---|
-| `office` | `Office` | 작업 폴더는 존재하는 절대 경로. 일하는 직원이 있으면 닫을 수 없음 |
+| `office` | `Office` | 작업 폴더는 존재하는 절대 경로. 일하는 직원이 있으면 닫을 수 없음. 🏢 본부는 하나에만(`division_id`), 팀 소개(`blurb`)는 한 줄 100자 |
+| `office` | `Division` | 🏢 본부(최대 10개): 이름(한 줄 20자)·이모지·본부장 팀(`head_office_id`, 소속 팀 중에서만, 그 팀의 👑 팀장이 본부 일). 소속은 사무실 쪽에 둔다. 본부를 지우면 사무실은 소속만 빠지고(한 트랜잭션), 본부장 팀이 빠지거나 닫히면 본부장은 비운다. 설계: `docs/specs/2026-12-19-division.md` |
 | `staff` | `Employee` | 책상은 사무실당 최대 8개(`MAX_DESKS`). 일하는 중에는 내보낼 수 없음. "항상 허용" 규칙(`allowed_tools`)은 최대 50개. 👑 팀장(`is_lead`)은 사무실당 한 명(`AppointLead`가 기존 팀장을 내림). 직무 이름은 한 줄 20자·따옴표 없음(바꿀 때만 검사), 직무 이모지(`role_emoji`)는 채용 때 복사 |
 | `staff` | `RoleCard` | 📇 내 직무(최대 30개). 기본 직무 6개는 코드 상수 `BUILTIN_ROLES`(DB에 없음, 고칠 수 없음)이고 내 직무와 이름이 겹칠 수 없음(대소문자·NFC 무시). 추천 스킬은 사용 중인 것만 새로 넣음, 스킬을 지우면 카드에서도 뗌. 직원은 카드를 참조하지 않고 내용을 복사함. 설계: `docs/specs/2026-12-19-custom-roles.md` |
 | `work` | `Task` (자식 엔티티 `TaskEvent`) | 상태 전이 `queued→running→done/failed/cancelled`. 한 직원은 한 번에 한 업무. 📥 보고함(`ListReports`)은 팀장 최종 보고(`REPORT_KINDS`)의 완료·실패만 |

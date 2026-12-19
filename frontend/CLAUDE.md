@@ -16,7 +16,7 @@
 src/
 ├─ app/                        라우트만. 페이지는 feature의 공개 컴포넌트를 조립하는 얇은 껍데기
 ├─ features/
-│  ├─ office/                  로비(Lobby), 사무실 만들기/닫기, 바닥 테마, 헬스 체크
+│  ├─ office/                  로비(Lobby), 사무실 만들기/닫기, 바닥 테마, 헬스 체크, 🏢 본부 묶음(DivisionPanel: 본부 설정·팀 소개·카드의 본부 고르기, model/divisions)
 │  ├─ office-floor/            사무실 화면(OfficeView): 맵·캐릭터 이동·말풍선, 직원 패널(EmployeePanel), 📥 보고함 창(ReportDialog),
 │  │                           연출 감독(hooks/useDirector)과 대본(model/choreography)
 │  │                           — office·staff·work를 조립하는 유일한 feature

@@ -6,6 +6,21 @@ export interface Office {
   workdir: string;
   theme: string;
   created_at: string;
+  /** 🏢 the division it belongs to (null: none). */
+  division_id?: number | null;
+  /** One line about the team, shown to other teams' leads in division meetings. */
+  blurb?: string;
+}
+
+/** 🏢 본부: offices grouped so several teams can work on one thing together. */
+export interface Division {
+  id: number;
+  name: string;
+  emoji: string;
+  /** That office's 👑 lead heads the division (null: nobody yet). */
+  head_office_id: number | null;
+  office_ids: number[];
+  created_at: string;
 }
 
 /** Lobby row: an office with its people. */
