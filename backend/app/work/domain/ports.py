@@ -42,6 +42,7 @@ class Workplace:
     name: str
     workdir: str
     workdir_exists: bool
+    brief: str = ""  # 📋 일 메모: the owner's standing rules for this team's work (owner's words)
 
 
 class MemberDirectory(Protocol):

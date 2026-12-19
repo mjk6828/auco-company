@@ -46,7 +46,9 @@ class WorkplaceDirectoryAdapter:
         o = self.get_office.find(office_id)
         if o is None:
             return None
-        return Workplace(id=office_id, name=o.name, workdir=o.workdir.path, workdir_exists=o.workdir.exists())
+        return Workplace(
+            id=office_id, name=o.name, workdir=o.workdir.path, workdir_exists=o.workdir.exists(), brief=o.brief
+        )
 
 
 class ToolAllowlistAdapter:

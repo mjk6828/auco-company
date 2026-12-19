@@ -167,3 +167,26 @@ def test_failed_run_keeps_its_cost(api, runner):
     e = api.hire(api.office()["id"])
     t = api.order(e["id"])
     assert api.wait_status(e["id"], t["id"], "failed")["cost_usd"] == 0.5
+
+
+def test_the_offices_work_memo_goes_into_every_work_tasks_system_prompt(api):
+    o = api.office("블로그팀")
+    assert (o["icon"], o["brief"]) == ("🏠", "")
+    o = api.call("PATCH", f"/api/offices/{o['id']}", json={"icon": "✍️", "brief": "반말 금지\n1,500자 안팎"})
+    assert (o["icon"], o["brief"]) == ("✍️", "반말 금지\n1,500자 안팎")
+    e = api.hire(o["id"])
+    t = api.order(e["id"])
+    api.wait_status(e["id"], t["id"], "done")
+    prompt = api.runner.requests[-1].system_prompt
+    assert "standing rules" in prompt and "반말 금지\n1,500자 안팎" in prompt
+    assert "반말" not in api.runner.requests[-1].prompt  # the memo is not mixed into the order itself
+
+
+def test_office_icon_and_memo_are_checked(api):
+    o = api.office()
+    api.call("PATCH", f"/api/offices/{o['id']}", 400, json={"icon": "abc"})
+    api.call("PATCH", f"/api/offices/{o['id']}", 400, json={"brief": "가" * 1001})
+    made = api.call(
+        "POST", "/api/offices", 201, json={"name": "영상팀", "workdir": str(api.workdir), "icon": "📺", "brief": "짧게"}
+    )
+    assert (made["icon"], made["brief"]) == ("📺", "짧게")

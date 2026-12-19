@@ -7,8 +7,12 @@ from pathlib import Path
 from typing import Optional
 
 from ...shared.domain import Conflict, Invalid, utcnow
+from ...shared.prompt_blocks import visible_text
+from .division import MAX_EMOJI, one_line
 
 MAX_BLURB = 100
+MAX_BRIEF = 1000  # 📋 일 메모: the owner's standing rules for this team's work
+DEFAULT_ICON = "🏠"
 THEMES = ("mint", "peach", "lavender", "sky", "lemon")
 
 
@@ -48,6 +52,8 @@ class Office:
     created_at: datetime = field(default_factory=utcnow)
     division_id: Optional[int] = None  # 🏢 the division it belongs to (one at most)
     blurb: str = ""  # one line about the team, shown to other teams' leads in division meetings
+    icon: str = DEFAULT_ICON  # 📋 the "내 일" card's emoji
+    brief: str = ""  # 📋 일 메모: owner's words, told to every employee before each work task
 
     def describe(self, blurb: str) -> None:
         spaced = "".join(" " if c.isspace() else c for c in blurb)
@@ -62,9 +68,26 @@ class Office:
         self.division_id = division_id
         return left
 
+    def set_icon(self, raw: str) -> None:
+        icon = one_line(raw).replace(" ", "") or DEFAULT_ICON
+        if len(icon) > MAX_EMOJI or any(c.isalnum() for c in icon):
+            raise Invalid("아이콘은 이모지 하나로 정해 주세요.")
+        self.icon = icon
+
+    def write_brief(self, raw: str) -> None:
+        text = visible_text(raw).strip()
+        if len(text) > MAX_BRIEF:
+            raise Invalid(f"일 메모는 {MAX_BRIEF}자까지 적을 수 있어요.")
+        self.brief = text
+
     @classmethod
-    def open(cls, name: str, workdir: WorkDir, theme: str = "mint") -> Office:
-        return cls(name=name.strip() or "새 팀", workdir=workdir, theme=_theme(theme))
+    def open(
+        cls, name: str, workdir: WorkDir, theme: str = "mint", icon: str = DEFAULT_ICON, brief: str = ""
+    ) -> Office:
+        office = cls(name=name.strip() or "새 팀", workdir=workdir, theme=_theme(theme))
+        office.set_icon(icon)
+        office.write_brief(brief)
+        return office
 
     def rename(self, name: str) -> None:
         if not name.strip():

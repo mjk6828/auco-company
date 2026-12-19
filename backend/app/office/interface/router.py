@@ -29,6 +29,8 @@ class OfficeIn(BaseModel):
     name: str
     workdir: str
     theme: str = "mint"
+    icon: str = Field(default="🏠", max_length=50)
+    brief: str = Field(default="", max_length=5000)
 
 
 class OfficePatch(BaseModel):
@@ -36,6 +38,8 @@ class OfficePatch(BaseModel):
     workdir: Optional[str] = None
     theme: Optional[str] = None
     blurb: Optional[str] = Field(default=None, max_length=1000)
+    icon: Optional[str] = Field(default=None, max_length=50)
+    brief: Optional[str] = Field(default=None, max_length=5000)
 
 
 class DivisionIn(BaseModel):
@@ -62,6 +66,8 @@ def office_json(o: Office) -> dict[str, Any]:
         "created_at": iso(o.created_at),
         "division_id": o.division_id,
         "blurb": o.blurb,
+        "icon": o.icon,
+        "brief": o.brief,
     }
 
 
@@ -108,7 +114,7 @@ def build_router(
 
     @r.post("/offices", status_code=201)
     def create(body: OfficeIn) -> dict[str, Any]:
-        return office_json(open_office(body.name, body.workdir, body.theme))
+        return office_json(open_office(body.name, body.workdir, body.theme, body.icon, body.brief))
 
     @r.get("/offices/{office_id}")
     def get(office_id: int) -> dict[str, Any]:

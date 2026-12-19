@@ -8,7 +8,7 @@ from ...shared.events import EventBus
 from ..domain.division import MAX_DIVISIONS, Division
 from ..domain.events import DivisionRemoved, OfficeClosed
 from ..domain.folders import FolderBrowser, FolderListing
-from ..domain.office import Office, WorkDir
+from ..domain.office import DEFAULT_ICON, Office, WorkDir
 from ..domain.ports import DivisionRepository, OfficeRepository, StaffDirectory
 
 
@@ -30,8 +30,8 @@ class OpenOffice:
     def __init__(self, repo: OfficeRepository) -> None:
         self.repo = repo
 
-    def __call__(self, name: str, workdir: str, theme: str) -> Office:
-        return self.repo.add(Office.open(name, WorkDir.of(workdir), theme))
+    def __call__(self, name: str, workdir: str, theme: str, icon: str = DEFAULT_ICON, brief: str = "") -> Office:
+        return self.repo.add(Office.open(name, WorkDir.of(workdir), theme, icon, brief))
 
 
 class GetOffice:
@@ -67,6 +67,8 @@ class UpdateOffice:
         workdir: Optional[str] = None,
         theme: Optional[str] = None,
         blurb: Optional[str] = None,
+        icon: Optional[str] = None,
+        brief: Optional[str] = None,
     ) -> Office:
         office = _load(self.repo, office_id)
         if name is not None:
@@ -77,6 +79,10 @@ class UpdateOffice:
             office.repaint(theme)
         if blurb is not None:
             office.describe(blurb)
+        if icon is not None:
+            office.set_icon(icon)
+        if brief is not None:
+            office.write_brief(brief)
         self.repo.save(office)
         return office
 

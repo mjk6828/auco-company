@@ -21,6 +21,8 @@ class OfficeRow(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
     division_id: Optional[int] = Field(default=None, index=True)
     blurb: str = Field(default="", sa_column_kwargs={"server_default": ""})
+    icon: str = Field(default="🏠", sa_column_kwargs={"server_default": "🏠"})
+    brief: str = Field(default="", sa_column_kwargs={"server_default": ""})
 
 
 class DivisionRow(SQLModel, table=True):
@@ -42,6 +44,8 @@ def _to_domain(row: OfficeRow) -> Office:
         created_at=row.created_at,
         division_id=row.division_id,
         blurb=row.blurb or "",
+        icon=row.icon or "🏠",
+        brief=row.brief or "",
     )
 
 
@@ -73,6 +77,8 @@ class SqlOfficeRepository:
                 created_at=office.created_at,
                 division_id=office.division_id,
                 blurb=office.blurb,
+                icon=office.icon,
+                brief=office.brief,
             )
             s.add(row)
             s.commit()
@@ -86,6 +92,7 @@ class SqlOfficeRepository:
                 return
             row.name, row.workdir, row.theme = office.name, office.workdir.path, office.theme
             row.division_id, row.blurb = office.division_id, office.blurb
+            row.icon, row.brief = office.icon, office.brief
             s.add(row)
             s.commit()
 
