@@ -189,7 +189,7 @@ def test_someone_leaving_fails_their_nodes_and_empties_them_in_the_saved_workflo
     assert "떠났어요" in d["run"]["failure"]
     saved = api.call("GET", f"/api/workflows/{wf['id']}")
     assert [n["employee_id"] for n in saved["nodes"]][3] is None and saved["version"] == 2
-    api.runner.release(api.runner.running()[0])
+    api.release(api.runner.running()[0])
     wait_run(api, r["id"], "failed")
     assert len(api.runner.requests) == 1  # b and c never started
     assert "남은 노드" in api.call("POST", f"/api/runs/{r['id']}/retry", 409)["detail"]
@@ -229,13 +229,13 @@ def test_a_join_whose_employee_left_stops_after_the_working_parents(api: Api):
     wf = save(api, office, diamond(people))
     r = run(api, wf, 주제="개")
     api.wait(lambda: len(api.runner.running()) == 1, "a running")
-    api.runner.release(api.runner.running()[0])
+    api.release(api.runner.running()[0])
     api.wait(lambda: len(api.runner.running()) == 2, "b and c running")
     api.call("DELETE", f"/api/employees/{people[3]['id']}", 204)  # d's employee: nobody works on d yet
     assert detail(api, r["id"])["run"]["states"]["d"] == "failed"
     assert detail(api, r["id"])["run"]["status"] == "running"
     for t in list(api.runner.running()):
-        api.runner.release(t)
+        api.release(t)
     d = wait_run(api, r["id"], "failed")
     assert d["run"]["states"] == {"a": "done", "b": "done", "c": "done", "d": "failed"}
     assert "d" not in [t["node_id"] for t in d["tasks"]]
