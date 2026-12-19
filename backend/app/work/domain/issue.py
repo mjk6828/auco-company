@@ -169,6 +169,8 @@ class Issue:
     github: Optional[GitHubLink] = None  # 🐙 imported from this GitHub issue
     gh_state: Optional[str] = None  # what GitHub said last time we read it: open / closed
     gh_synced_at: Optional[datetime] = None
+    gh_comment_url: Optional[str] = None  # the last report posted to GitHub (made by us, see comment_url)
+    gh_commented_at: Optional[datetime] = None
     id: Optional[int] = None
     created_at: datetime = field(default_factory=utcnow)
     updated_at: datetime = field(default_factory=utcnow)
@@ -197,6 +199,32 @@ class Issue:
             self._take(item)
         else:
             self._seen(item)
+        self._touch()
+
+    def ensure_can_post_report(self) -> GitHubLink:
+        """🐙 GitHub에 보고 올리기: only an imported issue, and only once the lead's report is in."""
+        if self.github is None:
+            raise Conflict("GitHub에서 가져온 이슈가 아니에요.")
+        if self.status not in (IssueStatus.REVIEW, IssueStatus.DONE) or not self.report:
+            raise Conflict("팀장 보고가 나온 뒤에 올릴 수 있어요.")
+        return self.github
+
+    def report_posted(self, url: Optional[str]) -> None:
+        self.gh_comment_url = url or (self.github.url if self.github else None)
+        self.gh_commented_at = utcnow()
+        self._touch()
+
+    def ensure_can_close_on_github(self) -> GitHubLink:
+        """🐙 GitHub 이슈 닫기: only after the owner finished (or closed) it here."""
+        if self.github is None:
+            raise Conflict("GitHub에서 가져온 이슈가 아니에요.")
+        if self.status not in (IssueStatus.DONE, IssueStatus.CLOSED):
+            raise Conflict("앱에서 완료하거나 닫은 이슈만 GitHub에서 닫을 수 있어요.")
+        return self.github
+
+    def closed_on_github(self) -> None:
+        self.gh_state = "closed"
+        self.gh_synced_at = utcnow()
         self._touch()
 
     def _take(self, item: TrackerIssue) -> None:

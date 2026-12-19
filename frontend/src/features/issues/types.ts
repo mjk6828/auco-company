@@ -62,6 +62,9 @@ export interface IssueGitHub {
   /** What GitHub said when last read. */
   state: "open" | "closed" | null;
   synced_at: string | null;
+  /** 🐙 the last lead report the owner posted there (a github.com comment URL made by the server). */
+  comment_url?: string | null;
+  commented_at?: string | null;
 }
 
 /** Can this office import GitHub issues (its folder's `origin`, the owner's `gh` login)? */

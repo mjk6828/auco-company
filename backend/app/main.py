@@ -182,6 +182,9 @@ def create_app(
     list_github = github_cases.ListGitHubIssues(issue_repo, workplaces, tracker)
     import_github = github_cases.ImportGitHubIssues(issue_repo, workplaces, tracker, bus)
     refresh_github = github_cases.RefreshGitHubIssue(issue_repo, tracker, bus)
+    github_writes = github_cases.OneWrite()  # one GitHub write per issue at a time (no double comments)
+    post_github_report = github_cases.PostGitHubReport(issue_repo, tracker, bus, github_writes)
+    close_github = github_cases.CloseGitHubIssue(issue_repo, tracker, bus, github_writes)
     edit_issue = issue_cases.EditIssue(issue_repo, bus)
     list_issues, get_issue = issue_cases.ListIssues(issue_repo), issue_cases.GetIssue(issue_repo, task_repo, members)
     close_issue = issue_cases.CloseIssue(issue_repo, task_repo, cancel, bus)
@@ -326,7 +329,9 @@ def create_app(
             finish_issue,
         )
     )
-    app.include_router(github_router(github_status, list_github, import_github, refresh_github))
+    app.include_router(
+        github_router(github_status, list_github, import_github, refresh_github, post_github_report, close_github)
+    )
     app.include_router(
         workflows_router(
             create_workflow,

@@ -14,8 +14,9 @@ import {
   meetingCalls,
   meetingsOf,
 } from "../model/board";
-import { canRefresh, closedOnGitHub, githubHref } from "../model/github";
+import { canCloseOnGitHub, canPostReport, canRefresh, closedOnGitHub, githubHref } from "../model/github";
 import type { Issue, MeetingNote } from "../types";
+import { GitHubReportPost } from "./GitHubReportPost";
 import { PlanCard } from "./PlanCard";
 
 /** One issue: what it is, the buttons for the owner, the minutes, the plan, the report. Keyed by issue id. */
@@ -35,6 +36,7 @@ export function IssueDetailView({
   const [rounds, setRounds] = useState(1);
   const [memo, setMemo] = useState("");
   const [confirmClose, setConfirmClose] = useState(false);
+  const [closeOnGitHub, setCloseOnGitHub] = useState(false); // ✅ 완료's checkbox: off unless the owner ticks it
   const can = actionsFor(issue.status);
   const lead = employees.find((e) => e.is_lead);
   const names = new Map(employees.map((e) => [e.id, e]));
@@ -46,6 +48,26 @@ export function IssueDetailView({
       onChanged(await call());
       setMemo("");
       setConfirmClose(false);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** ✅ 완료, then (if ticked) close the GitHub issue. Done here stays done when GitHub says no: 다시 닫기 is there. */
+  async function finish() {
+    setBusy(true);
+    setError(null);
+    try {
+      onChanged(await issuesApi.finish(issue.id));
+      if (closeOnGitHub && issue.github) {
+        try {
+          onChanged(await issuesApi.githubClose(issue.id));
+        } catch (err) {
+          setError(`완료했어요. 하지만 GitHub 이슈는 닫지 못했어요: ${(err as Error).message}`);
+        }
+      }
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -121,8 +143,21 @@ export function IssueDetailView({
           )
         )}
         {can.finish && (
-          <button className="btn btn-primary" disabled={busy} onClick={() => act(() => issuesApi.finish(issue.id))}>
-            ✅ 완료
+          <div className="flex flex-wrap items-center gap-3">
+            <button className="btn btn-primary" disabled={busy} onClick={finish}>
+              ✅ 완료
+            </button>
+            {issue.github && issue.github.state !== "closed" && (
+              <label className="flex items-center gap-1.5 text-sm">
+                <input type="checkbox" checked={closeOnGitHub} onChange={(e) => setCloseOnGitHub(e.target.checked)} />
+                🐙 GitHub 이슈 #{issue.github.number}도 닫기
+              </label>
+            )}
+          </div>
+        )}
+        {canCloseOnGitHub(issue) && (
+          <button className="btn btn-ghost" disabled={busy} onClick={() => act(() => issuesApi.githubClose(issue.id))}>
+            🐙 GitHub 이슈 #{issue.github?.number} 닫기
           </button>
         )}
         {can.rethink && (
@@ -162,6 +197,16 @@ export function IssueDetailView({
         <section>
           <h4 className="mb-1 font-display text-sm">📝 팀장 보고</h4>
           <p className="whitespace-pre-wrap break-words rounded-2xl border-2 border-line bg-white p-3 text-sm">{issue.report}</p>
+          {canPostReport(issue) && (
+            <div className="mt-2">
+              <GitHubReportPost
+                key={issue.github?.commented_at ?? "never"}
+                issue={issue}
+                leadName={employees.find((e) => e.id === issue.lead_id)?.name}
+                onChanged={onChanged}
+              />
+            </div>
+          )}
         </section>
       )}
 

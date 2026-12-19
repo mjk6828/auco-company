@@ -43,6 +43,8 @@ class IssueRow(SQLModel, table=True):
     gh_number: Optional[int] = None
     gh_state: Optional[str] = None
     gh_synced_at: Optional[datetime] = None
+    gh_comment_url: Optional[str] = None
+    gh_commented_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
@@ -110,6 +112,8 @@ def _issue(r: IssueRow) -> Issue:
         github=GitHubLink(r.gh_repo, r.gh_number) if r.gh_repo and r.gh_number else None,
         gh_state=r.gh_state,
         gh_synced_at=r.gh_synced_at,
+        gh_comment_url=r.gh_comment_url,
+        gh_commented_at=r.gh_commented_at,
         created_at=r.created_at,
         updated_at=r.updated_at,
     )
@@ -134,6 +138,7 @@ def _write(r: IssueRow, i: Issue) -> None:
     r.attendees = json.dumps(i.attendees)
     r.gh_repo, r.gh_number = (i.github.repo, i.github.number) if i.github else (None, None)
     r.gh_state, r.gh_synced_at = i.gh_state, i.gh_synced_at
+    r.gh_comment_url, r.gh_commented_at = i.gh_comment_url, i.gh_commented_at
     r.created_at, r.updated_at = i.created_at, i.updated_at
 
 

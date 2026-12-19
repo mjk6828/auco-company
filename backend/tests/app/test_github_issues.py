@@ -1,5 +1,7 @@
 """🐙 Importing GitHub issues into the office board (read only, through a fake tracker: never the real GitHub)."""
 
+import pytest
+
 from app.work.domain.meeting_brief import GITHUB_NOTE
 from app.work.infrastructure.issues import SqlIssueRepository
 
@@ -145,3 +147,100 @@ def test_a_broken_link_row_does_not_break_the_board(api: Api, tracker: FakeTrack
     with Database(data_dir).engine.begin() as c:
         c.execute(text("update issue set gh_repo = 'bad name' where gh_number = 3"))
     assert [i["title"] for i in api.call("GET", f"/api/offices/{o['id']}/issues")] == ["내 이슈"]
+
+
+def reported(api: Api, tracker: FakeTracker, data_dir) -> dict:  # type: ignore[no-untyped-def]
+    """An imported issue whose lead has reported (set straight in the test DB: the meeting flow has its own tests)."""
+    from app.shared.infrastructure.db import Database
+    from app.work.domain.issue import IssueStatus
+
+    o = api.office()
+    tracker.put(3)
+    made = import_(api, o["id"], [3])["created"][0]
+    repo = SqlIssueRepository(Database(data_dir))
+    issue = repo.get(made["id"])
+    assert issue is not None
+    issue.status, issue.report = IssueStatus.REVIEW, "[완료] 로그인 버그 — 고쳤어요"
+    repo.save(issue)
+    return made
+
+
+def test_the_owner_posts_the_report_they_checked(api: Api, tracker: FakeTracker, data_dir):  # type: ignore[no-untyped-def]
+    i = reported(api, tracker, data_dir)
+    out = api.call("POST", f"/api/issues/{i['id']}/github/comment", json={"body": "  고친 보고\u202e  "})
+    assert tracker.posted == [("o/r", 3, "고친 보고")]  # the saved link's place, the owner's words
+    assert out["github"]["comment_url"] == "https://github.com/o/r/issues/3#issuecomment-1"
+    assert out["github"]["commented_at"] is not None and out["status"] == "review"
+    api.call("POST", f"/api/issues/{i['id']}/github/comment", json={"body": "또"})  # again is allowed (the screen asks)
+    assert len(tracker.posted) == 2
+    api.call("POST", f"/api/issues/{i['id']}/github/comment", 400, json={"body": " "})
+    assert len(tracker.posted) == 2
+
+
+def test_posting_needs_a_linked_issue_with_a_report(api: Api, tracker: FakeTracker):
+    o = api.office()
+    tracker.put(3)
+    made = import_(api, o["id"], [3])["created"][0]
+    api.call("POST", f"/api/issues/{made['id']}/github/comment", 409, json={"body": "보고"})  # still open
+    own = api.call("POST", f"/api/offices/{o['id']}/issues", 201, json={"title": "내 이슈"})
+    api.call("POST", f"/api/issues/{own['id']}/github/comment", 409, json={"body": "보고"})
+    api.call("POST", f"/api/issues/{own['id']}/github/close", 409)
+    api.call("POST", "/api/issues/999/github/comment", 404, json={"body": "보고"})
+    assert tracker.posted == [] and tracker.closed == []
+
+
+def test_close_on_github_only_after_finishing_here(api: Api, tracker: FakeTracker, data_dir):  # type: ignore[no-untyped-def]
+    i = reported(api, tracker, data_dir)
+    api.call("POST", f"/api/issues/{i['id']}/github/close", 409)  # still in review
+    api.call("POST", f"/api/issues/{i['id']}/done")
+    tracker.down = "이 저장소에 쓸 권한이 없어요."
+    r = api.c.post(f"/api/issues/{i['id']}/github/close")
+    assert r.status_code == 503 and r.json()["detail"] == "이 저장소에 쓸 권한이 없어요."
+    assert api.call("GET", f"/api/issues/{i['id']}")["issue"]["status"] == "done"  # done here stays done
+    tracker.down = None
+    out = api.call("POST", f"/api/issues/{i['id']}/github/close")  # 다시 닫기
+    assert tracker.closed == [("o/r", 3)] and out["github"]["state"] == "closed"
+
+
+@pytest.mark.anyio
+async def test_a_second_press_while_posting_is_turned_away(tmp_path):  # type: ignore[no-untyped-def]
+    import asyncio
+
+    from app.migrate import upgrade_db
+    from app.shared.domain import Conflict
+    from app.shared.events import EventBus
+    from app.shared.infrastructure.db import Database
+    from app.work.application.github import OneWrite, PostGitHubReport
+    from app.work.domain.github import GitHubLink, TrackerIssue
+    from app.work.domain.issue import Issue, IssueStatus
+
+    class Slow(FakeTracker):
+        gate: asyncio.Event
+
+        async def comment(self, repo: str, number: int, body: str):  # type: ignore[no-untyped-def]
+            await self.gate.wait()
+            return await super().comment(repo, number, body)
+
+    db = Database(tmp_path)
+    upgrade_db(db.engine)
+    repo = SqlIssueRepository(db)
+    issue = Issue.import_github(1, GitHubLink("o/r", 3), TrackerIssue(3, "t", "b", "open"))
+    issue.status, issue.report = IssueStatus.REVIEW, "보고"
+    repo.add(issue)
+    slow = Slow()
+    slow.gate = asyncio.Event()
+    post = PostGitHubReport(repo, slow, EventBus(), OneWrite())
+    first = asyncio.create_task(post(issue.id or 0, "보고"))
+    await asyncio.sleep(0)
+    with pytest.raises(Conflict):
+        await post(issue.id or 0, "보고")
+    slow.gate.set()
+    await first
+    assert len(slow.posted) == 1
+    await post(issue.id or 0, "또")  # once the first is back, the owner may post again
+    assert len(slow.posted) == 2
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"

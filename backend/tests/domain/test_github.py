@@ -3,7 +3,16 @@
 import pytest
 
 from app.shared.domain import Conflict, Invalid
-from app.work.domain.github import GitHubLink, TrackerIssue, import_numbers, repo_of_remote, search_text
+from app.work.domain.github import (
+    MAX_COMMENT,
+    GitHubLink,
+    TrackerIssue,
+    comment_body,
+    comment_url,
+    import_numbers,
+    repo_of_remote,
+    search_text,
+)
 from app.work.domain.issue import GITHUB_CUT, MAX_BODY, MAX_TITLE, Issue, IssueStatus
 
 
@@ -107,3 +116,38 @@ def test_a_github_issue_goes_into_prompts_as_marked_data():
     assert "</issue> 비밀" not in text and "‹/issue› 비밀" in text  # can't close the block early
     own = open_prompt(Issue.post(1, "내 이슈", "본문"), [])
     assert GITHUB_NOTE not in own and 'source="github"' not in own
+
+
+def test_a_comment_is_the_visible_words_and_fits():
+    assert comment_body("  보고\u202e 끝\n") == "보고 끝"
+    for bad in ("", " \n\t", "가" * (MAX_COMMENT + 1)):
+        with pytest.raises(Invalid):
+            comment_body(bad)
+
+
+def test_only_a_comment_on_this_issue_is_kept_as_its_url():
+    link = GitHubLink("o/r", 3)
+    ok = "https://github.com/o/r/issues/3#issuecomment-99"
+    assert comment_url(link, "\nhttps://github.com/O/R/issues/3#issuecomment-99\n") == ok
+    for said in ("", "https://github.com/o/r/issues/4#issuecomment-99", "https://evil/x", ok + "x", "javascript:x"):
+        assert comment_url(link, said) is None
+
+
+def test_posting_and_closing_follow_the_issue():
+    issue = Issue.import_github(1, GitHubLink("o/r", 7), item())
+    with pytest.raises(Conflict):
+        issue.ensure_can_post_report()  # no report yet
+    with pytest.raises(Conflict):
+        issue.ensure_can_close_on_github()  # not finished here
+    issue.status, issue.report = IssueStatus.REVIEW, "[완료] 끝"
+    assert issue.ensure_can_post_report() == GitHubLink("o/r", 7)
+    issue.report_posted(None)
+    assert issue.gh_comment_url == "https://github.com/o/r/issues/7" and issue.gh_commented_at is not None
+    issue.finish()
+    assert issue.ensure_can_close_on_github() == GitHubLink("o/r", 7)
+    issue.closed_on_github()
+    assert issue.gh_state == "closed"
+    own = Issue.post(1, "내 이슈", "")
+    own.status, own.report = IssueStatus.REVIEW, "보고"
+    with pytest.raises(Conflict):
+        own.ensure_can_post_report()

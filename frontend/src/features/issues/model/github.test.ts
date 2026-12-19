@@ -42,3 +42,31 @@ describe("🐙 github model", () => {
     expect(togglePick(picked, 1)).not.toContain(1);
   });
 });
+
+describe("🐙 github writes", () => {
+  it("links only to github.com comments on issues", async () => {
+    const { commentHref } = await import("./github");
+    expect(commentHref("https://github.com/o/r/issues/3#issuecomment-12")).toBe("https://github.com/o/r/issues/3#issuecomment-12");
+    expect(commentHref("https://github.com/o/r/issues/3")).toBe("https://github.com/o/r/issues/3");
+    for (const bad of ["https://github.com/o/r/issues/3#x", "javascript:1", "https://evil/o/r/issues/3#issuecomment-1", null]) {
+      expect(commentHref(bad)).toBeNull();
+    }
+  });
+
+  it("drafts the report signed by the lead", async () => {
+    const { reportDraft } = await import("./github");
+    expect(reportDraft(" [완료] 끝\n", "쿠키")).toBe("[완료] 끝\n\n— auco-company 👑 팀장 쿠키의 최종 보고");
+    expect(reportDraft("보고")).toContain("👑 팀장의 최종 보고");
+  });
+
+  it("posts after a report, closes after finishing", async () => {
+    const { canPostReport, canCloseOnGitHub } = await import("./github");
+    expect(canPostReport({ github: gh, status: "review", report: "r" })).toBe(true);
+    expect(canPostReport({ github: gh, status: "review", report: null })).toBe(false);
+    expect(canPostReport({ github: null, status: "review", report: "r" })).toBe(false);
+    expect(canPostReport({ github: gh, status: "in_progress", report: "r" })).toBe(false);
+    expect(canCloseOnGitHub({ github: gh, status: "done" })).toBe(true);
+    expect(canCloseOnGitHub({ github: { ...gh, state: "closed" }, status: "done" })).toBe(false);
+    expect(canCloseOnGitHub({ github: gh, status: "review" })).toBe(false);
+  });
+});
