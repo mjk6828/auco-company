@@ -53,5 +53,5 @@ class Settings:
             draft_model=os.environ.get("AUTOCO_DRAFT_MODEL", "sonnet"),
             gh_bin=os.environ.get("AUTOCO_GH_BIN", "gh"),
             approval_wait_s=_wait(os.environ.get("AUTOCO_APPROVAL_WAIT_S")),
-            work_root=Path(os.environ.get("AUTOCO_WORK_ROOT", DEFAULT_WORK_ROOT)).expanduser(),
+            work_root=Path(os.environ.get("AUTOCO_WORK_ROOT") or DEFAULT_WORK_ROOT).expanduser().resolve(),
         )

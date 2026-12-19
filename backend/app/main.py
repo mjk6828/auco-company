@@ -374,7 +374,7 @@ def create_app(
     app.include_router(staff_router(hire, update_employee, fire, list_employees, appoint_lead))
     app.include_router(build_roles_router(list_roles, create_role, update_role, delete_role, draft_role))
     # ---------- 🎁 kit ----------
-    kit_root = settings.work_root or settings.data_dir / "offices"
+    kit_root = (settings.work_root or settings.data_dir / "offices").resolve()  # offices store resolved paths
     kit_offices = OfficesAdapter(open_office, list_offices, close_office)
     kit_catalog, kit_staff = FileKitCatalog(), StaffAdapter(hire, staff.ListAccess())
     app.include_router(

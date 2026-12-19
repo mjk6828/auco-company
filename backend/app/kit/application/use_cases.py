@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -17,7 +18,9 @@ log = logging.getLogger(__name__)
 
 def _free(path: Path) -> bool:
     """A folder we may use for a new office: not there yet, or an empty folder."""
-    return not path.exists() or (path.is_dir() and not any(path.iterdir()))
+    if not os.path.lexists(path):  # a dangling link counts as taken
+        return True
+    return path.is_dir() and not path.is_symlink() and not any(path.iterdir())
 
 
 @dataclass(frozen=True)
@@ -82,17 +85,18 @@ class InstallKit:
                 workdir = str(folder)
             try:
                 office_id = self.offices.open(name, workdir, kit.theme, icon, brief)
-            except Exception:
+            except BaseException:
                 _remove_if_empty(made_folder)
                 raise
             try:
                 employees = {r.key: await self.staff.hire(office_id, r) for r in kit.roles}
                 workflows = [await self.recipes.create(office_id, r, employees) for r in kit.recipes]
-            except Exception:
+            except BaseException:  # cancelled too: nothing half-made stays
                 try:
                     await self.offices.close(office_id)
-                except Exception:  # noqa: BLE001 — the first error is the one to report
+                except Exception:
                     log.exception("could not undo kit office %s", office_id)
+                    raise  # the office is still there and points at its folder: keep the folder
                 _remove_if_empty(made_folder)
                 raise
             return Made(office_id, workdir, list(employees.values()), workflows)

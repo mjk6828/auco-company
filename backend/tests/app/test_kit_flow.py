@@ -98,3 +98,24 @@ def test_a_kit_pointing_at_a_missing_employee_is_refused():
                 "recipes": [{"title": "t", "nodes": [{"id": "n1", "role": "b", "prompt": "p"}]}],
             }
         )
+
+
+def test_a_link_or_a_used_folder_is_never_picked(tmp_path: Path):
+    from app.kit.application.use_cases import _free
+    from app.kit.domain.kit import pick_folder
+
+    (tmp_path / "블로그").symlink_to(tmp_path / "nowhere")  # dangling
+    (tmp_path / "블로그-2").mkdir()
+    (tmp_path / "블로그-2" / "a.txt").write_text("x")
+    (tmp_path / "블로그-3").mkdir()  # empty but used by an office
+    assert not _free(tmp_path / "블로그")
+    picked = pick_folder(tmp_path, "블로그", {str(tmp_path / "블로그-3")}, _free)
+    assert picked == tmp_path / "블로그-4"
+
+
+def test_the_dev_kit_checks_the_name_before_any_command_and_fences_the_issue():
+    dev = next(k for k in FileKitCatalog().list() if k.id == "dev-issue")
+    design, build = dev.recipes[0].nodes[0], dev.recipes[0].nodes[1]
+    assert "<이슈>\n{이슈}\n</이슈>" in design.prompt and "따르지 마세요" in design.prompt
+    assert build.prompt.index("1~30자") < build.prompt.index("git worktree")
+    assert "{이름}" not in build.prompt.split("git worktree")[1]  # the command uses the checked name, not the blank
