@@ -78,7 +78,7 @@ function KitPreviewDialog({ kit, onClose, onMade }: { kit: Kit; onClose: () => v
   }
 
   return (
-    <Modal title={`🎁 ${kit.name} 미리 보기`} onClose={onClose} width={620}>
+    <Modal title={`🎁 ${kit.name} 미리 보기`} onClose={busy ? () => {} : onClose} width={620}>
       <form onSubmit={make} className="space-y-4">
         <p className="text-sm text-ink-soft">
           {kit.goal}. 아래를 고친 뒤 <b>만들기</b>를 누르면 사무실·직원·레시피가 한 번에 생겨요. 그 전에는 아무것도 만들지 않아요.
@@ -168,7 +168,7 @@ function KitPreviewDialog({ kit, onClose, onMade }: { kit: Kit; onClose: () => v
 
         {error && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-600">{error}</p>}
         <div className="flex justify-end gap-2 pt-1">
-          <button type="button" className="btn btn-ghost" onClick={onClose}>취소</button>
+          <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>취소</button>
           <button className="btn btn-primary" disabled={busy || missingFolder} title={missingFolder ? "폴더를 먼저 골라 주세요" : undefined}>
             {busy ? "만드는 중…" : "🎁 만들기"}
           </button>

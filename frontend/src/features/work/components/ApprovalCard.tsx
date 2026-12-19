@@ -102,9 +102,11 @@ export function ApprovalCard({
           <button type="button" className="underline" onClick={() => setShowAll((v) => !v)}>
             {showAll ? "작게 보기" : "크게 보기"}
           </button>
-          {isClipped(approval.detail) && <span>✂️ 너무 길어 앞부분만 보여요. 잘 모르겠으면 거절해 주세요.</span>}
         </div>
       </details>
+      {isClipped(approval.detail) && (
+        <p className="mt-1 text-xs text-ink-soft">✂️ 너무 길어 앞부분만 보여요. 잘 모르겠으면 거절해 주세요.</p>
+      )}
       {(shown.hidden || plain.hidden) && (
         <p className="mt-1 rounded-xl bg-[#ffeaea] px-3 py-1.5 text-xs text-[#d14b4b]">
           ⚠️ 화면에 안 보이는 문자가 들어 있어요(⟨U+…⟩로 표시). 보이는 것과 실제 실행이 다를 수 있어요.

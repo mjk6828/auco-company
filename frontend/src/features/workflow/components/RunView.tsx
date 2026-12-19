@@ -251,13 +251,14 @@ function DeliverableCard({ run, detail, onChanged }: { run: WorkflowRun; detail:
 
   function copy() {
     if (!text) return;
-    navigator.clipboard.writeText(text).then(
-      () => {
+    const failed = () => setError("복사하지 못했어요. 글을 직접 골라 복사해 주세요.");
+    // No clipboard API outside a secure context (e.g. http://<LAN-IP>): say so instead of throwing.
+    Promise.resolve()
+      .then(() => navigator.clipboard.writeText(text))
+      .then(() => {
         setCopied(true);
         setTimeout(() => setCopied(false), 2000);
-      },
-      () => setError("복사하지 못했어요. 글을 직접 골라 복사해 주세요."),
-    );
+      }, failed);
   }
 
   async function rate(key: (typeof RATINGS)[number]["key"]) {
