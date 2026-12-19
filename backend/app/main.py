@@ -46,13 +46,14 @@ from .staff.infrastructure.role_writer import ClaudeRoleWriter
 from .staff.infrastructure.skill_library import SkillLibraryAdapter
 from .staff.interface.router import build_roles_router
 from .staff.interface.router import build_router as staff_router
+from .work.application import github as github_cases
 from .work.application import issues as issue_cases
 from .work.application import schedules as schedule_cases
 from .work.application import use_cases as work
 from .work.application import workflows as workflow_cases
 from .work.application.ask_once import AskOnce
 from .work.domain.events import AgentSessionSeen, TaskChanged, TaskFinished, TaskStarted
-from .work.domain.ports import AgentRunner
+from .work.domain.ports import AgentRunner, IssueTracker
 from .work.domain.task import TaskStatus
 from .work.infrastructure.approvals import AsyncioApprovalWaiter, SqlApprovalRepository
 from .work.infrastructure.claude_cli import ClaudeCliRunner
@@ -61,6 +62,7 @@ from .work.infrastructure.directories import (
     ToolAllowlistAdapter,
     WorkplaceDirectoryAdapter,
 )
+from .work.infrastructure.github_cli import GitHubCliTracker
 from .work.infrastructure.issues import SqlIssueRepository
 from .work.infrastructure.live import publish_work_to_live
 from .work.infrastructure.queue import AsyncioTaskQueue
@@ -69,6 +71,7 @@ from .work.infrastructure.scheduler import Ticker
 from .work.infrastructure.skill_shelf import SkillShelfAdapter
 from .work.infrastructure.tokens import InMemoryRunTokens
 from .work.infrastructure.workflows import SqlRunRepository, SqlScheduleRepository, SqlWorkflowRepository
+from .work.interface.github import build_router as github_router
 from .work.interface.issues import build_router as issues_router
 from .work.interface.mcp import PATH as MCP_PATH
 from .work.interface.mcp import build_mcp
@@ -81,8 +84,10 @@ def create_app(
     settings: Optional[Settings] = None,
     runner: Optional[AgentRunner] = None,
     skill_fetcher: Optional[SkillFetcher] = None,
+    tracker: Optional[IssueTracker] = None,
 ) -> FastAPI:
-    """`runner` replaces the claude CLI and `skill_fetcher` the internet (tests never use the real ones)."""
+    """`runner` replaces the claude CLI, `skill_fetcher` the internet and `tracker` the gh CLI (tests never use the
+    real ones)."""
     settings = settings or Settings.from_env()
     bus, hub, db = EventBus(), Hub(), Database(settings.data_dir)
 
@@ -172,6 +177,11 @@ def create_app(
     mcp_server, mcp_app = build_mcp(request_approval, tokens)
     issue_repo = SqlIssueRepository(db)
     post_issue = issue_cases.PostIssue(issue_repo, workplaces, bus)
+    tracker = tracker if tracker is not None else GitHubCliTracker(settings.gh_bin)
+    github_status = github_cases.GetGitHubStatus(workplaces, tracker)
+    list_github = github_cases.ListGitHubIssues(issue_repo, workplaces, tracker)
+    import_github = github_cases.ImportGitHubIssues(issue_repo, workplaces, tracker, bus)
+    refresh_github = github_cases.RefreshGitHubIssue(issue_repo, tracker, bus)
     edit_issue = issue_cases.EditIssue(issue_repo, bus)
     list_issues, get_issue = issue_cases.ListIssues(issue_repo), issue_cases.GetIssue(issue_repo, task_repo, members)
     close_issue = issue_cases.CloseIssue(issue_repo, task_repo, cancel, bus)
@@ -316,6 +326,7 @@ def create_app(
             finish_issue,
         )
     )
+    app.include_router(github_router(github_status, list_github, import_github, refresh_github))
     app.include_router(
         workflows_router(
             create_workflow,

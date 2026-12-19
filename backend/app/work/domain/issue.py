@@ -12,6 +12,8 @@ from enum import Enum
 from typing import Any, Optional
 
 from ...shared.domain import Conflict, Invalid, utcnow
+from ...shared.prompt_blocks import visible_text
+from .github import GitHubLink, TrackerIssue
 
 MAX_TITLE = 100
 MAX_BODY = 4000
@@ -72,6 +74,21 @@ def plain(text: str) -> str:
 
 def clip(text: str, n: int) -> str:
     return text if len(text) <= n else text[: n - 1] + "…"
+
+
+GITHUB_CUT = "\n\n…(GitHub 본문이 길어 앞부분만 가져왔어요. 전체는 GitHub에서 보세요.)"
+
+
+def _imported_title(title: str, number: int) -> str:
+    """A GitHub title as a board title: one line, visible characters, at most MAX_TITLE."""
+    text = " ".join(visible_text(title).split())
+    return clip(text, MAX_TITLE) if text else f"GitHub 이슈 #{number}"
+
+
+def _imported_body(body: str) -> str:
+    """A GitHub body as a board body: visible characters (what the owner sees is what claude gets), cut to fit."""
+    text = visible_text(body).strip()
+    return text if len(text) <= MAX_BODY else text[: MAX_BODY - len(GITHUB_CUT)].rstrip() + GITHUB_CUT
 
 
 @dataclass(frozen=True)
@@ -149,6 +166,9 @@ class Issue:
     failure: Optional[str] = None
     meetings: int = 0  # how many meetings were held (notes carry the meeting number)
     attendees: list[int] = field(default_factory=list)  # chosen by the lead when the current meeting opened
+    github: Optional[GitHubLink] = None  # 🐙 imported from this GitHub issue
+    gh_state: Optional[str] = None  # what GitHub said last time we read it: open / closed
+    gh_synced_at: Optional[datetime] = None
     id: Optional[int] = None
     created_at: datetime = field(default_factory=utcnow)
     updated_at: datetime = field(default_factory=utcnow)
@@ -161,6 +181,32 @@ class Issue:
             body=_text(body, "설명", MAX_BODY, required=False),
             priority=priority,
         )
+
+    @classmethod
+    def import_github(cls, office_id: int, link: GitHubLink, item: TrackerIssue) -> Issue:
+        """🐙 가져오기: a GitHub issue becomes a board issue (priority normal; the owner picks one if they like)."""
+        issue = cls(office_id=office_id, title="", body="", github=link)
+        issue._take(item)
+        return issue
+
+    def refresh_from_github(self, item: TrackerIssue) -> None:
+        """🔄 다시 가져오기: the words change only while nothing has started (as with editing); the state always."""
+        if self.github is None:
+            raise Conflict("GitHub에서 가져온 이슈가 아니에요.")
+        if self.status is IssueStatus.OPEN:
+            self._take(item)
+        else:
+            self._seen(item)
+        self._touch()
+
+    def _take(self, item: TrackerIssue) -> None:
+        self.title = _imported_title(item.title, self.github.number if self.github else 0)
+        self.body = _imported_body(item.body)
+        self._seen(item)
+
+    def _seen(self, item: TrackerIssue) -> None:
+        self.gh_state = item.state if item.state in ("open", "closed") else None
+        self.gh_synced_at = utcnow()
 
     def edit(self, title: Optional[str] = None, body: Optional[str] = None, priority: Optional[Priority] = None):  # type: ignore[no-untyped-def]
         if self.status is not IssueStatus.OPEN:

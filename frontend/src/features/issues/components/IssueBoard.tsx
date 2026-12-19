@@ -4,7 +4,9 @@ import { useState } from "react";
 import type { Employee } from "@/features/staff";
 import { issuesApi } from "../api";
 import { MAX_BODY, MAX_TITLE, PRIORITY_LABEL, STATUS_LABEL, byColumn, needsOwner } from "../model/board";
+import { closedOnGitHub, githubBadge } from "../model/github";
 import type { Issue, Priority } from "../types";
+import { GitHubImport } from "./GitHubImport";
 import { IssueDetailView } from "./IssueDetailView";
 
 /** 📌 The office's issue board (side panel): post an issue, see them by stage, open one. */
@@ -25,6 +27,7 @@ export function IssueBoard({
 }) {
   const [openId, setOpenId] = useState<number | null>(null);
   const [writing, setWriting] = useState(false);
+  const [importing, setImporting] = useState(false);
   const open = issues.find((i) => i.id === openId);
 
   return (
@@ -57,11 +60,20 @@ export function IssueBoard({
                   }
                 }}
               />
+            ) : importing ? (
+              <GitHubImport
+                officeId={officeId}
+                onImported={(list) => list.forEach(onChanged)}
+                onClose={() => setImporting(false)}
+              />
             ) : (
-              <button className="btn btn-primary w-full" onClick={() => setWriting(true)}>✏️ 새 이슈 등록</button>
+              <div className="flex gap-2">
+                <button className="btn btn-primary flex-1" onClick={() => setWriting(true)}>✏️ 새 이슈 등록</button>
+                <button className="btn btn-ghost" onClick={() => setImporting(true)}>🐙 GitHub에서 가져오기</button>
+              </div>
             )}
             {error && <p className="text-sm text-red-500">{error}</p>}
-            {issues.length === 0 && !writing && (
+            {issues.length === 0 && !writing && !importing && (
               <p className="rounded-2xl bg-[#fff8ea] p-3 text-sm text-ink-soft">
                 아직 이슈가 없어요. 팀에 맡길 일을 적으면 👑 팀장이 회의실에서 팀원들과 상의해 업무를 나눠요.
               </p>
@@ -106,6 +118,12 @@ function IssueRow({ issue, lead, onOpen }: { issue: Issue; lead?: Employee; onOp
         <span className={`rounded-full px-2 py-0.5 font-bold ${s.cls}`}>{s.label}</span>
         {lead && <span className="text-ink-soft">👑 {lead.name}</span>}
         {issue.plan && <span className="text-ink-soft">업무 {issue.plan.tasks.length}개</span>}
+        {githubBadge(issue) && (
+          <span className="rounded-full bg-[#f1eefa] px-2 py-0.5 text-ink-soft">
+            {githubBadge(issue)}
+            {closedOnGitHub(issue) && " · GitHub에서 닫힘"}
+          </span>
+        )}
       </div>
     </button>
   );

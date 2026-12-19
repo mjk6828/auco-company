@@ -1,0 +1,86 @@
+"""A fake `gh` CLI for adapter tests (run through a sh wrapper with the test's Python).
+
+FAKE_GH_SCENARIO picks the answer: ok (default), empty, no_login, rate_limit, no_repo, no_issue, pull_request,
+junk, weird, huge, slow, crash. FAKE_GH_RECORD, if set, is a file where argv, stdin and selected env go as JSON lines.
+"""
+
+import json
+import os
+import sys
+import time
+
+ISSUES = [
+    {
+        "number": 3,
+        "title": "로그인 버그",
+        "body": "재현 방법",
+        "state": "OPEN",
+        "labels": [{"name": "bug"}],
+        "author": {"login": "kim"},
+        "updatedAt": "2026-12-18T10:00:00Z",
+    },
+    {
+        "number": 5,
+        "title": "<b>결제</b>",
+        "body": "본문",
+        "state": "OPEN",
+        "labels": [],
+        "author": {"login": "lee"},
+        "updatedAt": "2026-12-17T10:00:00Z",
+    },
+]
+
+args = sys.argv[1:]
+scenario = os.environ.get("FAKE_GH_SCENARIO", "ok")
+record = os.environ.get("FAKE_GH_RECORD")
+if record:
+    stdin = "" if sys.stdin is None or sys.stdin.closed else sys.stdin.read()
+    keep = ("GH_HOST", "GH_PROMPT_DISABLED", "GH_NO_UPDATE_NOTIFIER", "GH_PAGER")
+    with open(record, "a") as f:
+        f.write(json.dumps({"argv": args, "stdin": stdin, "env": {k: os.environ.get(k) for k in keep}}) + "\n")
+
+
+def fail(message: str, code: int = 1) -> None:
+    sys.stderr.write(message + "\n")
+    sys.exit(code)
+
+
+if scenario == "slow":
+    time.sleep(30)
+if scenario == "crash":
+    fail("panic: something broke")
+if args[:2] == ["auth", "status"]:
+    if scenario == "no_login":
+        fail("You are not logged into any GitHub hosts. To log in, run: gh auth login")
+    print("github.com\n  ✓ Logged in to github.com account secret-name (keyring)")
+    sys.exit(0)
+if scenario == "no_login":
+    fail("To get started with GitHub CLI, please run:  gh auth login")
+if scenario == "rate_limit":
+    fail("HTTP 403: API rate limit exceeded for user ID 1.")
+if scenario == "no_repo":
+    fail("GraphQL: Could not resolve to a Repository with the name 'o/r'. (repository)")
+if args[:2] == ["issue", "list"]:
+    if scenario == "junk":
+        print("not json")
+    elif scenario == "weird":
+        print(json.dumps([{"number": "x"}, 7, {"number": 9, "title": None, "labels": "bug", "author": "z"}, *ISSUES]))
+    elif scenario == "huge":
+        print(json.dumps([{**ISSUES[0], "body": "가" * 100_000}]))
+    elif scenario == "empty":
+        print("[]")
+    else:
+        print(json.dumps(ISSUES))
+    sys.exit(0)
+if args[:2] == ["issue", "view"]:
+    if scenario == "no_issue":
+        fail("GraphQL: Could not resolve to an issue or pull request with the number of 99. (repository.issue)")
+    if scenario == "pull_request":
+        fail("#3 is a pull request")
+    number = int(args[2])
+    found = [i for i in ISSUES if i["number"] == number]
+    if not found:
+        fail(f"GraphQL: Could not resolve to an issue or pull request with the number of {number}.")
+    print(json.dumps(found[0]))
+    sys.exit(0)
+fail(f"unknown command {args}")

@@ -81,6 +81,17 @@ claude -p --output-format stream-json --verbose \
 
 claude 호출 수는 회의(2 + 참석자 × 바퀴) + 계획 업무 수 + 보고 1번이에요. 확인 창과 계획 카드에 미리 보여줘요. 자세한 설계는 `docs/specs/2026-12-19-issue-meeting.md`.
 
+#### 🐙 GitHub 이슈 가져오기
+
+사무실 작업 폴더의 git `origin`이 github.com 저장소면, 이슈 보드의 **🐙 GitHub에서 가져오기**로 그 저장소의 열린 이슈를 골라(한 번에 10개까지) 보드에 올릴 수 있어요.
+
+- 이 컴퓨터의 `gh` 로그인을 그대로 써요(`gh auth login`). 앱은 GitHub 토큰을 받거나 저장하지 않아요.
+- **읽기만 해요.** GitHub에 댓글을 달거나 이슈를 닫지 않아요.
+- 가져온 이슈는 보통 이슈처럼 열림 상태로 올라가요. 📋 이슈 처리를 눌러야 회의가 열려요. 카드의 `🐙 #번호`를 누르면 GitHub 페이지가 열려요.
+- GitHub 이슈 글은 누구나 쓸 수 있어서, 팀에는 "외부에서 온 글"이라고 표시해 데이터로만 넘겨요.
+- 처리를 시작하기 전이면 **🔄 GitHub 내용 다시 가져오기**로 제목·설명을 새로 받아요. 시작한 뒤에는 GitHub 상태(닫힘)만 확인해요.
+- 설계: `docs/specs/2026-12-19-github-issues.md`
+
 ### 스킬 🧰
 
 직원에게 Claude Code **스킬**(SKILL.md가 든 폴더)을 붙이면, 업무를 할 때 맞는 스킬을 먼저 꺼내 써요(예: 기획자에게 PRD 쓰기 스킬).
@@ -133,4 +144,5 @@ claude 호출 수는 회의(2 + 참석자 × 바퀴) + 계획 업무 수 + 보�
 | `AUTOCO_CORS_REGEX` | localhost 전체 포트 | 허용할 프론트 origin |
 | `AUTOCO_CLAUDE_HOME` | `~/.claude` | 🧰 스킬 보관함이 "이 컴퓨터의 스킬"을 찾는 곳(읽기만 함) |
 | `AUTOCO_DRAFT_MODEL` | `sonnet` | 📇 직무 카드의 ✨ AI로 채우기에 쓰는 모델 |
+| `AUTOCO_GH_BIN` | `gh` | 🐙 GitHub 이슈 가져오기에 쓰는 GitHub CLI 경로 |
 | `AUTOCO_MCP_URL` | `http://127.0.0.1:8000/mcp` | 직원 claude가 승인을 물으러 오는 이 백엔드의 주소. `make dev`는 `BACKEND_PORT`에 맞춰 자동으로 넣는다. uvicorn을 직접 띄우면 포트에 맞게 바꾼다 |

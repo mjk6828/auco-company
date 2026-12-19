@@ -38,6 +38,17 @@ class PlanView:
 
 
 @dataclass(frozen=True)
+class GitHubView:
+    """🐙 where an imported issue came from. `url` is made by us from the checked repo and number."""
+
+    repo: str
+    number: int
+    url: str
+    state: Optional[str]  # open / closed, as GitHub said when last read
+    synced_at: Optional[str]
+
+
+@dataclass(frozen=True)
 class IssueView:
     id: int
     office_id: int
@@ -55,6 +66,7 @@ class IssueView:
     failure: Optional[str]
     created_at: Optional[str]
     updated_at: Optional[str]
+    github: Optional[GitHubView] = None
 
 
 @dataclass(frozen=True)
@@ -119,6 +131,9 @@ def issue_view(i: Issue) -> IssueView:
         failure=i.failure,
         created_at=iso(i.created_at),
         updated_at=iso(i.updated_at),
+        github=GitHubView(i.github.repo, i.github.number, i.github.url, i.gh_state, iso(i.gh_synced_at))
+        if i.github
+        else None,
     )
 
 

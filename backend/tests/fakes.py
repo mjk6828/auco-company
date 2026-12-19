@@ -8,7 +8,16 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Optional
 
-from app.work.domain.ports import AgentEnd, AgentInfo, AgentOutcome, AgentOutput, AgentRequest
+from app.shared.domain import Unavailable
+from app.work.domain.github import TrackerIssue
+from app.work.domain.ports import (
+    AgentEnd,
+    AgentInfo,
+    AgentOutcome,
+    AgentOutput,
+    AgentRequest,
+    TrackerStatus,
+)
 from app.work.domain.task import LogKind
 
 
@@ -106,3 +115,45 @@ class FakeFetcher:
         if source.url not in self.archives:
             raise Invalid("주소에 연결하지 못했어요. 인터넷 연결과 주소를 확인해 주세요.")
         return self.archives[source.url]
+
+
+@dataclass
+class FakeTracker:
+    """🐙 GitHub for tests: `repo` is every folder's origin (None = not a GitHub folder), `issues` what it has.
+    `down` makes every call fail like a gh that can't answer; `calls` records what was asked."""
+
+    repo: Optional[str] = "o/r"
+    issues: dict[int, TrackerIssue] = field(default_factory=dict)
+    status_ok: bool = True
+    down: Optional[str] = None
+    repo_down: bool = False  # `down` applies to finding the repository too (no git)
+    fail_on: dict[int, str] = field(default_factory=dict)  # issue number → Unavailable message on `get`
+    calls: list[tuple] = field(default_factory=list)
+
+    def put(self, number: int, title: str = "제목", body: str = "본문", state: str = "open") -> None:
+        self.issues[number] = TrackerIssue(number, title, body, state, ("bug",), "kim", "2026-12-18T10:00:00Z")
+
+    def _check(self) -> None:
+        if self.down:
+            raise Unavailable(self.down)
+
+    async def repo_of(self, workdir: str) -> Optional[str]:
+        self.calls.append(("repo_of", workdir))
+        if self.repo_down:
+            self._check()
+        return self.repo
+
+    async def status(self) -> TrackerStatus:
+        return TrackerStatus(True) if self.status_ok else TrackerStatus(False, "로그인 안 됨")
+
+    async def list_open(self, repo: str, search: str, limit: int) -> list[TrackerIssue]:
+        self.calls.append(("list", repo, search, limit))
+        self._check()
+        return [i for i in self.issues.values() if i.state == "open"][:limit]
+
+    async def get(self, repo: str, number: int) -> Optional[TrackerIssue]:
+        self.calls.append(("get", repo, number))
+        self._check()
+        if number in self.fail_on:
+            raise Unavailable(self.fail_on[number])
+        return self.issues.get(number)

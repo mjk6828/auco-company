@@ -14,6 +14,7 @@ import {
   meetingCalls,
   meetingsOf,
 } from "../model/board";
+import { canRefresh, closedOnGitHub, githubHref } from "../model/github";
 import type { Issue, MeetingNote } from "../types";
 import { PlanCard } from "./PlanCard";
 
@@ -61,6 +62,7 @@ export function IssueDetailView({
           <span className={`rounded-full px-2 py-0.5 font-bold ${s.cls}`}>{s.label}</span>
           <span className="text-ink-soft">{PRIORITY_LABEL[issue.priority]}</span>
           {issue.meetings > 0 && <span className="text-ink-soft">회의 {issue.meetings}번</span>}
+          {issue.github && <GitHubLinkBadge issue={issue} />}
         </div>
         <h3 className="mt-1 font-display text-lg">{issue.title}</h3>
         {issue.body && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-ink-soft">{issue.body}</p>}
@@ -72,6 +74,23 @@ export function IssueDetailView({
           </ul>
         )}
       </div>
+
+      {issue.github && canRefresh(issue) && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-ink-soft">
+          <button
+            className="btn btn-ghost !px-3 !py-1 text-xs"
+            disabled={busy}
+            onClick={() => act(() => issuesApi.githubRefresh(issue.id))}
+          >
+            🔄 GitHub 내용 다시 가져오기
+          </button>
+          <span>
+            {issue.status === "open"
+              ? "제목·설명을 GitHub의 지금 내용으로 바꿔요."
+              : "처리를 시작한 뒤라 제목·설명은 그대로 두고 GitHub 상태만 확인해요."}
+          </span>
+        </div>
+      )}
 
       {issue.status === "failed" && issue.failure && (
         <p className="rounded-2xl bg-[#ffeaea] p-3 text-sm text-[#b23b3b]">😵 {issue.failure}</p>
@@ -208,5 +227,29 @@ function Note({ note, who }: { note: MeetingNote; who?: Employee }) {
         <p className="whitespace-pre-wrap break-words text-sm">{note.text}</p>
       </div>
     </div>
+  );
+}
+
+/** 🐙 #12 → the GitHub page (only a github.com issue URL becomes a link). */
+function GitHubLinkBadge({ issue }: { issue: Issue }) {
+  if (!issue.github) return null;
+  const href = githubHref(issue.github.url);
+  const label = `🐙 ${issue.github.repo}#${issue.github.number}`;
+  return (
+    <>
+      {href ? (
+        <a
+          className="rounded-full bg-[#f1eefa] px-2 py-0.5 text-ink-soft underline"
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {label}
+        </a>
+      ) : (
+        <span className="rounded-full bg-[#f1eefa] px-2 py-0.5 text-ink-soft">{label}</span>
+      )}
+      {closedOnGitHub(issue) && <span className="rounded-full bg-[#eeeeee] px-2 py-0.5 text-ink-soft">GitHub에서 닫힘</span>}
+    </>
   );
 }
