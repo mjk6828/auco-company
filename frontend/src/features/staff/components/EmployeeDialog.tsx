@@ -97,10 +97,16 @@ function EmployeeForm({ officeId, employee, onClose, onSaved, title, roles }: Di
 
   // Switching role swaps in that role's texts, but never overwrites (or refills) text the user edited themselves.
   const [routineEdited, setRoutineEdited] = useState(false);
+  // the role picked last, as it was then: its texts still count as untouched if its card is edited meanwhile
+  const [picked, setPicked] = useState<RoleCard | null>(() => (employee ? null : roles[0]));
   function pickRole(role: RoleCard) {
-    setForm((f) => ({ ...f, ...switchRole(f, role, roles, routineEdited) }));
+    setForm((f) => ({ ...f, ...switchRole(f, role, roles, routineEdited, picked) }));
+    setPicked(role);
   }
   const current = findRole(roles, form.role);
+  // an employee whose role is not in the list (its card was removed) can get it back after trying other chips
+  const [original] = useState(() => (employee ? { role: employee.role, role_emoji: employee.role_emoji } : null));
+  const originalGone = original !== null && !findRole(roles, original.role);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -193,10 +199,16 @@ function EmployeeForm({ officeId, employee, onClose, onSaved, title, roles }: Di
                   {r.emoji} {r.name}
                 </button>
               ))}
-              {!current && (
-                <span className="rounded-full border-2 border-brand bg-[#fff1ec] px-3 py-1 text-sm" title="지금 직무 (직무 목록에는 없어요)">
-                  {form.role_emoji} {form.role}
-                </span>
+              {originalGone && (
+                <button
+                  type="button"
+                  onClick={() => setForm((f) => ({ ...f, ...original }))}
+                  aria-pressed={form.role === original.role}
+                  title="지금 직무 (직무 목록에는 없어요)"
+                  className={`rounded-full border-2 px-3 py-1 text-sm ${form.role === original.role ? "border-brand bg-[#fff1ec]" : "border-line bg-white"}`}
+                >
+                  {original.role_emoji} {original.role}
+                </button>
               )}
             </div>
           </div>

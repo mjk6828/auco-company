@@ -44,9 +44,12 @@ export function switchRole(
   role: RoleCard,
   roles: readonly RoleCard[],
   routineEdited: boolean,
+  picked?: Pick<RoleCard, "persona" | "routine"> | null,
 ): { role: string; role_emoji: string; persona: string; routine: string } {
-  const personaUntouched = !form.persona.trim() || roles.some((r) => r.persona === form.persona);
-  const routineUntouched = !routineEdited && (!form.routine.trim() || roles.some((r) => r.routine === form.routine));
+  // `picked`: the role chosen last, as it was then (its card may have been edited since)
+  const known = picked ? [...roles, picked] : roles;
+  const personaUntouched = !form.persona.trim() || known.some((r) => r.persona === form.persona);
+  const routineUntouched = !routineEdited && (!form.routine.trim() || known.some((r) => r.routine === form.routine));
   return {
     role: role.name,
     role_emoji: role.emoji,

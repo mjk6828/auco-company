@@ -17,9 +17,12 @@ export function useRoles() {
   const [skillsChanged, setSkillsChanged] = useState(0);
   const online = useLiveStatus();
   const during = useRef<{ changed: RoleCard[]; removed: Set<number> } | null>(null);
+  const loaded = useRef(false);
 
   useEffect(() => {
-    if (!online) return;
+    // the first load does not wait for the live connection (the hire dialog needs the roles); later ones re-sync
+    if (!online && loaded.current) return;
+    loaded.current = true;
     let stale = false;
     during.current = { changed: [], removed: new Set() };
     roleApi.list().then(
@@ -55,10 +58,12 @@ export function useRoles() {
 
   /** Show a change right away (the live message confirms it). */
   function changed(role: RoleCard) {
+    during.current?.changed.push(role); // a refetch in flight must not hide it
     setRoles((list) => (list ? applyRole(list, role) : list));
   }
 
   function removed(id: number) {
+    during.current?.removed.add(id);
     setRoles((list) => (list ? removeRole(list, id) : list));
   }
 

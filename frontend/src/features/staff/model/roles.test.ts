@@ -54,6 +54,10 @@ describe("switchRole", () => {
     // emptied on purpose: stays empty
     expect(switchRole({ persona: "", routine: "" }, ROLES[1], ROLES, true).routine).toBe("");
   });
+  it("still swaps the text of the role picked last, even if its card changed since", () => {
+    const old = { persona: "옛 마케터 persona", routine: "옛 마케터 routine" };
+    expect(switchRole(old, ROLES[1], ROLES, false, old)).toMatchObject({ persona: "QA persona", routine: "QA routine" });
+  });
 });
 
 describe("roleNameProblem", () => {
