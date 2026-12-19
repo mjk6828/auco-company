@@ -22,14 +22,17 @@ depends_on: Union[str, Sequence[str], None] = None
 MAX_TITLE = 40  # a workflow's title (a relay's could be 80)
 
 
-def _states(n: int, status: str, at: int) -> dict[str, str]:
-    """Where every node of the run is, from where the relay was."""
+def _states(n: int, status: str, at: int, at_done: bool) -> dict[str, str]:
+    """Where every node of the run is, from where the relay was. `at_done`: the step it stopped on had finished its
+    work (cancelled while waiting for the owner): like a run's cancel, that node is done, not skipped."""
     out = {}
     for i in range(n):
         if status == "done" or i < at:
             state = "done"
         elif i > at:
             state = "skipped" if status == "cancelled" else "pending"
+        elif status == "cancelled" and at_done:
+            state = "done"
         else:
             state = {"running": "running", "waiting": "waiting", "failed": "failed"}.get(status, "skipped")
         out[f"n{i + 1}"] = state
@@ -49,6 +52,9 @@ def upgrade() -> None:
             "SELECT id, office_id, title, steps, confirm_each, status, at, failure, created_at, updated_at FROM relay"
         )
     ).mappings().all()
+    staff: dict[int, set[int]] = {}
+    for e in conn.execute(sa.text("SELECT id, office_id FROM employee")).mappings():
+        staff.setdefault(e["office_id"], set()).add(e["id"])
     for r in relays:
         try:
             steps = json.loads(r["steps"])
@@ -69,6 +75,13 @@ def upgrade() -> None:
             continue  # unreadable: its work goes below
         edges = [{"source": f"n{i}", "target": f"n{i + 1}"} for i in range(1, len(nodes))]
         nodes_json, edges_json = json.dumps(nodes, ensure_ascii=False), json.dumps(edges)
+        # the saved picture forgets who has left (like `Workflow.forget`); the run keeps the record of who did it
+        here = staff.get(r["office_id"], set())
+        saved = [{**n, "employee_id": n["employee_id"] if n["employee_id"] in here else None} for n in nodes]
+        at_done = conn.execute(
+            sa.text("SELECT 1 FROM task WHERE relay_id = :r AND relay_step = :at AND status = 'done' LIMIT 1"),
+            {"r": r["id"], "at": r["at"]},
+        ).first() is not None
         title = _title(r["title"])
         stamp = {"c": r["created_at"], "u": r["updated_at"]}
         workflow_id = conn.execute(
@@ -76,7 +89,7 @@ def upgrade() -> None:
                 "INSERT INTO workflow (office_id, title, nodes, edges, version, created_at, updated_at)"
                 " VALUES (:o, :t, :n, :e, 1, :c, :u)"
             ),
-            {"o": r["office_id"], "t": title, "n": nodes_json, "e": edges_json, **stamp},
+            {"o": r["office_id"], "t": title, "n": json.dumps(saved, ensure_ascii=False), "e": edges_json, **stamp},
         ).lastrowid
         run_id = conn.execute(
             sa.text(
@@ -90,7 +103,7 @@ def upgrade() -> None:
                 "t": title,
                 "n": nodes_json,
                 "e": edges_json,
-                "s": json.dumps(_states(len(nodes), r["status"], r["at"])),
+                "s": json.dumps(_states(len(nodes), r["status"], r["at"], at_done)),
                 "st": r["status"],
                 "f": r["failure"],
                 **stamp,
@@ -103,10 +116,12 @@ def upgrade() -> None:
             ),
             {"run": run_id, "relay": r["id"]},
         )
-    # what is left (a relay we couldn't read) goes, with its diary and approvals
-    op.execute("DELETE FROM approval WHERE task_id IN (SELECT id FROM task WHERE relay_id IS NOT NULL)")
-    op.execute("DELETE FROM taskevent WHERE task_id IN (SELECT id FROM task WHERE relay_id IS NOT NULL)")
-    op.execute("DELETE FROM task WHERE relay_id IS NOT NULL")
+    # what is left (a relay we couldn't read, or relay work without its relay: no kind reads it now) goes, with its
+    # diary and approvals
+    left = "SELECT id FROM task WHERE relay_id IS NOT NULL OR kind = 'relay'"
+    op.execute(f"DELETE FROM approval WHERE task_id IN ({left})")
+    op.execute(f"DELETE FROM taskevent WHERE task_id IN ({left})")
+    op.execute("DELETE FROM task WHERE relay_id IS NOT NULL OR kind = 'relay'")
 
     with op.batch_alter_table('task', schema=None) as batch_op:
         batch_op.drop_index(batch_op.f('ix_task_relay_id'))

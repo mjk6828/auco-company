@@ -389,7 +389,12 @@ def test_0009_turns_each_relay_into_a_one_line_workflow_and_a_run(tmp_path: Path
         ensure_ascii=False,
     )
     with db.engine.begin() as c:
-        for title, status, at in (("가" * 50, "waiting", 1), ("", "cancelled", 1), ("깨짐", "running", 9)):
+        for title, status, at in (
+            ("가" * 50, "waiting", 1),
+            ("", "cancelled", 1),  # while waiting for the owner at step 2
+            ("깨짐", "running", 9),
+            ("그만", "cancelled", 1),  # while step 2 worked
+        ):
             c.execute(
                 text(
                     "insert into relay (office_id, title, steps, confirm_each, status, at, failure, created_at,"
@@ -401,8 +406,10 @@ def test_0009_turns_each_relay_into_a_one_line_workflow_and_a_run(tmp_path: Path
             (1, 0, "done"),
             (1, 1, "done"),
             (2, 0, "done"),
-            (2, 1, "cancelled"),
+            (2, 1, "done"),
             (3, 0, "done"),
+            (4, 0, "done"),
+            (4, 1, "cancelled"),
         ):
             c.execute(
                 text(
@@ -412,32 +419,45 @@ def test_0009_turns_each_relay_into_a_one_line_workflow_and_a_run(tmp_path: Path
                 {"st": status, "r": relay, "step": step},
             )
         c.execute(text("insert into taskevent (task_id, kind, summary, created_at) values (5, 'text', 'x', '2026')"))
+        c.execute(  # relay work whose relay is gone: nothing reads kind 'relay' any more
+            text(
+                "insert into task (office_id, employee_id, prompt, status, created_at, kind)"
+                " values (1, 1, '일', 'done', '2026-01-01', 'relay')"
+            )
+        )
+        c.execute(text("delete from employee where name = '토리'"))  # employee 2 has left
     alembic(db, command.upgrade, "0009")
     assert "relay" not in inspect(db.engine).get_table_names() and "relay_id" not in columns(db, "task")
     with db.engine.connect() as c:
         wfs = c.execute(text("select id, title, nodes, edges from workflow order by id")).all()
-        runs = c.execute(text("select id, workflow_id, title, states, status from workflow_run order by id")).all()
+        runs = c.execute(
+            text("select id, workflow_id, title, nodes, states, status from workflow_run order by id")
+        ).all()
         tasks = c.execute(text("select id, kind, run_id, node_id from task order by id")).all()
         assert c.execute(text("select count(*) from taskevent")).scalar_one() == 0  # the unreadable relay's work
-    assert [w.title for w in wfs] == ["가" * 39 + "…", "이어 달리기"]
+    assert [w.title for w in wfs] == ["가" * 39 + "…", "이어 달리기", "그만"]
     nodes = json.loads(wfs[0].nodes)
     assert [(n["id"], n["employee_id"], n["prompt"], n["confirm"]) for n in nodes] == [
         ("n1", 1, "보기", True),
-        ("n2", 2, "고치기", True),
+        ("n2", None, "고치기", True),  # the saved picture forgets who left
         ("n3", 1, "정리", True),
     ]
+    assert [n["employee_id"] for n in json.loads(runs[0].nodes)] == [1, 2, 1]  # the run keeps who did it
     assert json.loads(wfs[0].edges) == [{"source": "n1", "target": "n2"}, {"source": "n2", "target": "n3"}]
     assert [(r.workflow_id, r.status, json.loads(r.states)) for r in runs] == [
         (wfs[0].id, "waiting", {"n1": "done", "n2": "waiting", "n3": "pending"}),
-        (wfs[1].id, "cancelled", {"n1": "done", "n2": "skipped", "n3": "skipped"}),
+        (wfs[1].id, "cancelled", {"n1": "done", "n2": "done", "n3": "skipped"}),  # like a run's cancel
+        (wfs[2].id, "cancelled", {"n1": "done", "n2": "skipped", "n3": "skipped"}),
     ]
     assert [(t.kind, t.run_id, t.node_id) for t in tasks] == [
         ("workflow", runs[0].id, "n1"),
         ("workflow", runs[0].id, "n2"),
         ("workflow", runs[1].id, "n1"),
         ("workflow", runs[1].id, "n2"),
+        ("workflow", runs[2].id, "n1"),
+        ("workflow", runs[2].id, "n2"),
     ]
     alembic(db, command.downgrade, "0008")  # the converted relays stay workflows
     assert "relay" in inspect(db.engine).get_table_names()
     with db.engine.connect() as c:
-        assert c.execute(text("select count(*) from workflow_run")).scalar_one() == 2
+        assert c.execute(text("select count(*) from workflow_run")).scalar_one() == 3
