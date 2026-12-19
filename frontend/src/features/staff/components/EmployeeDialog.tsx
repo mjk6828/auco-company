@@ -4,8 +4,10 @@ import { useState } from "react";
 import { SkillPicker, skillsToSend, useSkills } from "@/features/skill";
 import { Modal } from "@/shared/ui";
 import { staffApi } from "../api";
-import { HAIR_STYLES, HAIRS, MODELS, PERMISSIONS, ROLE_PRESETS, SHIRTS, SKINS, randomLook } from "../model/presets";
-import type { Employee, PermissionMode } from "../types";
+import { useRoles } from "../hooks/useRoles";
+import { HAIR_STYLES, HAIRS, MODELS, PERMISSIONS, SHIRTS, SKINS, randomLook } from "../model/presets";
+import { findRole, switchRole } from "../model/roles";
+import type { Employee, PermissionMode, RoleCard } from "../types";
 import { Avatar } from "./Avatar";
 
 const NAMES = ["토토", "모찌", "콩이", "보리", "두부", "라떼", "쿠키", "호두", "마루", "구름"];
@@ -27,26 +29,36 @@ function Swatches({ colors, value, onChange }: { colors: string[]; value: string
   );
 }
 
-/** Hire a new employee (no `employee`) or edit an existing one. */
-export function EmployeeDialog({
-  officeId,
-  employee,
-  onClose,
-  onSaved,
-}: {
+type DialogProps = {
   officeId: number;
   employee?: Employee;
   onClose: () => void;
   onSaved: (e: Employee) => void;
-}) {
+};
+
+/** Hire a new employee (no `employee`) or edit an existing one. */
+export function EmployeeDialog(props: DialogProps) {
+  const { roles, error } = useRoles();
+  const title = props.employee ? `✏️ ${props.employee.name} 정보 수정` : "🙋 새 직원 채용하기";
+  if (!roles)
+    return (
+      <Modal title={title} onClose={props.onClose} width={680}>
+        <p className={`text-sm ${error ? "text-red-600" : "text-ink-soft"}`}>{error ?? "직무 불러오는 중…"}</p>
+      </Modal>
+    );
+  return <EmployeeForm {...props} title={title} roles={roles} />;
+}
+
+function EmployeeForm({ officeId, employee, onClose, onSaved, title, roles }: DialogProps & { title: string; roles: RoleCard[] }) {
   const [form, setForm] = useState(() =>
     employee
       ? { ...employee }
       : {
           name: NAMES[Math.floor(Math.random() * NAMES.length)],
-          role: ROLE_PRESETS[0].role,
-          persona: ROLE_PRESETS[0].persona,
-          routine: ROLE_PRESETS[0].routine,
+          role: roles[0].name,
+          role_emoji: roles[0].emoji,
+          persona: roles[0].persona,
+          routine: roles[0].routine,
           model: "sonnet",
           permission_mode: "acceptEdits" as PermissionMode,
           ...randomLook(),
@@ -85,19 +97,10 @@ export function EmployeeDialog({
 
   // Switching role swaps in that role's texts, but never overwrites (or refills) text the user edited themselves.
   const [routineEdited, setRoutineEdited] = useState(false);
-  function pickRole(role: string) {
-    const preset = ROLE_PRESETS.find((r) => r.role === role);
-    setForm((f) => {
-      const personaUntouched = !f.persona || ROLE_PRESETS.some((r) => r.persona === f.persona);
-      const routineUntouched = !routineEdited && (!f.routine || ROLE_PRESETS.some((r) => r.routine === f.routine));
-      return {
-        ...f,
-        role,
-        persona: preset && personaUntouched ? preset.persona : f.persona,
-        routine: preset && routineUntouched ? preset.routine : f.routine,
-      };
-    });
+  function pickRole(role: RoleCard) {
+    setForm((f) => ({ ...f, ...switchRole(f, role, roles, routineEdited) }));
   }
+  const current = findRole(roles, form.role);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -106,6 +109,7 @@ export function EmployeeDialog({
     const body = {
       name: form.name,
       role: form.role,
+      role_emoji: form.role_emoji,
       persona: form.persona,
       routine: form.routine,
       model: form.model,
@@ -130,7 +134,7 @@ export function EmployeeDialog({
   const perm = PERMISSIONS.find((p) => p.value === form.permission_mode);
 
   return (
-    <Modal title={employee ? `✏️ ${employee.name} 정보 수정` : "🙋 새 직원 채용하기"} onClose={onClose} width={680}>
+    <Modal title={title} onClose={onClose} width={680}>
       <form onSubmit={submit} className="grid gap-6 md:grid-cols-[200px_1fr]">
         {/* look */}
         <div className="space-y-3">
@@ -178,16 +182,22 @@ export function EmployeeDialog({
           <div>
             <span className="label">직무</span>
             <div className="flex flex-wrap gap-1.5">
-              {ROLE_PRESETS.map((r) => (
+              {roles.map((r) => (
                 <button
                   type="button"
-                  key={r.role}
-                  onClick={() => pickRole(r.role)}
-                  className={`rounded-full border-2 px-3 py-1 text-sm ${form.role === r.role ? "border-brand bg-[#fff1ec]" : "border-line bg-white"}`}
+                  key={r.id ?? `builtin-${r.name}`}
+                  onClick={() => pickRole(r)}
+                  aria-pressed={current === r}
+                  className={`rounded-full border-2 px-3 py-1 text-sm ${current === r ? "border-brand bg-[#fff1ec]" : "border-line bg-white"}`}
                 >
-                  {r.emoji} {r.role}
+                  {r.emoji} {r.name}
                 </button>
               ))}
+              {!current && (
+                <span className="rounded-full border-2 border-brand bg-[#fff1ec] px-3 py-1 text-sm" title="지금 직무 (직무 목록에는 없어요)">
+                  {form.role_emoji} {form.role}
+                </span>
+              )}
             </div>
           </div>
           <div>
@@ -226,7 +236,7 @@ export function EmployeeDialog({
           {perm && <p className="-mt-2 text-xs text-ink-soft">{perm.hint}</p>}
           <div>
             <span className="label">🧰 스킬</span>
-            <SkillPicker value={skillIds} onChange={pickSkills} role={form.role} />
+            <SkillPicker value={skillIds} onChange={pickSkills} role={form.role} recommendedIds={current?.recommended_skills ?? []} />
           </div>
           {employee && employee.allowed_tools.length > 0 && (
             <div>

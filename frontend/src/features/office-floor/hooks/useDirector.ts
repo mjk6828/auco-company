@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Issue, IssueLiveMessage } from "@/features/issues";
-import { type Employee, roleEmoji } from "@/features/staff";
+import { type Employee } from "@/features/staff";
 import { type Approval, type Bubble, type WorkLiveMessage, parseServerTime } from "@/features/work";
 import { useLive } from "@/shared/live";
 import {
@@ -417,7 +417,7 @@ export class Stage {
     if (this.reduced) return;
     const cast = [...this.actors.values()].filter((a) => !a.leaving);
     const chat = pickChat(
-      cast.map((a) => ({ id: a.emp.id, pos: a.pos, kind: a.script?.kind, walking: a.walking, roleEmoji: roleEmoji(a.emp.role) })),
+      cast.map((a) => ({ id: a.emp.id, pos: a.pos, kind: a.script?.kind, walking: a.walking, roleEmoji: a.emp.role_emoji })),
       now,
       this.rng,
       this.recentChats,

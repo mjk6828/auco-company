@@ -1,21 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { HAIR_STYLES, HAIRS, ROLE_PRESETS, SHIRTS, SKINS, randomLook, roleEmoji } from "./presets";
+import { HAIR_STYLES, HAIRS, SHIRTS, SKINS, randomLook } from "./presets";
 
 const HEX = /^#[0-9A-Fa-f]{6}$/;
-
-describe("role presets", () => {
-  it("gives every role an emoji, a persona and a routine within the backend limit", () => {
-    for (const r of ROLE_PRESETS) {
-      expect(r.emoji && r.persona.trim() && r.routine.trim()).toBeTruthy();
-      expect(r.routine.length).toBeLessThanOrEqual(4000); // backend MAX_ROUTINE
-    }
-    expect(new Set(ROLE_PRESETS.map((r) => r.role)).size).toBe(ROLE_PRESETS.length);
-  });
-  it("falls back to a generic emoji for custom roles", () => {
-    expect(roleEmoji("QA")).toBe("🔍");
-    expect(roleEmoji("우주비행사")).toBe("🧑‍💼");
-  });
-});
 
 describe("randomLook", () => {
   it("only uses colours and styles the backend accepts", () => {

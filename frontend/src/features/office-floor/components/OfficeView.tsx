@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { theme } from "@/features/office";
-import { Avatar, EmployeeDialog, roleEmoji } from "@/features/staff";
+import { Avatar, EmployeeDialog } from "@/features/staff";
 import { IssueBoard, needsOwner, useIssues } from "@/features/issues";
 import { SkillLibrary } from "@/features/skill";
 import { useApprovals } from "@/features/work";
@@ -138,7 +138,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
                   <Avatar {...e} size={28} sad={e.status === "error"} raising={asking.has(e.id)} />
                   <span className="text-sm">
                     <span className="font-display">{e.name}</span>{" "}
-                    <span className="text-ink-soft">{roleEmoji(e.role)}</span>
+                    <span className="text-ink-soft">{e.role_emoji}</span>
                   </span>
                   {asking.has(e.id) ? (
                     <span className="rounded-full bg-[#ffb020] px-1.5 text-[10px] font-bold text-white" role="img" aria-label="승인 대기">!</span>
