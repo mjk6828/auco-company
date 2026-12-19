@@ -249,3 +249,44 @@ def test_request_sizes_are_capped(api: Api):
     api.call("POST", f"/api/workflows/{wf['id']}/runs", 422, json={"inputs": {f"k{i}": "v" for i in range(11)}})
     long = {"title": "t", "nodes": [node("a", people[0], "가" * 8001)]}
     api.call("POST", f"/api/offices/{office['id']}/workflows", 422, json=long)
+
+
+def test_a_recipes_look_is_saved_kept_by_an_older_editor_and_a_finished_run_is_rated(api):
+    api.runner.outcome = answer()
+    office, people = setup(api)
+    body = {
+        **diamond(people),
+        "about": "주제 하나로 보고서",
+        "fields": {"주제": {"hint": "무엇에 대해?", "example": "캠핑 장비"}},
+        "deliverable": "b",
+    }
+    wf = save(api, office, body)
+    assert (wf["about"], wf["deliverable"], wf["result_node"], wf["publish_stage"]) == (
+        "주제 하나로 보고서",
+        "b",
+        "b",
+        "ready",
+    )
+    assert wf["fields"] == {"주제": {"hint": "무엇에 대해?", "example": "캠핑 장비"}}
+
+    # an editor that knows nothing of the look saves only the picture: the look stays
+    kept = api.call("PUT", f"/api/workflows/{wf['id']}", json={**diamond(people), "version": wf["version"]})
+    assert (kept["about"], kept["deliverable"], kept["fields"]) == (wf["about"], "b", wf["fields"])
+    cleared = api.call(
+        "PUT", f"/api/workflows/{wf['id']}", json={**diamond(people), "version": kept["version"], "deliverable": None}
+    )
+    assert (cleared["deliverable"], cleared["result_node"]) == (None, "d")
+    api.call(
+        "PUT",
+        f"/api/workflows/{wf['id']}",
+        400,
+        json={**diamond(people), "version": cleared["version"], "publish_stage": "auto"},
+    )
+
+    r = run(api, cleared, 주제="AI")
+    d = wait_run(api, r["id"], "done")
+    assert d["run"]["deliverable"] == "d"
+    api.call("PUT", f"/api/runs/{r['id']}/rating", 400, json={"rating": "great"})
+    rated = api.call("PUT", f"/api/runs/{r['id']}/rating", json={"rating": "edited"})
+    assert rated["rating"] == "edited"
+    assert api.call("GET", f"/api/runs/{r['id']}")["run"]["rating"] == "edited"

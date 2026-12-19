@@ -251,6 +251,7 @@ def create_app(
     start_run, advance_run = workflow_cases.StartRun(*run_deps, workflow_repo), workflow_cases.AdvanceRun(*run_deps)
     hand_off_node, retry_run = workflow_cases.HandOffNode(*run_deps), workflow_cases.RetryRun(*run_deps)
     cancel_run = workflow_cases.CancelRun(run_repo, task_repo, cancel, bus)
+    rate_run = workflow_cases.RateRun(run_repo, bus)
     list_runs, get_run = workflow_cases.ListRuns(run_repo), workflow_cases.GetRun(run_repo, task_repo)
     clear_office_workflows = workflow_cases.ClearOfficeWorkflows(workflow_repo, run_repo, task_repo, schedule_repo)
     schedule_deps = (schedule_repo, workflow_repo, bus, utcnow)
@@ -415,6 +416,7 @@ def create_app(
             hand_off_node,
             retry_run,
             cancel_run,
+            rate_run,
         )
     )
     app.include_router(schedules_router(create_schedule, update_schedule, delete_schedule, list_schedules))

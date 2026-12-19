@@ -20,7 +20,9 @@ from ..application.workflows import (
     HandOffNode,
     ListRuns,
     ListWorkflows,
+    LookIn,
     NodeIn,
+    RateRun,
     RetryRun,
     StartRun,
     UpdateWorkflow,
@@ -47,18 +49,37 @@ class EdgeBody(BaseModel):
     target: str = Field(max_length=40)
 
 
+class FieldBody(BaseModel):
+    hint: str = Field(default="", max_length=500)
+    example: str = Field(default="", max_length=1000)
+
+
 class WorkflowBody(BaseModel):
     title: str = Field(default="", max_length=200)
     nodes: list[NodeBody] = Field(max_length=MAX_NODES_IN)
     edges: list[EdgeBody] = Field(default_factory=list, max_length=MAX_EDGES_IN)
+    # 📋 레시피 look: left out (an older editor) keeps what is saved
+    about: Optional[str] = Field(default=None, max_length=1000)
+    fields: Optional[dict[str, FieldBody]] = Field(default=None, max_length=MAX_INPUTS_IN)
+    deliverable: Optional[str] = Field(default="", max_length=40)  # "": unchanged, null: the last node
+    publish_stage: Optional[str] = Field(default=None, max_length=20)
 
 
 class WorkflowEditBody(WorkflowBody):
     version: int
 
 
+class RatingBody(BaseModel):
+    rating: Optional[str] = Field(default=None, max_length=20)  # used / edited / unused, null: take it back
+
+
 class RunBody(BaseModel):
     inputs: dict[str, str] = Field(default_factory=dict, max_length=MAX_INPUTS_IN)
+
+
+def _look(body: WorkflowBody) -> LookIn:
+    fields = None if body.fields is None else {k: (v.hint, v.example) for k, v in body.fields.items()}
+    return LookIn(body.about, fields, body.deliverable, body.publish_stage)
 
 
 def _picture(body: WorkflowBody) -> tuple[list[NodeIn], list[EdgeIn]]:
@@ -85,6 +106,7 @@ def build_router(
     hand_off: HandOffNode,
     retry: RetryRun,
     cancel: CancelRun,
+    rate: RateRun,
 ) -> APIRouter:
     r = APIRouter(prefix="/api", tags=["workflows"])
 
@@ -99,7 +121,7 @@ def build_router(
 
     @r.post("/offices/{office_id}/workflows", status_code=201)
     async def create_(office_id: int, body: WorkflowBody) -> dict[str, Any]:
-        return asdict(await create(office_id, body.title, *_picture(body)))
+        return asdict(await create(office_id, body.title, *_picture(body), _look(body)))
 
     @r.get("/workflows/{workflow_id}")
     def detail(workflow_id: int) -> dict[str, Any]:
@@ -108,7 +130,7 @@ def build_router(
     @r.put("/workflows/{workflow_id}")
     async def update_(workflow_id: int, body: WorkflowEditBody) -> dict[str, Any]:
         """💾 저장: refused (409) if it changed since `version`."""
-        return asdict(await update(workflow_id, body.version, body.title, *_picture(body)))
+        return asdict(await update(workflow_id, body.version, body.title, *_picture(body), _look(body)))
 
     @r.delete("/workflows/{workflow_id}", status_code=204)
     async def delete_(workflow_id: int) -> Response:
@@ -133,6 +155,11 @@ def build_router(
     async def hand_off_(run_id: int, node_id: str) -> dict[str, Any]:
         """▶ 넘기기: the owner saw the node's result; the nodes after it may start."""
         return asdict(await hand_off(run_id, node_id))
+
+    @r.put("/runs/{run_id}/rating")
+    async def rate_(run_id: int, body: RatingBody) -> dict[str, Any]:
+        """📋 👍 그대로 썼어요 / ✏️ 고쳐서 썼어요 / 👎 못 썼어요 on a finished run."""
+        return asdict(await rate(run_id, body.rating))
 
     @r.post("/runs/{run_id}/retry")
     async def retry_(run_id: int) -> dict[str, Any]:

@@ -22,8 +22,8 @@ from ..domain.ports import (
     WorkplaceDirectory,
 )
 from ..domain.task import Task, TaskKind, TaskStatus
-from ..domain.workflow import Edge, Node, Workflow
-from ..domain.workflow_run import NodeState, RunStatus, WorkflowRun
+from ..domain.workflow import Edge, FieldHint, Node, Workflow
+from ..domain.workflow_run import NodeState, Rating, RunStatus, WorkflowRun
 from .use_cases import CancelTask, TaskView, task_view
 
 log = logging.getLogger(__name__)
@@ -66,6 +66,11 @@ class WorkflowView:
     version: int
     created_at: Optional[str]
     updated_at: Optional[str]
+    about: str = ""
+    fields: dict[str, dict[str, str]] = field(default_factory=dict)  # blank → {"hint", "example"}
+    deliverable: Optional[str] = None
+    result_node: Optional[str] = None  # the node whose result is the 결과물 (the chosen one or the last)
+    publish_stage: str = "ready"
 
 
 @dataclass(frozen=True)
@@ -84,6 +89,8 @@ class RunView:
     version: int
     created_at: Optional[str]
     updated_at: Optional[str]
+    deliverable: Optional[str] = None  # 📋 the node whose result is the 결과물
+    rating: Optional[str] = None  # used / edited / unused
 
 
 @dataclass(frozen=True)
@@ -115,6 +122,11 @@ def workflow_view(w: Workflow) -> WorkflowView:
         version=w.version,
         created_at=iso(w.created_at),
         updated_at=iso(w.updated_at),
+        about=w.about,
+        fields={k: {"hint": v.hint, "example": v.example} for k, v in w.fields.items()},
+        deliverable=w.deliverable,
+        result_node=w.result_node() if w.nodes else None,
+        publish_stage=w.publish_stage,
     )
 
 
@@ -134,6 +146,8 @@ def run_view(r: WorkflowRun) -> RunView:
         version=r.version,
         created_at=iso(r.created_at),
         updated_at=iso(r.updated_at),
+        deliverable=r.deliverable,
+        rating=r.rating.value if r.rating else None,
     )
 
 
@@ -151,6 +165,23 @@ class NodeIn:
 class EdgeIn:
     source: str
     target: str
+
+
+@dataclass(frozen=True)
+class LookIn:
+    """📋 how a recipe shows itself. None leaves that part as it is (an older editor doesn't send it)."""
+
+    about: Optional[str] = None
+    fields: Optional[dict[str, tuple[str, str]]] = None  # blank → (hint, example)
+    deliverable: Optional[str] = ""  # "": unchanged, None: the last node
+    publish_stage: Optional[str] = None
+
+
+def _present(wf: Workflow, look: Optional[LookIn]) -> None:
+    if look is None:
+        return
+    fields = None if look.fields is None else {k: FieldHint.of(h, e) for k, (h, e) in look.fields.items()}
+    wf.present(look.about, fields, look.deliverable, look.publish_stage)
 
 
 def _picture(nodes: list[NodeIn], edges: list[EdgeIn], members: set[int]) -> tuple[list[Node], list[Edge]]:
@@ -194,11 +225,15 @@ class CreateWorkflow(_Workflows):
         super().__init__(workflows, members, bus)
         self.workplaces = workplaces
 
-    async def __call__(self, office_id: int, title: str, nodes: list[NodeIn], edges: list[EdgeIn]) -> WorkflowView:
+    async def __call__(
+        self, office_id: int, title: str, nodes: list[NodeIn], edges: list[EdgeIn], look: Optional[LookIn] = None
+    ) -> WorkflowView:
         if self.workplaces.find(office_id) is None:
             raise NotFound("사무실을 찾을 수 없어요.")
         picture = _picture(nodes, edges, self._present(office_id))
-        wf = self.workflows.add(Workflow.create(office_id, title, *picture))
+        made = Workflow.create(office_id, title, *picture)
+        _present(made, look)
+        wf = self.workflows.add(made)
         await self.bus.publish(WorkflowSaved(workflow=wf))
         return workflow_view(wf)
 
@@ -206,13 +241,20 @@ class CreateWorkflow(_Workflows):
 class UpdateWorkflow(_Workflows):
     """💾 저장 over an existing one: refused (409) if it changed since the owner opened it (`version`)."""
 
-    async def __call__(
-        self, workflow_id: int, version: int, title: str, nodes: list[NodeIn], edges: list[EdgeIn]
+    async def __call__(  # noqa: PLR0913
+        self,
+        workflow_id: int,
+        version: int,
+        title: str,
+        nodes: list[NodeIn],
+        edges: list[EdgeIn],
+        look: Optional[LookIn] = None,
     ) -> WorkflowView:
         wf = _load_workflow(self.workflows, workflow_id)
         if wf.version != version:
             raise Conflict(CHANGED)
         wf.edit(title, *_picture(nodes, edges, self._present(wf.office_id)))
+        _present(wf, look)
         if not self.workflows.save(wf, expect=version):
             raise Conflict(CHANGED)
         await self.bus.publish(WorkflowSaved(workflow=wf))
@@ -525,6 +567,26 @@ class CancelRun:
             except Conflict:
                 await asyncio.sleep(0.1)
         log.warning("task %s kept running after its workflow run was cancelled", task_id)
+
+
+class RateRun:
+    """📋 👍 / ✏️ / 👎 on a finished run's 결과물."""
+
+    def __init__(self, runs: RunRepository, bus: EventBus) -> None:
+        self.runs, self.bus = runs, bus
+
+    async def __call__(self, run_id: int, rating: Optional[str]) -> RunView:
+        run = _load_run(self.runs, run_id)
+        try:
+            value = Rating(rating) if rating is not None else None
+        except ValueError:
+            raise Invalid("평가는 used, edited, unused 중 하나예요.") from None
+        version = run.version
+        run.rate(value)
+        if not self.runs.save(run, expect=version):
+            raise Conflict(CHANGED)
+        await self.bus.publish(RunChanged(run=run))
+        return run_view(run)
 
 
 class ListRuns:

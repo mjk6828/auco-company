@@ -8,6 +8,7 @@ from app.work.domain.workflow import (
     MAX_NODES,
     MAX_PROMPT,
     Edge,
+    FieldHint,
     Node,
     Workflow,
     blanks_in,
@@ -15,7 +16,7 @@ from app.work.domain.workflow import (
     joined,
     topological,
 )
-from app.work.domain.workflow_run import NodeState, RunStatus, WorkflowRun
+from app.work.domain.workflow_run import NodeState, Rating, RunStatus, WorkflowRun
 
 TEAM = {1, 2, 3, 4}
 
@@ -334,3 +335,46 @@ def test_a_filled_order_must_stay_short_enough():
     wf = Workflow.create(1, "t", [n("a", prompt="{a}" * 9)], [])
     with pytest.raises(Invalid, match="너무 길어요"):
         WorkflowRun.start(wf, {"a": "가" * 1000}, TEAM)
+
+
+# ---------- 📋 레시피 ----------
+
+
+def test_a_recipe_has_a_line_guides_for_its_blanks_and_a_result_node():
+    wf = Workflow.create(1, "영상", [n("a", 1, "{주제} 조사"), n("b", 2, "{길이} 대본")], [Edge("a", "b")])
+    assert wf.result_node() == "b"  # nothing chosen: the last node
+    wf.present("영상 하나 기획", {"주제": FieldHint.of(" 어떤\n영상? ", "캠핑"), "없는칸": FieldHint()}, "a", "ready")
+    assert (wf.about, wf.result_node(), wf.publish_stage) == ("영상 하나 기획", "a", "ready")
+    assert wf.fields == {"주제": FieldHint("어떤 영상?", "캠핑")}  # a guide for a blank it doesn't have goes
+    with pytest.raises(Invalid):
+        wf.present(deliverable="zz")
+    with pytest.raises(Invalid):
+        wf.present(publish_stage="auto")  # later stages are not open yet
+    with pytest.raises(Invalid):
+        wf.present(about="가" * 81)
+    with pytest.raises(Invalid):
+        FieldHint.of("가" * 61, "")
+
+
+def test_editing_drops_guides_of_removed_blanks_and_a_removed_result_node():
+    wf = Workflow.create(1, "영상", [n("a", 1, "{주제} 조사"), n("b", 2, "{길이} 대본")], [Edge("a", "b")])
+    wf.present(fields={"주제": FieldHint("무엇?", ""), "길이": FieldHint("몇 분?", "")}, deliverable="b")
+    wf.edit("영상", [n("a", 1, "{주제} 조사")], [])
+    assert (list(wf.fields), wf.deliverable, wf.result_node()) == (["주제"], None, "a")
+
+
+def test_a_run_keeps_its_result_node_and_only_a_finished_run_is_rated():
+    wf = diamond()
+    wf.present(deliverable="b")
+    run = WorkflowRun.start(wf, {}, TEAM)
+    wf.present(deliverable=None)
+    assert run.deliverable == "b"  # fixed when it started
+    with pytest.raises(Conflict):
+        run.rate(Rating.USED)
+    for i in ("a", "b", "c", "d"):
+        run.states[i] = NodeState.DONE
+    run.status = RunStatus.DONE
+    run.rate(Rating.EDITED)
+    assert run.rating is Rating.EDITED
+    run.rate(None)
+    assert run.rating is None

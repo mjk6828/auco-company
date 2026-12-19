@@ -27,6 +27,14 @@ class NodeState(str, Enum):
     SKIPPED = "skipped"  # the run was cancelled before this node finished
 
 
+class Rating(str, Enum):
+    """📋 the owner's word on a finished run's 결과물: the record that later suggests a higher 발행 단계."""
+
+    USED = "used"  # 👍 그대로 썼어요
+    EDITED = "edited"  # ✏️ 고쳐서 썼어요
+    UNUSED = "unused"  # 👎 못 썼어요
+
+
 class RunStatus(str, Enum):
     RUNNING = "running"  # something works, or can start
     WAITING = "waiting"  # nothing works: a node waits for the owner's ✋ check
@@ -53,6 +61,8 @@ class WorkflowRun:
     status: RunStatus = RunStatus.RUNNING
     failure: Optional[str] = None
     schedule_id: Optional[int] = None  # ⏰ started by this schedule (None: by the owner's ▶)
+    deliverable: Optional[str] = None  # 📋 the node whose result is the 결과물 (fixed when the run starts)
+    rating: Optional[Rating] = None
     version: int = 1  # bumped by every change: the repository's conditional save checks it
     id: Optional[int] = None
     created_at: datetime = field(default_factory=utcnow)
@@ -72,6 +82,7 @@ class WorkflowRun:
             inputs=values,
             states={n.id: NodeState.PENDING for n in nodes},
             schedule_id=schedule_id,
+            deliverable=workflow.result_node(),
         )
         run._settle()
         return run
@@ -211,6 +222,13 @@ class WorkflowRun:
             raise Conflict(f"노드 상태가 '{self.states[node_id].value}'라서 할 수 없어요.")
         if not self.status.is_active:
             raise Conflict("이미 멈춘 워크플로우예요.")
+
+    def rate(self, rating: Optional[Rating]) -> None:
+        """👍 / ✏️ / 👎 on a finished run (None takes it back)."""
+        if self.status is not RunStatus.DONE:
+            raise Conflict("끝까지 마친 실행만 평가할 수 있어요.")
+        self.rating = rating
+        self._touch()
 
     def _touch(self) -> None:
         self.version += 1

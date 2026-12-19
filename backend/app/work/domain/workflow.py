@@ -24,6 +24,10 @@ MAX_BLANK_NAME = 20
 MAX_BLANK_VALUE = 1000
 MAX_POSITION = 4000
 MAX_FILLED_PROMPT = 8000  # an order with its blanks filled in
+MAX_ABOUT = 80  # 📋 the recipe card's one line
+MAX_HINT = 60  # 채울 칸: what to write
+MAX_EXAMPLE = 100  # 채울 칸: an example value
+PUBLISH_STAGES = ("ready",)  # 발행 단계: only "발행 직전까지" for now (later: "confirm", "auto")
 
 _NODE_ID = re.compile(r"[A-Za-z0-9]{1,12}")
 BLANK = re.compile(r"\{([\w ]{1," + str(MAX_BLANK_NAME) + r"})\}")
@@ -56,6 +60,27 @@ class Node:
 class Edge:
     source: str
     target: str
+
+
+@dataclass(frozen=True)
+class FieldHint:
+    """📋 채울 칸's guide on the run form: owner's (or a kit's) words, shown as text, never sent to claude."""
+
+    hint: str = ""
+    example: str = ""
+
+    @classmethod
+    def of(cls, hint: str, example: str) -> FieldHint:
+        h, e = _line(hint), _line(example)
+        if len(h) > MAX_HINT:
+            raise Invalid(f"칸 안내는 {MAX_HINT}자까지 적을 수 있어요.")
+        if len(e) > MAX_EXAMPLE:
+            raise Invalid(f"칸 예시는 {MAX_EXAMPLE}자까지 적을 수 있어요.")
+        return cls(h, e)
+
+
+def _line(text: str) -> str:
+    return " ".join(visible_text(text).split())
 
 
 # ---------- the picture ----------
@@ -157,6 +182,11 @@ class Workflow:
     id: Optional[int] = None
     created_at: datetime = field(default_factory=utcnow)
     updated_at: datetime = field(default_factory=utcnow)
+    # 📋 레시피: how it looks on the card and the run form, and what counts as its result
+    about: str = ""
+    fields: dict[str, FieldHint] = field(default_factory=dict)  # blank name → guide (only blanks it has)
+    deliverable: Optional[str] = None  # the node whose result is the 결과물 (None: the last node)
+    publish_stage: str = "ready"
 
     @classmethod
     def create(cls, office_id: int, title: str, nodes: Iterable[Node], edges: Iterable[Edge]) -> Workflow:
@@ -178,7 +208,50 @@ class Workflow:
             self.nodes = old
             raise
         self.title, self.edges = title, edges
+        self._tidy()
         self._touch()
+
+    def present(
+        self,
+        about: Optional[str] = None,
+        fields: Optional[Mapping[str, FieldHint]] = None,
+        deliverable: Optional[str] = "",
+        publish_stage: Optional[str] = None,
+    ) -> None:
+        """📋 how the recipe shows itself. None (or "" for `deliverable`) leaves that part as it is."""
+        if about is not None:
+            text = _line(about)
+            if len(text) > MAX_ABOUT:
+                raise Invalid(f"한 줄 설명은 {MAX_ABOUT}자까지 적을 수 있어요.")
+            self.about = text
+        if fields is not None:
+            self.fields = dict(fields)
+        if deliverable != "":
+            if deliverable is not None and deliverable not in {n.id for n in self.nodes}:
+                raise Invalid("결과물로 고른 노드가 없어요.")
+            self.deliverable = deliverable
+        if publish_stage is not None:
+            if publish_stage not in PUBLISH_STAGES:
+                raise Invalid("지금은 '발행 직전까지'만 고를 수 있어요.")
+            self.publish_stage = publish_stage
+        self._tidy()
+
+    def _tidy(self) -> None:
+        """Guides only for blanks it still has; a result node that is gone means the last node again."""
+        try:
+            names = set(self.blanks())
+        except Invalid:
+            names = set()
+        self.fields = {k: v for k, v in self.fields.items() if k in names}
+        if self.deliverable is not None and self.deliverable not in {n.id for n in self.nodes}:
+            self.deliverable = None
+
+    def result_node(self) -> str:
+        """The node whose result is the 결과물: the chosen one, else the last node in arrow order."""
+        if self.deliverable is not None:
+            return self.deliverable
+        order = topological(self.nodes, self.edges) or [n.id for n in self.nodes]
+        return order[-1]
 
     def blanks(self) -> list[str]:
         names: list[str] = []
