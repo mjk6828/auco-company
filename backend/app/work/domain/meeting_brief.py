@@ -53,13 +53,14 @@ HANDOFF_NOTE = (
     "is already done and what you can build on. Your team works only in its own project folder."
 )
 MAX_HANDOFF_TOTAL = 4000
+MIN_HANDOFF_BLOCK = 500  # repeated in every meeting turn: kept small, apart from the workflow's floor
 
 
 def _handoff(issue: Issue) -> str:
     """🏢 earlier teams' reports, each keeping its start and end, sharing the room."""
     if not issue.handoff:
         return ""
-    room = max(MIN_HANDOVER_BLOCK, MAX_HANDOFF_TOTAL // len(issue.handoff))
+    room = max(MIN_HANDOFF_BLOCK, MAX_HANDOFF_TOTAL // len(issue.handoff))
     reports = [
         block("result", clip_result(h.text, room) or "(보고 없음)", room, kind="earlier team report", by=h.team)
         for h in issue.handoff

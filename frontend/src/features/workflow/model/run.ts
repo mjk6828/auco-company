@@ -58,6 +58,12 @@ export function nodeTasks(tasks: Task[], nodeId: string): Task[] {
   return tasks.filter((t) => t.node_id === nodeId);
 }
 
+/** Nodes whose employee waits for the owner's 🙋 approval in this run (by the run's own node tasks). */
+export function askingNodes(tasks: Task[], approvals: { task_id: number }[]): Set<string> {
+  const asked = new Set(approvals.map((a) => a.task_id));
+  return new Set(tasks.filter((t) => t.node_id !== null && asked.has(t.id)).map((t) => t.node_id as string));
+}
+
 /** The 👑 lead's final report of the run (not a node: no node_id), the latest if there are several. */
 export function finalReport(tasks: Task[]): Task | undefined {
   return tasks.filter((t) => t.node_id === null && t.kind === "report").at(-1);

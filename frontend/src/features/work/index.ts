@@ -1,6 +1,8 @@
 export { workApi } from "./api";
 export { ApprovalCard } from "./components/ApprovalCard";
+export { NotifyButton } from "./components/NotifyButton";
 export { TaskCard } from "./components/TaskCard";
+export { useApprovalAlerts } from "./hooks/useApprovalAlerts";
 export { useApprovals } from "./hooks/useApprovals";
 export { useEmployeeTasks } from "./hooks/useEmployeeTasks";
 export { useReports } from "./hooks/useReports";
