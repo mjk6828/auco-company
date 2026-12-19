@@ -150,34 +150,49 @@ def read(raw: str, members: Sequence[Member]) -> Draft:
     """Check the answer like a saved picture would be checked. Employees: only the ones we listed."""
     try:
         answer = json.loads(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         raise Unavailable(FAILED) from None
     if not isinstance(answer, dict) or not isinstance(answer.get("nodes"), list):
         raise Unavailable(FAILED)
     present = {m.id for m in members[:MAX_MEMBERS_SHOWN]}
 
+    seen: set[str] = set()  # every key, kept or not: a repeated key is left out, never takes another's arrows
     kept: dict[str, tuple[int, str, bool]] = {}  # the answer's key → employee, order, ✋
     for item in answer["nodes"]:
-        if len(kept) >= MAX_NODES:
-            break
-        if not isinstance(item, dict):
+        if not isinstance(item, dict) or not isinstance(key := item.get("key"), str) or key in seen:
             continue
-        key, who = item.get("key"), item.get("employee_id")
-        if not isinstance(key, str) or key in kept or isinstance(who, bool) or who not in present:
-            continue  # an employee we did not list (or none): leave the node out
-        order = _text(item.get("prompt"), MAX_PROMPT)
+        seen.add(key)
+        who = item.get("employee_id")
+        order = _text(item.get("prompt"), MAX_PROMPT, required=False)
+        if type(who) is not int or who not in present or not order or len(kept) >= MAX_NODES:
+            continue  # an employee we did not list, no work order, or one node too many: leave it out
         kept[key] = (who, order, item.get("confirm") is True)
     if not kept:
         raise Unavailable(FAILED)
 
-    arrows: list[tuple[str, str]] = []
+    nexts: dict[str, list[str]] = {k: [] for k in seen}
     for e in answer.get("edges") if isinstance(answer.get("edges"), list) else []:
-        if not isinstance(e, dict):
-            continue
-        a, b = e.get("from"), e.get("to")
-        if a in kept and b in kept and a != b and (a, b) not in arrows:
-            arrows.append((a, b))  # arrows touching a left-out node go with it
-    arrows = arrows[:MAX_EDGES]
+        if isinstance(e, dict) and isinstance(a := e.get("from"), str) and isinstance(b := e.get("to"), str):
+            if a in nexts and b in nexts and a != b and b not in nexts[a]:
+                nexts[a].append(b)
+
+    def reach(start: str) -> list[str]:
+        """The kept nodes after `start`, going through left-out ones: their arrows go with them, but the order
+        they stood for stays (a → x → b keeps a → b when x was left out)."""
+        out: list[str] = []
+        todo, passed = list(nexts[start]), {start}
+        while todo:
+            n = todo.pop(0)
+            if n in passed:
+                continue
+            passed.add(n)
+            if n in kept:
+                out.append(n)
+            else:
+                todo += nexts[n]
+        return out
+
+    arrows = [(a, b) for a in kept for b in reach(a)][:MAX_EDGES]
 
     keys = list(kept)
     depth = _depths(keys, arrows)
