@@ -1,15 +1,23 @@
 import { json, req } from "@/shared/api";
-import type { Division, FolderListing, Health, Office, OfficeSummary } from "./types";
+import type { Division, FolderListing, Health, Kit, KitInstall, KitMade, Office, OfficeSummary } from "./types";
 
 export const officeApi = {
   health: () => req<Health>("/api/health"),
   list: () => req<OfficeSummary[]>("/api/offices"),
   get: (id: number) => req<Office>(`/api/offices/${id}`),
-  create: (body: { name: string; workdir: string; theme: string }) =>
+  create: (body: { name: string; workdir: string; theme: string; icon?: string; brief?: string }) =>
     req<Office>("/api/offices", { method: "POST", body: json(body) }),
   remove: (id: number) => req<void>(`/api/offices/${id}`, { method: "DELETE" }),
   describe: (id: number, blurb: string) =>
     req<Office>(`/api/offices/${id}`, { method: "PATCH", body: json({ blurb }) }),
+  /** 📋 the "내 일" card: icon, one-line goal (blurb), 일 메모 (brief). Left out: unchanged. */
+  update: (id: number, body: { icon?: string; blurb?: string; brief?: string }) =>
+    req<Office>(`/api/offices/${id}`, { method: "PATCH", body: json(body) }),
+  /** 🎁 the example kits the app ships with. */
+  kits: () => req<Kit[]>("/api/kits"),
+  /** 🎁 만들기: office, employees and recipes at once (undone on failure). */
+  installKit: (id: string, body: KitInstall) =>
+    req<KitMade>(`/api/kits/${encodeURIComponent(id)}/install`, { method: "POST", body: json(body) }),
   /** 🏢 put an office in a division, or take it out (null). */
   move: (id: number, divisionId: number | null) =>
     req<Office>(`/api/offices/${id}/division`, { method: "PUT", body: json({ division_id: divisionId }) }),

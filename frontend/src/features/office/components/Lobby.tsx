@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { SkillLibrary } from "@/features/skill";
 import { Avatar } from "@/features/staff";
+import { Modal } from "@/shared/ui";
 import { officeApi } from "../api";
 import { useOffices } from "../hooks/useOffices";
 import { MAX_DIVISIONS, groupOffices } from "../model/divisions";
@@ -12,6 +13,7 @@ import { theme } from "../model/themes";
 import type { Division, Health, OfficeSummary } from "../types";
 import { CreateOfficeDialog } from "./CreateOfficeDialog";
 import { DivisionHeader, DivisionPicker, NewDivision } from "./DivisionPanel";
+import { KitGallery } from "./KitGallery";
 
 function HealthBadge({ health, error }: { health: Health | null; error: string | null }) {
   if (error) return <span className="rounded-full bg-[#ffeaea] px-3 py-1 text-sm text-[#d14b4b]">🔌 백엔드 꺼짐</span>;
@@ -79,12 +81,14 @@ function OfficeCard({
       </div>
       <div className="flex items-center gap-2 p-4">
         <div className="min-w-0 flex-1">
-          <div className="font-display text-lg" style={{ color: t.accent }}>{office.name}</div>
-          <div className="truncate font-mono text-xs text-ink-soft">{office.workdir}</div>
+          <div className="font-display text-lg" style={{ color: t.accent }}>
+            <span aria-hidden>{office.icon || "🏠"}</span> {office.name}
+          </div>
+          {office.blurb && <div className="line-clamp-2 text-sm">{office.blurb}</div>}
+          <div className="truncate font-mono text-xs text-ink-soft" title={office.workdir}>{office.workdir}</div>
           <div className="mt-1 text-sm text-ink-soft">
             👥 {office.headcount}명 · {office.working > 0 ? `⌨️ ${office.working}명 일하는 중` : "🌿 한가해요"}
           </div>
-          {office.blurb && <div className="mt-0.5 truncate text-xs text-ink-soft">{office.blurb}</div>}
           <DivisionPicker office={office} divisions={divisions} onMoved={onMoved} />
           {error && <div className="mt-1 text-xs text-red-500">{error}</div>}
         </div>
@@ -104,6 +108,8 @@ export function Lobby() {
   const { offices, divisions, health, error, reload: load } = useOffices();
   const [creating, setCreating] = useState(false);
   const [library, setLibrary] = useState(false);
+  const [gallery, setGallery] = useState(false);
+  const empty = offices !== null && offices.length === 0;
 
   const total = offices?.reduce((n, o) => n + o.headcount, 0) ?? 0;
   const working = offices?.reduce((n, o) => n + o.working, 0) ?? 0;
@@ -137,8 +143,35 @@ export function Lobby() {
         </div>
       )}
 
+      {!error && (
+        <section className="card mb-8 p-6" aria-labelledby="lobby-start">
+          <h2 id="lobby-start" className="font-display text-2xl">어떤 일을 맡길까요?</h2>
+          <p className="mt-1 text-sm text-ink-soft">사무실 하나 = 맡긴 일 하나. 예시를 복사해 내 일에 맞게 고쳐 쓰면 가장 쉬워요.</p>
+          <div className="mt-4 flex flex-wrap items-start gap-2">
+            <button type="button" className="btn btn-primary" onClick={() => setGallery(true)}>
+              🎁 예시에서 시작
+            </button>
+            <span className="flex flex-col items-center">
+              <button type="button" className="btn btn-ghost" disabled title="한두 문장으로 사무실·직원·레시피 초안을 만들어요">
+                ✨ 말로 만들기
+              </button>
+              <span className="mt-0.5 text-[11px] text-ink-soft">곧 나와요</span>
+            </span>
+            <button type="button" className="btn btn-ghost" onClick={() => setCreating(true)}>
+              ＋ 빈 사무실
+            </button>
+          </div>
+          {empty && (
+            <div className="mt-5">
+              <h3 className="mb-2 font-display text-lg">🎁 예시에서 시작</h3>
+              <KitGallery />
+            </div>
+          )}
+        </section>
+      )}
+
       <div className="mb-3 flex flex-wrap items-center gap-3">
-        <h2 className="flex-1 font-display text-xl text-ink-soft">🗂 팀 사무실</h2>
+        <h2 className="flex-1 font-display text-xl text-ink-soft">🗂 내 일</h2>
         {!error && divisions.length < MAX_DIVISIONS && <NewDivision onCreated={load} />}
       </div>
       {offices &&
@@ -173,12 +206,18 @@ export function Lobby() {
           className="flex min-h-[220px] flex-col items-center justify-center gap-2 rounded-[20px] border-2 border-dashed border-[#d9ccb6] text-ink-soft transition hover:-translate-y-1 hover:border-brand hover:text-brand disabled:opacity-40"
         >
           <span className="text-4xl">＋</span>
-          <span className="font-display text-lg">새 팀 만들기</span>
+          <span className="font-display text-lg">빈 사무실 만들기</span>
           <span className="text-xs">사무실 하나 = 작업 폴더 하나</span>
         </button>
       </div>
 
       {library && <SkillLibrary onClose={() => setLibrary(false)} />}
+      {gallery && (
+        <Modal title="🎁 예시에서 시작" onClose={() => setGallery(false)} width={860}>
+          <p className="mb-4 text-sm text-ink-soft">고르면 미리 보기가 열려요. 이름·메모·폴더를 고친 뒤 만들기를 눌러야 생겨요.</p>
+          <KitGallery />
+        </Modal>
+      )}
       {creating && (
         <CreateOfficeDialog onClose={() => setCreating(false)} onCreated={(id) => router.push(`/office/${id}`)} />
       )}
