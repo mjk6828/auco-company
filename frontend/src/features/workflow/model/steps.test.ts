@@ -124,6 +124,16 @@ describe("insertStep", () => {
 });
 
 describe("removeStep", () => {
+  it("a removed 결과물 step never passes its mark to a new step that gets its id", () => {
+    const d = { ...line("n1", "n2", "n3"), deliverable: "n3" };
+    const gone = removeStep(d, "n3");
+    expect(gone.deliverable).toBeNull();
+    const again = insertStep(gone, 2, 1);
+    expect(again.nodes.map((n) => n.id)).toContain("n3");
+    expect(again.deliverable).toBeNull();
+    expect(removeStep({ ...d, deliverable: "n1" }, "n2").deliverable).toBe("n1");
+  });
+
   it("joins the steps around it", () => {
     const out = removeStep(line("n1", "n2", "n3"), "n2");
     expect(out.edges).toEqual([e("n1", "n3")]);

@@ -36,6 +36,7 @@ export function StepList({
       <button
         type="button"
         className="self-center rounded-full border-2 border-dashed border-line px-3 py-0.5 text-xs text-ink-soft hover:border-brand hover:text-brand"
+        aria-label={at >= order.length ? "맨 끝에 단계 넣기" : `${at + 1}번째 자리에 단계 넣기`}
         onClick={() => onChange(insertStep(draft, at, fallback))}
       >
         ＋ 단계 넣기
@@ -67,6 +68,7 @@ export function StepList({
               {i > 0 && insert(i)}
               <div
                 className={`card flex flex-col gap-2 p-3 ${issues.length ? "ring-2 ring-[#ffb3b3]" : mark ? "ring-2 ring-[#c9b8ff]" : ""}`}
+                role="group"
                 aria-label={`${i + 1}번째 단계`}
               >
                 <div className="flex flex-wrap items-center gap-2">
@@ -105,7 +107,7 @@ export function StepList({
                     <button
                       type="button"
                       className="btn btn-ghost !px-2 !py-0.5 text-xs"
-                      aria-label="위로"
+                      aria-label={`${i + 1}번째 단계 위로`}
                       disabled={!chain || i === 0}
                       onClick={() => onChange(moveStep(draft, id, -1))}
                     >
@@ -114,7 +116,7 @@ export function StepList({
                     <button
                       type="button"
                       className="btn btn-ghost !px-2 !py-0.5 text-xs"
-                      aria-label="아래로"
+                      aria-label={`${i + 1}번째 단계 아래로`}
                       disabled={!chain || i === order.length - 1}
                       onClick={() => onChange(moveStep(draft, id, 1))}
                     >
@@ -123,7 +125,7 @@ export function StepList({
                     <button
                       type="button"
                       className="btn btn-ghost !px-2 !py-0.5 text-xs"
-                      aria-label="단계 지우기"
+                      aria-label={`${i + 1}번째 단계 지우기`}
                       title={order.length <= 1 ? "마지막 하나 남은 단계는 지울 수 없어요" : undefined}
                       disabled={!chain || order.length <= 1}
                       onClick={() => onChange(removeStep(draft, id))}

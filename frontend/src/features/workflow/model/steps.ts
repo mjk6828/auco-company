@@ -104,5 +104,7 @@ export function insertStep(d: WorkflowDraft, at: number, fallback: number | null
 export function removeStep(d: WorkflowDraft, id: string): WorkflowDraft {
   const order = chainOf(d.nodes, d.edges);
   if (!order || order.length <= 1 || !order.includes(id)) return d;
-  return { ...d, ...fromChain(d.nodes, order.filter((x) => x !== id)) };
+  // a removed 결과물 step means the last step again (its id may be given to a new step later)
+  const deliverable = d.deliverable === id ? null : d.deliverable;
+  return { ...d, deliverable, ...fromChain(d.nodes.filter((n) => n.id !== id), order.filter((x) => x !== id)) };
 }

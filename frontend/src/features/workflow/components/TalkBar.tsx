@@ -76,7 +76,7 @@ export function TalkBar({
           <button
             type="button"
             className="btn btn-ghost !py-1 text-sm"
-            title="이번 고치기 바로 전으로 돌아가요"
+            title="이번 고치기 바로 전으로 돌아가요 (그 뒤에 손으로 고친 것도 함께 돌아가요)"
             onClick={onUndo}
           >
             ↩ 고치기 전으로{undoable > 1 && ` (${undoable})`}

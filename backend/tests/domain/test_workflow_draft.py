@@ -343,3 +343,9 @@ def test_an_unusable_deliverable_keeps_the_owners_choice():
     assert d.deliverable == "n1"
     gone = wd.read(full([("n2", 2, "봐", False)]), TEAM, wf)
     assert gone.deliverable is None
+
+
+def test_change_lines_never_show_step_keys():
+    wf = recipe()
+    raw = full([("n1", 1, "{주제} 초안을 써 줘", False)], changes=["검토 단계(n3)를 뺐어요", "새 단계(new1) 없음"])
+    assert wd.read(raw, TEAM, wf).changes == ["검토 단계를 뺐어요", "새 단계 없음"]

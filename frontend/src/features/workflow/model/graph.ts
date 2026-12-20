@@ -47,6 +47,7 @@ export function addNode(d: WorkflowDraft, employeeId: number | null, x: number, 
 export function removeNode(d: WorkflowDraft, id: string): WorkflowDraft {
   return {
     ...d,
+    deliverable: d.deliverable === id ? null : d.deliverable, // its id may be given to a new node later
     nodes: d.nodes.filter((n) => n.id !== id),
     edges: d.edges.filter((e) => e.source !== id && e.target !== id),
   };

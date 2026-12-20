@@ -152,7 +152,7 @@ export function WorkflowEditor({
   /** ↩ 고치기 전으로: one 💬 change back per press. */
   function undo() {
     const back = befores.at(-1);
-    if (!back || talk.busy) return;
+    if (!back || talk.busy || busy) return; // not while saving: the save would take the old picture as new edits
     setBefores(befores.slice(0, -1));
     latest.current = back.edits;
     setEdits(back.edits);
@@ -242,7 +242,9 @@ export function WorkflowEditor({
         ? "단계를 하나 넣거나 ＋ 새 레시피에서 ✨ 말로 짜면, 그다음부터 말로 고칠 수 있어요."
         : busy
           ? "잠깐만요, 하던 일이 끝나면 고칠 수 있어요."
-          : null;
+          : issues.save[0]
+            ? `먼저 고쳐 주세요: ${issues.save[0]}`
+            : null;
 
   const nameOf = (id: number | null) => employees.find((e) => e.id === id)?.name ?? "직원 없음";
   const order = orderOf(draft.nodes, draft.edges);
@@ -285,7 +287,7 @@ export function WorkflowEditor({
         onStop={talk.stop}
         changes={said.changes}
         advice={said.advice}
-        undoable={befores.length}
+        undoable={busy ? 0 : befores.length}
         onUndo={undo}
       />
       <fieldset disabled={talk.busy} className={`flex min-h-0 min-w-0 flex-1 flex-col gap-3 ${talk.busy ? "opacity-60" : ""}`}>
@@ -557,7 +559,7 @@ export function WorkflowEditor({
 /** ✏️ next to a recipe card box the last 💬 change touched. */
 function Changed() {
   return (
-    <span className="ml-1 text-xs text-[#6b4fd8]" title="💬 말로 고치기에서 바뀌었어요">
+    <span className="ml-1 text-xs text-[#6b4fd8]" title="💬 말로 고치기에서 바뀌었어요" role="img" aria-label="바뀜">
       ✏️
     </span>
   );
