@@ -41,7 +41,7 @@ function download(name: string, text: string, type: string) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 10000); // slow disks and Safari may still be reading it
 }
 
 /** The 결과물 card's ways to take the text out, by the recipe's 결과물 모양: 📝 블로그용 복사, 📺 칸별 복사, ⬇️ 파일로
@@ -97,6 +97,7 @@ export function ResultTools({
             type="button"
             className="btn btn-ghost !px-2 !py-0.5 text-xs"
             title="글 그대로 (.md)"
+            aria-label="마크다운(.md)으로 저장"
             onClick={() => download(fileName(title, date, "md"), text, "text/markdown")}
           >
             .md
@@ -105,17 +106,17 @@ export function ResultTools({
             type="button"
             className="btn btn-ghost !px-2 !py-0.5 text-xs"
             title="꾸밈 기호를 뺀 글 (.txt)"
+            aria-label="글자만(.txt)으로 저장"
             onClick={() => download(fileName(title, date, "txt"), plainText(text), "text/plain")}
           >
             .txt
           </button>
         </span>
       </div>
-      {said && (
-        <p className={`text-sm ${said.bad ? "text-[#d14b4b]" : "text-[#2f9461]"}`} role="status">
-          {said.line}
-        </p>
-      )}
+      {/* always there, filled when something happens: a live region added already filled is often not read */}
+      <p className={`text-sm empty:hidden ${said?.bad ? "text-[#d14b4b]" : "text-[#2f9461]"}`} role="status">
+        {said?.line ?? ""}
+      </p>
       {format === "youtube" && <YoutubePanel text={text} />}
     </div>
   );
@@ -136,7 +137,11 @@ function YoutubePanel({ text }: { text: string }) {
     );
 
   return (
-    <div className="flex flex-col gap-1.5 rounded-xl border-2 border-[#ffd6d6] bg-[#fff7f7] p-2" aria-label="유튜브 칸">
+    <div
+      className="flex flex-col gap-1.5 rounded-xl border-2 border-[#ffd6d6] bg-[#fff7f7] p-2"
+      role="group"
+      aria-label="유튜브 칸"
+    >
       <p className="font-display text-sm">📺 유튜브에 칸별로 붙여넣기</p>
       {fields.map((f) => {
         const n = charCount(f.text);
@@ -154,6 +159,7 @@ function YoutubePanel({ text }: { text: string }) {
               type="button"
               className="btn btn-ghost shrink-0 !px-2 !py-0.5 text-xs"
               title={f.over ? `유튜브 한도(${f.limit}자)를 넘어요. 붙여넣은 뒤 줄여 주세요.` : `${f.name} 복사`}
+              aria-label={copied === f.name ? `${f.name} 복사했어요` : `${f.name} 복사`}
               onClick={() =>
                 copyText(f.text).then(
                   () => {
@@ -171,7 +177,11 @@ function YoutubePanel({ text }: { text: string }) {
         );
       })}
       {fields.some((f) => f.name === "태그") && <p className="text-[11px] text-ink-soft">태그는 쉼표로 이어 한 줄로 복사해요.</p>}
-      {error && <p className="text-sm text-[#d14b4b]">{error}</p>}
+      {error && (
+        <p className="text-sm text-[#d14b4b]" role="alert">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

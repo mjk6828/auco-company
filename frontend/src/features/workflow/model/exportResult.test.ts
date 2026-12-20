@@ -256,3 +256,12 @@ describe("formatOf", () => {
     expect(formatOf("<x>")).toBe("plain");
   });
 });
+
+describe("headings keep a # that is part of the words", () => {
+  it("strips only a spaced closing sequence", () => {
+    expect(blogHtml("## 언어: C#")).toContain("<h2>언어: C#</h2>");
+    expect(blogHtml("## 제목 ##")).toContain("<h2>제목</h2>");
+    expect(plainText("## 언어: C#")).toBe("언어: C#");
+  });
+});
+
