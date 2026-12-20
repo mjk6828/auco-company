@@ -5,7 +5,7 @@ import { Avatar, type Employee } from "@/features/staff";
 import { workflowApi } from "../api";
 import { useWorkflowDraft } from "../hooks/useWorkflowDraft";
 import { type LookPart, type RecipeDiff, currentOf, diffRecipe, revised, touchLook, touchStep } from "../model/aiDraft";
-import { SKIPPABLE_RESULT, edgeKey, edgeProblems, mayBeSkipped, sameEdge } from "../model/branch";
+import { SKIPPABLE_RESULT, ancestors, edgeKey, edgeProblems, mayBeSkipped, sameEdge } from "../model/branch";
 import { RESULT_FORMATS, formatOf } from "../model/exportResult";
 import { freeSpot } from "../model/geometry";
 import {
@@ -151,6 +151,7 @@ export function WorkflowEditor({
   /** 💬 고쳐 주세요: the recipe on screen as it is (saved or not) goes; the answer replaces its picture and look. */
   async function ask(words: string): Promise<boolean> {
     const before = draft;
+    setPending(null); // a ↩ still waiting for its condition is not part of what goes
     const back: Before = { edits, marks, said };
     const from = look ?? undefined;
     const answer = await talk.revise(words, currentOf(before), from);
@@ -168,6 +169,7 @@ export function WorkflowEditor({
     const back = befores.at(-1);
     if (!back || talk.busy || busy) return; // not while saving: the save would take the old picture as new edits
     setBefores(befores.slice(0, -1));
+    setPending(null);
     latest.current = back.edits;
     setEdits(back.edits);
     setMarks(back.marks);
@@ -187,7 +189,8 @@ export function WorkflowEditor({
   function link(source: string, target: string) {
     const why = cannotConnect(draft, source, target);
     if (!why) return change(connect(draft, source, target));
-    if (cannotGoBack(draft, source, target) !== null) return setNote(why);
+    const back = cannotGoBack(draft, source, target);
+    if (back !== null) return setNote(ancestors(draft.edges, source).has(target) ? back : why);
     setPending({ source, target });
     setSelected({ kind: "edge", source, target });
     setNote("↩ 앞 단계로 돌아가는 화살표예요. 오른쪽에 언제 다시 할지 조건을 적어 주세요.");
@@ -312,7 +315,10 @@ export function WorkflowEditor({
               aria-pressed={mode === m}
               title={hint}
               className={`rounded-full px-3 py-1 text-sm ${mode === m ? "bg-brand font-display text-white" : "text-ink-soft hover:bg-[#fff4ea]"}`}
-              onClick={() => setMode(m)}
+              onClick={() => {
+                setMode(m);
+                setPending(null);
+              }}
             >
               {label}
             </button>
@@ -623,6 +629,7 @@ export function WorkflowEditor({
                     employees={employees}
                     problems={arrowProblems[edgeKey(edge)] ?? []}
                     onChange={(d) => {
+                      if (talk.busy) return; // nothing changes while 💬 works: keep the ↩ waiting too
                       change(d, { step: edge.source });
                       if (edge === pendingEdge) setPending(null);
                     }}

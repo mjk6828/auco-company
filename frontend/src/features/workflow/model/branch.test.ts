@@ -110,6 +110,21 @@ describe("changing paths", () => {
     expect(setOtherwise(picked, "a", "c", false).some((x) => x.otherwise)).toBe(false);
   });
 
+  it("clearing one of two conditions never turns the arrow being typed into 그 밖에", () => {
+    const two = [e("a", "b", { when: "짧으면" }), e("a", "c", { when: "길면" })];
+    for (const typed of ["", "   ", "\u200b"]) {
+      const cleared = setWhen(two, "a", "b", typed);
+      expect(cleared[0]).toMatchObject({ target: "b", otherwise: false, when: typed });
+      expect(branchProblems({ edges: cleared }).length).toBeGreaterThan(0); // saving waits for a condition
+    }
+  });
+
+  it("invisible characters are not a condition, like on the server", () => {
+    expect(whenOf({ when: "\u200b\u202e" })).toBe("");
+    expect(whenOf({ when: "고칠\u200b점" })).toBe("고칠 점");
+    expect(whenOf({ when: "👩\u200d💻 있으면" })).toBe("👩\u200d💻 있으면");
+  });
+
   it("dropping the last condition turns 그 밖에 back into a plain arrow", () => {
     expect(dropEdge(review, "c", "b")).toEqual([e("a", "b"), e("b", "c"), e("c", "d", { otherwise: false })]);
     expect(tidyBranch(review, "c")).toEqual(review);

@@ -19,7 +19,10 @@ export function sameEdge(e: Pick<WorkflowEdge, "source" | "target">, source: str
 
 /** The condition as it is saved: one line, spaces squeezed ("" on 그 밖에). */
 export function whenOf(e: Pick<WorkflowEdge, "when" | "otherwise">): string {
-  return e.otherwise ? "" : (e.when ?? "").split(/\s+/).filter(Boolean).join(" ");
+  if (e.otherwise) return "";
+  // like the server: invisible characters (zero-width, bidi) don't count, ZWJ (emoji) stays
+  const seen = (e.when ?? "").replace(/[\p{Cc}\p{Cf}]/gu, (c) => (c === "\u200d" ? c : " "));
+  return seen.split(/\s+/).filter(Boolean).join(" ");
 }
 
 /** An arrow with a condition or 그 밖에 (a ↩ waiting for its condition is not one yet). */
@@ -67,12 +70,13 @@ export function ancestors(edges: Edges, id: string): Set<string> {
 /** The arrows out of `source` made consistent after a change: with no condition left, 그 밖에 is a plain arrow
  * again; with conditions and exactly one plain arrow (and no 그 밖에 yet), that one becomes 그 밖에 — the common
  * "검토 → ↩ 작가 if …, else → 다음" shape. */
-export function tidyBranch(edges: Edges, source: string): WorkflowEdge[] {
+export function tidyBranch(edges: Edges, source: string, editing?: string): WorkflowEdge[] {
   const out = edges.filter((e) => e.source === source);
   if (!out.some((e) => whenOf(e) !== "")) {
     return edges.map((e) => (e.source === source && e.otherwise ? { ...e, otherwise: false } : e));
   }
-  const plain = out.filter((e) => !e.again && !isConditional(e));
+  // the arrow whose condition is being typed never turns into 그 밖에 under the owner's hands
+  const plain = out.filter((e) => !e.again && !isConditional(e) && e.target !== editing);
   if (plain.length === 1 && !out.some((e) => e.otherwise)) {
     return edges.map((e) => (e === plain[0] ? { ...e, when: "", otherwise: true } : e));
   }
@@ -80,16 +84,23 @@ export function tidyBranch(edges: Edges, source: string): WorkflowEdge[] {
 }
 
 /** Change one arrow (and keep its source's paths consistent). */
-export function patchEdge(edges: Edges, source: string, target: string, patch: Partial<WorkflowEdge>): WorkflowEdge[] {
+export function patchEdge(
+  edges: Edges,
+  source: string,
+  target: string,
+  patch: Partial<WorkflowEdge>,
+  editing?: string,
+): WorkflowEdge[] {
   return tidyBranch(
     edges.map((e) => (sameEdge(e, source, target) ? { ...e, ...patch } : e)),
     source,
+    editing,
   );
 }
 
 /** ✏️ the condition of an arrow (the owner's words, kept as typed; `whenOf` squeezes it when sending). */
 export function setWhen(edges: Edges, source: string, target: string, when: string): WorkflowEdge[] {
-  return patchEdge(edges, source, target, { when: when.slice(0, MAX_WHEN), otherwise: false });
+  return patchEdge(edges, source, target, { when: when.slice(0, MAX_WHEN), otherwise: false }, target);
 }
 
 /** 그 밖에 on (the source's other 그 밖에 goes off: one per 갈림길) or off. */
