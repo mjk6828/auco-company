@@ -155,7 +155,7 @@ class _Publishing:
         return _Plan(run, wf, place.workdir, repo, branch)
 
     def _result(self, run: WorkflowRun) -> str:
-        node = run.deliverable or (run.nodes[-1].id if run.nodes else None)
+        node = run.result_node()  # 🔀 never a step that was not taken
         done = [t for t in self.tasks.list_by_run(run.id or 0) if t.node_id == node and t.status is TaskStatus.DONE]
         return done[-1].result or "" if done else ""
 

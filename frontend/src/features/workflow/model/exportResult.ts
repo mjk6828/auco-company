@@ -1,0 +1,333 @@
+/** 🎁 결과물 복사·내보내기 (docs/specs/2026-12-21-next-steps.md B). The 결과물 is agent output: the HTML here is built by
+ * the app only for the clipboard — every character of the text is escaped first, then a small markdown subset becomes
+ * a few fixed tags. It is never put on screen. */
+
+import type { ResultFormat } from "../types";
+
+/** 결과물 모양 in the owner's words (the editor's select). */
+export const RESULT_FORMATS: { key: ResultFormat; label: string }[] = [
+  { key: "plain", label: "그냥 글" },
+  { key: "blog", label: "📝 블로그 글" },
+  { key: "youtube", label: "📺 유튜브 영상" },
+];
+
+/** A saved value the app doesn't know (or none: older recipes) is "plain". */
+export function formatOf(v: unknown): ResultFormat {
+  return v === "blog" || v === "youtube" ? v : "plain";
+}
+
+// ---------- shared line reading ----------
+
+const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/; // a closing "##" only after a space: "C#" stays
+const BULLET = /^\s*[-*+]\s+(.*)$/;
+const NUMBERED = /^\s*(\d{1,3})[.)]\s+(.*)$/;
+const QUOTE = /^\s{0,3}>\s?(.*)$/;
+const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
+const FENCE = /^\s{0,3}(```|~~~)/;
+const LINK = /\[([^\]\n]+)\]\(([^()\s]+)\)/g;
+const SAFE_URL = /^https?:\/\/[^\s]+$/i;
+
+type Block =
+  | { kind: "heading"; level: number; text: string }
+  | { kind: "para"; lines: string[] }
+  | { kind: "code"; lines: string[] }
+  | { kind: "quote"; lines: string[] }
+  | { kind: "list"; ordered: boolean; items: string[] };
+
+function linesOf(md: string): string[] {
+  return md.replace(/\r\n?/g, "\n").split("\n");
+}
+
+/** The markdown as blocks (anything it doesn't know is a paragraph line). */
+function blocksOf(md: string): Block[] {
+  const out: Block[] = [];
+  let open: Block | null = null;
+  let fenced: { kind: "code"; lines: string[] } | null = null;
+  const close = () => {
+    if (open) out.push(open);
+    open = null;
+  };
+  for (const line of linesOf(md)) {
+    if (fenced) {
+      if (FENCE.test(line)) {
+        out.push(fenced);
+        fenced = null;
+      } else fenced.lines.push(line);
+      continue;
+    }
+    if (FENCE.test(line)) {
+      close();
+      fenced = { kind: "code", lines: [] };
+      continue;
+    }
+    if (!line.trim() || RULE.test(line)) {
+      close();
+      continue;
+    }
+    const h = HEADING.exec(line);
+    if (h) {
+      close();
+      out.push({ kind: "heading", level: h[1].length, text: h[2] });
+      continue;
+    }
+    const q = QUOTE.exec(line);
+    if (q) {
+      if (open?.kind !== "quote") {
+        close();
+        open = { kind: "quote", lines: [] };
+      }
+      open.lines.push(q[1]);
+      continue;
+    }
+    const b = BULLET.exec(line);
+    const n = b ? null : NUMBERED.exec(line);
+    if (b || n) {
+      const ordered = n !== null;
+      if (open?.kind !== "list" || open.ordered !== ordered) {
+        close();
+        open = { kind: "list", ordered, items: [] };
+      }
+      open.items.push(b ? b[1] : n![2]);
+      continue;
+    }
+    if (open?.kind !== "para") {
+      close();
+      open = { kind: "para", lines: [] };
+    }
+    open.lines.push(line.trim());
+  }
+  if (fenced) out.push(fenced);
+  close();
+  return out;
+}
+
+// ---------- 📝 블로그용 HTML ----------
+
+/** Every character that means something in HTML (text or an attribute value) becomes an entity. */
+export function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/** **굵게**, __굵게__, *기울임*, `코드` (marks only) on text that is already escaped. */
+function emphasis(escaped: string): string {
+  return escaped
+    .replace(/`([^`\n]+)`/g, "$1")
+    .replace(/\*\*(?=\S)([^*\n]*?\S)\*\*/g, "<strong>$1</strong>")
+    .replace(/__(?=\S)([^_\n]*?\S)__/g, "<strong>$1</strong>")
+    .replace(/(^|[^*\w])\*(?=\S)([^*\n]*?\S)\*(?![*\w])/g, "$1<em>$2</em>");
+}
+
+/** One line of text as HTML: escaped first, then [글](http…) links and emphasis. */
+function inlineHtml(text: string): string {
+  const escaped = escapeHtml(text);
+  let out = "";
+  let at = 0;
+  for (const m of escaped.matchAll(LINK)) {
+    out += emphasis(escaped.slice(at, m.index));
+    const label = emphasis(m[1]);
+    // the url is escaped too (&amp; and &quot; stay entities inside the attribute)
+    out += SAFE_URL.test(m[2]) ? `<a href="${m[2]}" rel="noopener noreferrer">${label}</a>` : label;
+    at = m.index + m[0].length;
+  }
+  return out + emphasis(escaped.slice(at));
+}
+
+/** The 결과물 as HTML for 📝 블로그용 복사 (clipboard `text/html` only): h2/h3, p, strong, em, ul/ol/li, blockquote,
+ * br and http(s) links — nothing else. Any HTML in the text comes out as text. */
+export function blogHtml(markdown: string): string {
+  return blocksOf(markdown)
+    .map((b) => {
+      switch (b.kind) {
+        case "heading": {
+          const tag = b.level <= 2 ? "h2" : "h3";
+          return `<${tag}>${inlineHtml(b.text)}</${tag}>`;
+        }
+        case "para":
+          return `<p>${b.lines.map(inlineHtml).join("<br>")}</p>`;
+        case "code":
+          return `<p>${b.lines.map(escapeHtml).join("<br>")}</p>`;
+        case "quote":
+          return `<blockquote>${b.lines.map(inlineHtml).join("<br>")}</blockquote>`;
+        case "list": {
+          const tag = b.ordered ? "ol" : "ul";
+          return `<${tag}>${b.items.map((i) => `<li>${inlineHtml(i)}</li>`).join("")}</${tag}>`;
+        }
+      }
+    })
+    .join("\n");
+}
+
+// ---------- 꾸밈 뺀 글 ----------
+
+/** One line without its marks: links as "글 (주소)" (only http(s) addresses are kept). */
+function plainInline(text: string): string {
+  return text
+    .replace(LINK, (_m, label: string, url: string) => (SAFE_URL.test(url) ? `${label} (${url})` : label))
+    .replace(/`([^`\n]+)`/g, "$1")
+    .replace(/\*\*(?=\S)([^*\n]*?\S)\*\*/g, "$1")
+    .replace(/__(?=\S)([^_\n]*?\S)__/g, "$1")
+    .replace(/(^|[^*\w])\*(?=\S)([^*\n]*?\S)\*(?![*\w])/g, "$1$2");
+}
+
+/** The 결과물 without markdown marks (clipboard `text/plain`, .txt): headings and paragraphs, "• " and "1. " lists. */
+export function plainText(markdown: string): string {
+  return blocksOf(markdown)
+    .map((b) => {
+      switch (b.kind) {
+        case "heading":
+          return plainInline(b.text);
+        case "para":
+        case "quote":
+          return b.lines.map(plainInline).join("\n");
+        case "code":
+          return b.lines.join("\n");
+        case "list":
+          return b.items.map((i, k) => `${b.ordered ? `${k + 1}.` : "•"} ${plainInline(i)}`).join("\n");
+      }
+    })
+    .join("\n\n");
+}
+
+// ---------- 📺 유튜브 칸 ----------
+
+export type YoutubeFieldName = "제목" | "설명" | "태그" | "썸네일 문구" | "대본";
+
+export interface YoutubeField {
+  name: YoutubeFieldName;
+  /** What 복사 copies (태그: "a, b, c"). */
+  text: string;
+  /** YouTube's limit in characters (null: none). */
+  limit: number | null;
+  over: boolean;
+}
+
+const YOUTUBE: { name: YoutubeFieldName; words: string[]; limit: number | null }[] = [
+  { name: "제목", words: ["제목", "영상 제목"], limit: 100 },
+  { name: "설명", words: ["설명", "영상 설명", "설명란"], limit: 5000 },
+  { name: "태그", words: ["태그", "해시태그"], limit: 500 },
+  { name: "썸네일 문구", words: ["썸네일 문구", "썸네일"], limit: null },
+  { name: "대본", words: ["대본", "스크립트"], limit: null },
+];
+
+/** Characters as YouTube counts them (an emoji is one). */
+export function charCount(s: string): number {
+  return Array.from(s).length;
+}
+
+/** A line that opens a 칸: "## 제목", "**제목**", "제목:", "**제목:** 값", "1. 제목 (100자)". `inline`: a value after
+ * the label on the same line; `level`: the heading's # count (0: not a heading). */
+function fieldHeader(line: string): { name: YoutubeFieldName; inline: string; level: number } | null {
+  let s = line.trim();
+  const h = /^(#{1,6})\s*/.exec(s);
+  const level = h ? h[1].length : 0;
+  if (h) s = s.slice(h[0].length);
+  const bold = /^(\*\*|__)/.test(s);
+  s = s.replace(/^(\*\*|__)/, "");
+  // a leading number or emoji ("1." "📌") is decoration
+  s = s.replace(/^\d{1,2}[.)]\s*/, "").replace(/^[^\p{L}\p{N}]+\s*/u, "");
+  for (const f of YOUTUBE) {
+    for (const w of [...f.words].sort((a, b) => b.length - a.length)) {
+      if (!s.startsWith(w)) continue;
+      let rest = s.slice(w.length).replace(/^\s*\([^)\n]{0,30}\)/, ""); // "(100자 이내)"
+      let colon = false;
+      let closed = false;
+      let m: RegExpExecArray | null;
+      if ((m = /^\s*[:：]\s*/.exec(rest))) {
+        colon = true;
+        rest = rest.slice(m[0].length);
+      }
+      if (bold && (m = /^\s*(\*\*|__)\s*/.exec(rest))) {
+        closed = true;
+        rest = rest.slice(m[0].length);
+      }
+      if (!colon && (m = /^\s*[:：]\s*/.exec(rest))) {
+        colon = true;
+        rest = rest.slice(m[0].length);
+      }
+      if (bold && !closed) rest = rest.replace(/(\*\*|__)\s*$/, ""); // "**제목: 값**"
+      rest = rest.replace(/\s+#+\s*$/, "").trim();
+      if (!(level > 0 || closed || colon)) continue;
+      // "## 제목 만들기 팁" is not the 칸: after a bare label only a value behind ":" may follow
+      if (rest && !colon && !closed) continue;
+      return { name: f.name, inline: rest, level };
+    }
+  }
+  return null;
+}
+
+/** Tags as one line: "a, b, c" (# taken off, no doubles). */
+export function tagLine(text: string): string {
+  // "a, b" or one per line; hashtags ("#a #b") may also be apart by spaces only
+  const parts = text
+    .split(/[,\n，]/)
+    .flatMap((p) => (p.includes("#") ? p.trim().split(/\s+(?=#)/) : [p]));
+  const seen = new Set<string>();
+  const tags: string[] = [];
+  for (const p of parts) {
+    const t = plainInline(p.trim().replace(/^(?:[-*+•]|\d{1,3}[.)])\s+/, ""))
+      .replace(/^#+/, "")
+      .trim();
+    if (t && !seen.has(t)) {
+      seen.add(t);
+      tags.push(t);
+    }
+  }
+  return tags.join(", ");
+}
+
+/** 📺 the 칸 found in the 결과물, in YouTube's order (each once: the first one counts). Empty when none. */
+export function youtubeFields(markdown: string): YoutubeField[] {
+  const found = new Map<YoutubeFieldName, string[]>();
+  let current: { name: YoutubeFieldName; level: number; lines: string[] } | null = null;
+  for (const line of linesOf(markdown)) {
+    const head = fieldHeader(line);
+    // a 칸 already found is not opened again: such a line is just text of the 칸 it is in
+    if (head && !found.has(head.name)) {
+      current = { name: head.name, level: head.level, lines: head.inline ? [head.inline] : [] };
+      found.set(current.name, current.lines);
+      continue;
+    }
+    const h = HEADING.exec(line);
+    // a heading as big as the 칸's own ends it ("## 대본" … "## 마무리")
+    if (h && current && current.level > 0 && h[1].length <= current.level) current = null;
+    current?.lines.push(line);
+  }
+  return YOUTUBE.filter((f) => found.has(f.name))
+    .map((f) => {
+      const body = found.get(f.name)!.join("\n");
+      const text = f.name === "태그" ? tagLine(body) : plainText(body).trim();
+      const limit = f.limit;
+      return { name: f.name, text, limit, over: limit !== null && charCount(text) > limit };
+    })
+    .filter((f) => f.text !== "");
+}
+
+// ---------- ⬇️ 파일 이름 ----------
+
+export const MAX_FILE_NAME = 80;
+
+function ymd(date: Date): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}`;
+}
+
+/** "레시피 이름 2026-12-21.md": characters files can't have (/ \ : * ? " < > | and control characters) taken out, at
+ * most 80 characters before the extension. */
+export function fileName(title: string, date: Date | null, ext: "md" | "txt"): string {
+  const day = date && !Number.isNaN(date.getTime()) ? ymd(date) : "";
+  const clean = (s: string) =>
+    s
+      .replace(/[\u0000-\u001f\u007f]/g, " ")
+      .replace(/[/\\:*?"<>|]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  let base = clean(title).replace(/^\.+/, "") || "결과물";
+  const room = MAX_FILE_NAME - (day ? day.length + 1 : 0);
+  base = Array.from(base).slice(0, room).join("").trim();
+  return `${day ? `${base} ${day}` : base}.${ext}`;
+}

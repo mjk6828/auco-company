@@ -56,5 +56,12 @@ class RecipesAdapter:
     async def create(self, office_id: int, recipe: KitRecipe, employees: dict[str, int]) -> int:
         nodes = [NodeIn(n.id, employees[n.role], n.prompt, n.confirm, n.x, n.y) for n in recipe.nodes]
         edges = [EdgeIn(s, t) for s, t in recipe.edges]
-        look = LookIn(recipe.about, dict(recipe.fields), recipe.deliverable, recipe.publish_stage, recipe.publish_to)
+        look = LookIn(
+            recipe.about,
+            dict(recipe.fields),
+            recipe.deliverable,
+            recipe.publish_stage,
+            recipe.publish_to,
+            recipe.result_format,
+        )
         return (await self._create(office_id, recipe.title, nodes, edges, look)).id

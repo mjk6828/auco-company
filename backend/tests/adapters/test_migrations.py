@@ -33,7 +33,7 @@ TABLES = {
     "publication",
     "alembic_version",
 }
-HEAD = "0018"
+HEAD = "0019"
 
 
 def head(db: Database) -> str:
@@ -537,3 +537,29 @@ def test_0014_issues_are_nobodys_share_and_division_issues_go_away_on_downgrade(
     assert not {"division_issue", "division_note"} & set(inspect(db.engine).get_table_names())
     assert not {"parent_id", "part_index", "handoff"} & columns(db, "issue")
     assert "division_issue_id" not in columns(db, "task")
+
+
+def test_0019_recipes_are_plain_runs_have_no_picks_and_downgrade_takes_them_away(tmp_path: Path):
+    db = Database(tmp_path)
+    alembic(db, command.upgrade, "0018")
+    with db.engine.begin() as c:
+        c.execute(
+            text(
+                "insert into workflow (office_id, title, nodes, edges, version, created_at, updated_at)"
+                " values (1, '레시피', '[]', '[]', 1, '2026-01-01', '2026-01-01')"
+            )
+        )
+        c.execute(
+            text(
+                "insert into workflow_run (office_id, title, nodes, edges, inputs, states, status, version,"
+                " created_at, updated_at) values (1, '실행', '[]', '[]', '{}', '{}', 'done', 1, '2026-01-01',"
+                " '2026-01-01')"
+            )
+        )
+    alembic(db, command.upgrade, "0019")
+    with db.engine.connect() as c:
+        assert c.execute(text("select result_format from workflow")).scalar_one() == "plain"
+        assert tuple(c.execute(text("select rounds, choices from workflow_run")).one()) == ("{}", "[]")
+    alembic(db, command.downgrade, "0018")
+    assert "result_format" not in columns(db, "workflow")
+    assert not {"rounds", "choices"} & columns(db, "workflow_run")

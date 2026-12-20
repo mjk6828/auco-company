@@ -11,10 +11,18 @@ export interface WorkflowNode {
   y: number;
 }
 
-/** A → B: B starts when A is done, and gets A's result. */
+/** A → B: B starts when A is done, and gets A's result. 🔀 With a condition it is one path of a 갈림길: after A the
+ * app picks one of A's paths (only ones the owner drew). The backend always sends all five keys; the editor may leave
+ * the 🔀 ones out on a plain arrow. */
 export interface WorkflowEdge {
   source: string;
   target: string;
+  /** 🔀 the condition in the owner's words (≤60, one line; "" on a plain arrow and on 그 밖에). */
+  when?: string;
+  /** 🔀 그 밖에: the path when no condition fits. */
+  otherwise?: boolean;
+  /** ↩ 다시: back to an earlier step (always with a condition), at most `MAX_ROUNDS` times a run. */
+  again?: boolean;
 }
 
 /** 채울 칸: what to write in a blank, and an example (the owner's own words). */
@@ -22,6 +30,9 @@ export interface FieldGuide {
   hint: string;
   example: string;
 }
+
+/** 📋 결과물 모양: how the 결과물 card offers to copy it (그냥 글 / 📝 블로그 글 / 📺 유튜브 영상). */
+export type ResultFormat = "plain" | "blog" | "youtube";
 
 /** 📋 how a finished run's 결과물 was used (null: not rated). */
 export type RunRating = "used" | "edited" | "unused";
@@ -55,6 +66,8 @@ export interface Workflow {
   auto_off_reason: string;
   /** 📤 when 🤖 was turned on: only runs started after it go up by themselves */
   auto_since?: string | null;
+  /** 📋 결과물 모양 (missing on older backends: "plain"). */
+  result_format?: ResultFormat;
 }
 
 /** 📤 발행 단계 (docs/specs/2026-12-20-publish.md). */
@@ -109,7 +122,32 @@ export interface PublishRecord {
   auto_after: number;
 }
 
-export type NodeState = "pending" | "running" | "waiting" | "done" | "failed" | "skipped";
+/** 🔀 choosing: done, the app picks its path · pick: done, the owner picks · passed: 안 감 (only on paths not taken). */
+export type NodeState = "pending" | "running" | "waiting" | "done" | "failed" | "skipped" | "choosing" | "pick" | "passed";
+
+/** 🔀 one pick at a 갈림길 (`run.choices`, oldest first). `target` null: none taken (the step had only ↩ paths). */
+export interface PathChoice {
+  node: string;
+  source: string;
+  target: string | null;
+  again: boolean;
+  when: string;
+  otherwise: boolean;
+  by: "app" | "owner";
+  /** Why the app picked it: agent output, plain text only. */
+  reason: string;
+  at: string;
+}
+
+/** 🔀 a 갈림길 step waiting for its path: the app is picking ("app") or the owner must ("owner"). */
+export interface Choosing {
+  node: string;
+  by: "app" | "owner";
+  /** The paths it can take now (used-up ↩ ones are left out). */
+  paths: WorkflowEdge[];
+  /** No arrow on: "다시 하지 않고 넘어가기" (target null) is a pick too. */
+  can_go_on: boolean;
+}
 export type RunStatus = "running" | "waiting" | "done" | "failed" | "cancelled";
 
 /** One run: its own copy of the picture (blanks filled in) and where every node is (`RunView`). */
@@ -133,6 +171,12 @@ export interface WorkflowRun {
   /** 📋 the 결과물 node, fixed when it started (null for old runs: the last node). */
   deliverable?: string | null;
   rating?: RunRating | null;
+  /** ↩ "source>target" → times taken (missing on older backends). */
+  rounds?: Record<string, number>;
+  /** 🔀 every pick, oldest first. */
+  choices?: PathChoice[];
+  /** 🔀 steps waiting for a path. */
+  choosing?: Choosing[];
 }
 
 export interface RunDetail {
@@ -184,6 +228,8 @@ export interface WorkflowDraft {
   publish_stage?: PublishStage;
   /** 📤 left out: unchanged, null: no target. */
   publish_to?: PublishTarget | null;
+  /** 📋 결과물 모양 (left out: unchanged, "plain" for a new recipe). ✨/💬 answers never change it. */
+  result_format?: ResultFormat;
 }
 
 /** ✨ 말로 짜기 / 💬 말로 고치기's answer (backend work/application/workflow_draft.py): never saved; agent output,
@@ -212,6 +258,12 @@ export interface RecipeNow {
   edges: WorkflowEdge[];
   fields: Record<string, FieldGuide> | null;
   deliverable: string | null;
+}
+
+/** 💬 결과로 고치기: the finished run of a saved recipe the AI looks at while changing that recipe. */
+export interface RunLook {
+  workflowId: number;
+  runId: number;
 }
 
 /** Live messages owned by workflow (see backend work/infrastructure/live.py). */

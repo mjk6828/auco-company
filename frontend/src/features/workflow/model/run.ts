@@ -1,6 +1,8 @@
 import type { Task } from "@/features/work";
-import type { RunStatus, WorkflowRun } from "../types";
+import type { Choosing, PathChoice, RunStatus, WorkflowEdge, WorkflowRun } from "../types";
+import { MAX_ROUNDS, edgeKey, whenOf } from "./branch";
 import { parentsOf } from "./graph";
+import { nodeOrder } from "./recipe";
 
 export const RUN_STATUS: Record<RunStatus, { label: string; cls: string }> = {
   running: { label: "🏃 흐르는 중", cls: "bg-[#e3f1ff] text-[#2f7fc1]" },
@@ -10,7 +12,16 @@ export const RUN_STATUS: Record<RunStatus, { label: string; cls: string }> = {
   cancelled: { label: "🗂️ 그만함", cls: "bg-[#f0eef5] text-[#7a7690]" },
 };
 
-/** Waiting for the owner: a ✋ check, or a stopped run to retry or end. */
+/** The status chip: a run waiting only for a 🔀 pick says so instead of ✋ 확인 기다림. */
+export function statusLook(r: Pick<WorkflowRun, "status" | "states" | "choosing">): { label: string; cls: string } {
+  const picking = (r.choosing ?? []).some((c) => c.by === "owner");
+  if (r.status === "waiting" && picking && !Object.values(r.states).includes("waiting")) {
+    return { label: "🙋 길 골라 주세요", cls: RUN_STATUS.waiting.cls };
+  }
+  return RUN_STATUS[r.status];
+}
+
+/** Waiting for the owner: a ✋ check, a 🔀 path to pick, or a stopped run to retry or end. */
 export function needsOwner(r: WorkflowRun): boolean {
   return r.status === "waiting" || r.status === "failed";
 }
@@ -32,10 +43,11 @@ export function progressOf(r: WorkflowRun): { done: number; total: number; worki
     ),
   ];
   return {
-    done: states.filter((s) => s === "done").length,
+    // 안 감 steps are over too: they never run
+    done: states.filter((s) => s === "done" || s === "passed").length,
     total: r.nodes.length,
     working,
-    waiting: states.filter((s) => s === "waiting").length,
+    waiting: states.filter((s) => s === "waiting" || s === "pick").length,
   };
 }
 
@@ -97,4 +109,52 @@ export function runPasses(
     if (giver?.employee_id != null) passes.push({ from: giver.employee_id, to: n.employee_id });
   }
   return passes;
+}
+
+// ---------- 🔀 갈림길 ----------
+
+/** Each step's name for the 🔀 lines: its employee's name, with its number when one employee has more steps. */
+export function stepNames(run: Pick<WorkflowRun, "nodes" | "edges">, nameOf: (employeeId: number | null) => string): Map<string, string> {
+  const order = nodeOrder(run.nodes, run.edges);
+  const byId = new Map(run.nodes.map((n) => [n.id, n]));
+  const names = order.map((id) => nameOf(byId.get(id)?.employee_id ?? null));
+  return new Map(
+    order.map((id, i) => [id, names.filter((x) => x === names[i]).length > 1 ? `${names[i]}(${i + 1}번째)` : names[i]]),
+  );
+}
+
+/** 🙋 the steps whose path the owner must pick now. */
+export function ownerPicks(run: Pick<WorkflowRun, "choosing">): Choosing[] {
+  return (run.choosing ?? []).filter((c) => c.by === "owner");
+}
+
+/** ↩ how many times this arrow was taken in the run. */
+export function roundsOf(run: Pick<WorkflowRun, "rounds">, e: Pick<WorkflowEdge, "source" | "target">): number {
+  return run.rounds?.[edgeKey(e)] ?? 0;
+}
+
+function condition(e: Pick<WorkflowEdge, "when" | "otherwise">): string {
+  return e.otherwise ? "그 밖에" : `'${whenOf(e)}'`;
+}
+
+/** A path button: "'자료가 충분하면' → 토리", "그 밖에 → 토리", "↩ '고칠 점이 있으면' → 토리부터 다시 (1/2번 했어요)". */
+export function pathLabel(e: WorkflowEdge, names: Map<string, string>, used = 0): string {
+  const to = names.get(e.target) ?? "없는 단계";
+  if (e.again) return `↩ ${condition(e)} → ${to}부터 다시 (${used}/${MAX_ROUNDS}번 했어요)`;
+  return `${condition(e)} → ${to}`;
+}
+
+/** One 🔀 기록 line without the reason: "🔀 하나 → '고칠 점이 있으면' ↩ 토리 · 앱이 골랐어요". */
+export function choiceLine(c: PathChoice, names: Map<string, string>): string {
+  const from = names.get(c.source || c.node) ?? "없는 단계";
+  const where =
+    c.target === null
+      ? "다시 하지 않고 넘어갔어요"
+      : `${condition(c)} ${c.again ? "↩" : "→"} ${names.get(c.target) ?? "없는 단계"}`;
+  return `🔀 ${from} → ${where} · ${c.by === "owner" ? "직접 골랐어요" : "앱이 골랐어요"}`;
+}
+
+/** The 🔀 picks made at this step, oldest first. */
+export function choicesAt(run: Pick<WorkflowRun, "choices">, nodeId: string): PathChoice[] {
+  return (run.choices ?? []).filter((c) => c.node === nodeId);
 }

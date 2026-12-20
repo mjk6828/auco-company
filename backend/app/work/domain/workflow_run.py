@@ -2,7 +2,14 @@
 
 A node starts when every node before it is done. Its result goes to the next nodes only as a data block
 (`meeting_brief.workflow_prompt`). When a node fails the run starts nothing new; what already works finishes, then
-the run stops and the owner may retry the failed nodes. Pure Python."""
+the run stops and the owner may retry the failed nodes.
+
+🔀 갈림길: when a node whose arrows out carry conditions is done (after the owner's ▶ if it has ✋), it is
+`choosing`: the app picks one of its paths (`choose`, by "app"); if the app can't, it is `pick` and the owner picks
+(by "owner"). A forward path starts its step; steps reached only through the paths not taken are `passed` (안 감).
+A ↩ 다시 path sends its target and every step up to the 갈림길 node back to pending (`between`); the target then
+gets the 갈림길 node's result as feedback. Each ↩ arrow is taken at most MAX_ROUNDS times, and a run never runs more
+than (nodes × MAX_RUNS_PER_NODE) steps in all. Every pick is kept in `choices`. Pure Python."""
 
 from __future__ import annotations
 
@@ -10,12 +17,20 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Optional
+from typing import Any, Optional
 
-from ...shared.domain import Conflict, Invalid, utcnow
-from .workflow import Edge, Node, Workflow, parents, topological
+from ...shared.domain import Conflict, Invalid, iso, utcnow
+from ...shared.prompt_blocks import visible_text
+from .workflow import Edge, Node, Workflow, between, forward, is_branch, parents, topological
 
 MAX_FAILURE = 300
+MAX_ROUNDS = 2  # ↩ times one 다시 arrow may be taken in a run
+MAX_RUNS_PER_NODE = 3  # a run runs at most (nodes × this) steps, ↩ included
+MAX_REASON = 200
+NOT_CHOOSING = "길을 고를 차례가 아니에요."
+NOT_A_PATH = "고를 수 있는 길이 아니에요."
+NO_ROUNDS_LEFT = "다시 하기를 다 써서 다음 길로 가요."
+ONLY_OTHERWISE = "조건 길이 남지 않아 '그 밖에' 길로 가요."
 
 
 class NodeState(str, Enum):
@@ -25,6 +40,9 @@ class NodeState(str, Enum):
     DONE = "done"
     FAILED = "failed"
     SKIPPED = "skipped"  # the run was cancelled before this node finished
+    CHOOSING = "choosing"  # 🔀 done; the app is picking which of its paths to take
+    PICK = "pick"  # 🔀 done; the app could not pick a path: the owner picks
+    PASSED = "passed"  # 🔀 안 감: only reached through paths not taken
 
 
 class Rating(str, Enum):
@@ -36,8 +54,8 @@ class Rating(str, Enum):
 
 
 class RunStatus(str, Enum):
-    RUNNING = "running"  # something works, or can start
-    WAITING = "waiting"  # nothing works: a node waits for the owner's ✋ check
+    RUNNING = "running"  # something works, can start, or the app is picking a path
+    WAITING = "waiting"  # nothing works: a node waits for the owner's ✋ check or 🔀 pick
     DONE = "done"
     FAILED = "failed"  # a node failed (or its employee left) and nothing works any more
     CANCELLED = "cancelled"
@@ -63,6 +81,9 @@ class WorkflowRun:
     schedule_id: Optional[int] = None  # ⏰ started by this schedule (None: by the owner's ▶)
     deliverable: Optional[str] = None  # 📋 the node whose result is the 결과물 (fixed when the run starts)
     rating: Optional[Rating] = None
+    rounds: dict[str, int] = field(default_factory=dict)  # ↩ "source>target" → times taken
+    # 🔀 every pick: {node, source, target (None: no path, the run goes on), again, when, by: app|owner, reason, at}
+    choices: list[dict[str, Any]] = field(default_factory=list)
     version: int = 1  # bumped by every change: the repository's conditional save checks it
     id: Optional[int] = None
     created_at: datetime = field(default_factory=utcnow)
@@ -102,19 +123,155 @@ class WorkflowRun:
         return topological(self.nodes, self.edges) or [n.id for n in self.nodes]
 
     def ready(self) -> list[str]:
-        """Nodes to start now: pending, every node before them done, and nothing has failed."""
+        """Nodes to start now: pending, every node before them done (or 안 감), and nothing has failed."""
         if self.status is not RunStatus.RUNNING or NodeState.FAILED in self.states.values():
             return []
-        return [
-            i
-            for i in self.order()
-            if self.states[i] is NodeState.PENDING and all(self.states[p] is NodeState.DONE for p in self.parents(i))
-        ]
+        return [i for i in self.order() if self._startable(i)]
 
     def still_to_run(self) -> set[int]:
         """Employees of the nodes not done yet (a retry would run the failed ones again)."""
         todo = (NodeState.PENDING, NodeState.RUNNING, NodeState.FAILED)
         return {n.employee_id for n in self.nodes if self.states[n.id] in todo and n.employee_id is not None}
+
+    # ---------- 🔀 갈림길 ----------
+
+    def edge(self, source: str, target: Optional[str]) -> Optional[Edge]:
+        return next((e for e in self.edges if e.source == source and e.target == target), None)
+
+    def runs_used(self) -> int:
+        """Steps run so far as the picture goes: every node once, plus the ones each ↩ taken sent back."""
+        extra = 0
+        for c in self.choices:
+            e = self.edge(c["node"], c.get("target")) if c.get("again") else None
+            if e is not None:
+                extra += len(between(self.edges, e))
+        return len(self.nodes) + extra
+
+    def paths(self, node_id: str) -> list[Edge]:
+        """The paths a 갈림길 node can take now: its forward arrows, and its ↩ arrows not used up."""
+        room = len(self.nodes) * MAX_RUNS_PER_NODE - self.runs_used()
+        out = []
+        for e in self.edges:
+            if e.source != node_id or not e.conditional:
+                continue
+            if e.again and (self.rounds.get(e.key, 0) >= MAX_ROUNDS or len(between(self.edges, e)) > room):
+                continue
+            out.append(e)
+        return out
+
+    def choosing(self) -> list[str]:
+        """🔀 nodes waiting for a path (the app's or the owner's pick)."""
+        return [i for i in self.order() if self.states[i] in (NodeState.CHOOSING, NodeState.PICK)]
+
+    def picks(self, node_id: str) -> int:
+        """How many times a path was picked for this node: names the round a pick is for."""
+        return sum(1 for c in self.choices if c["node"] == node_id)
+
+    def ends_here(self, node_id: str) -> bool:
+        """No forward arrow out: "none of the paths" means the run just goes on without it."""
+        return not any(e.source == node_id for e in forward(self.edges))
+
+    def choose(self, node_id: str, edge: Optional[Edge], by: str, reason: str = "") -> None:
+        """🔀 take `edge` (one of `paths`), or None when the node has no forward arrow (no ↩: go on)."""
+        if self.status in (RunStatus.DONE, RunStatus.CANCELLED):
+            raise Conflict("이미 끝난 워크플로우예요.")
+        state = self.states.get(node_id)
+        if state not in (NodeState.CHOOSING, NodeState.PICK) or (by == "app" and state is not NodeState.CHOOSING):
+            raise Conflict(NOT_CHOOSING)
+        if edge is None:
+            if not self.ends_here(node_id):
+                raise Invalid(NOT_A_PATH)
+        elif edge not in self.paths(node_id):
+            raise Invalid(NOT_A_PATH)
+        self._take(node_id, edge, by, reason)
+        self._settle()
+
+    def result_node(self) -> Optional[str]:
+        """The node whose result is the 결과물: the one fixed at start, unless 🔀 it was not taken (안 감) — then
+        the last step that was done."""
+        if self.deliverable is not None and self.states.get(self.deliverable) is not NodeState.PASSED:
+            return self.deliverable
+        done = [i for i in self.order() if self.states.get(i) is NodeState.DONE]
+        return done[-1] if done else (self.deliverable or (self.order()[-1] if self.nodes else None))
+
+    def to_owner(self, node_id: str) -> None:
+        """🔀 the app could not pick: the owner picks."""
+        self._expect(node_id, NodeState.CHOOSING)
+        self.states[node_id] = NodeState.PICK
+        self._settle()
+
+    def feedback_from(self, node_id: str) -> Optional[str]:
+        """↩ the 갈림길 node whose result this node must take in, when it runs again because of a ↩ to it (the
+        last ↩ that sent it back went to it)."""
+        for c in reversed(self.choices):
+            e = self.edge(c["node"], c.get("target")) if c.get("again") else None
+            if e is not None and node_id in between(self.edges, e):
+                return e.source if e.target == node_id else None
+        return None
+
+    def _take(self, node_id: str, edge: Optional[Edge], by: str, reason: str) -> None:
+        text = " ".join(visible_text(reason).split())
+        self.choices.append(
+            {
+                "node": node_id,
+                "source": node_id,
+                "target": edge.target if edge else None,
+                "again": bool(edge and edge.again),
+                "when": edge.when if edge else "",
+                "otherwise": bool(edge and edge.otherwise),
+                "by": by,
+                "reason": text if len(text) <= MAX_REASON else text[: MAX_REASON - 1] + "…",
+                "at": iso(utcnow()),
+            }
+        )
+        if edge is not None and edge.again:
+            self.rounds[edge.key] = self.rounds.get(edge.key, 0) + 1
+            for i in between(self.edges, edge):
+                self.states[i] = NodeState.PENDING
+        else:
+            self.states[node_id] = NodeState.DONE
+
+    def _work_done(self, node_id: str) -> None:
+        """A node's work is done (and checked, if ✋): a 갈림길 node waits for its path."""
+        if not is_branch(self.edges, node_id):
+            self.states[node_id] = NodeState.DONE
+            return
+        paths = self.paths(node_id)
+        if any(not e.otherwise for e in paths):
+            self.states[node_id] = NodeState.CHOOSING
+            return
+        used_up = any(e.source == node_id and e.again for e in self.edges)
+        # nothing to ask: the 그 밖에 path, or (only ↩ arrows, used up) the run goes on
+        self._take(node_id, next(iter(paths), None), "app", NO_ROUNDS_LEFT if used_up else ONLY_OTHERWISE)
+
+    def _dead(self) -> set[tuple[str, str]]:
+        """Forward arrows that will not be taken: out of an 안 감 node, or a decided 갈림길 node's other paths."""
+        out = set()
+        for e in forward(self.edges):
+            state = self.states[e.source]
+            if state is NodeState.PASSED:
+                out.add((e.source, e.target))
+            elif state is NodeState.DONE and is_branch(self.edges, e.source):
+                last = next((c for c in reversed(self.choices) if c["node"] == e.source), None)
+                if last is None or last.get("again") or last.get("target") != e.target:
+                    out.add((e.source, e.target))
+        return out
+
+    def _pass_by(self) -> None:
+        """🔀 pending nodes every arrow into which won't be taken are 안 감; 안 감 ones with a live arrow again
+        (their 갈림길 runs again after a ↩) wait again."""
+        for i in self.order():
+            if self.states[i] not in (NodeState.PENDING, NodeState.PASSED):
+                continue
+            into = [(e.source, e.target) for e in forward(self.edges) if e.target == i]
+            dead = self._dead()
+            gone = bool(into) and all(x in dead for x in into)
+            self.states[i] = NodeState.PASSED if gone else NodeState.PENDING
+
+    def _startable(self, node_id: str) -> bool:
+        return self.states[node_id] is NodeState.PENDING and all(
+            self.states[p] in (NodeState.DONE, NodeState.PASSED) for p in self.parents(node_id)
+        )
 
     # ---------- the run ----------
 
@@ -126,7 +283,10 @@ class WorkflowRun:
 
     def node_done(self, node_id: str) -> None:
         self._expect(node_id, NodeState.RUNNING)
-        self.states[node_id] = NodeState.WAITING if self.node(node_id).confirm else NodeState.DONE
+        if self.node(node_id).confirm:
+            self.states[node_id] = NodeState.WAITING
+        else:
+            self._work_done(node_id)
         self._settle()
 
     def node_failed(self, node_id: str, reason: str) -> None:
@@ -141,7 +301,7 @@ class WorkflowRun:
             raise Conflict("이미 끝난 워크플로우예요.")
         if self.states.get(node_id) is not NodeState.WAITING:
             raise Conflict("결과를 확인하고 넘길 차례가 아니에요.")
-        self.states[node_id] = NodeState.DONE
+        self._work_done(node_id)
         self._settle()
 
     def member_left(self, employee_id: int, reason: str) -> bool:
@@ -181,7 +341,7 @@ class WorkflowRun:
         for i, s in self.states.items():
             if s in (NodeState.PENDING, NodeState.RUNNING):
                 self.states[i] = NodeState.SKIPPED
-            elif s is NodeState.WAITING:
+            elif s in (NodeState.WAITING, NodeState.CHOOSING, NodeState.PICK):
                 self.states[i] = NodeState.DONE  # its work was done
         self.status = RunStatus.CANCELLED
         self._touch()
@@ -190,25 +350,24 @@ class WorkflowRun:
     # ---------- helpers ----------
 
     def _settle(self) -> None:
-        """The run's status from its nodes."""
+        """The run's status from its nodes (안 감 settled first)."""
+        if self.status.is_active or self.status is RunStatus.FAILED:
+            self._pass_by()
         states = set(self.states.values())
-        if states == {NodeState.DONE}:
+        if states <= {NodeState.DONE, NodeState.PASSED}:
             self.status = RunStatus.DONE
-        elif NodeState.RUNNING in states:
+        elif NodeState.RUNNING in states or NodeState.CHOOSING in states:
             self.status = RunStatus.RUNNING
         elif NodeState.FAILED in states:
             self.status = RunStatus.FAILED
-        elif NodeState.WAITING in states and not self._can_start():
+        elif states & {NodeState.WAITING, NodeState.PICK} and not self._can_start():
             self.status = RunStatus.WAITING
         else:
             self.status = RunStatus.RUNNING
         self._touch()
 
     def _can_start(self) -> bool:
-        return any(
-            s is NodeState.PENDING and all(self.states[p] is NodeState.DONE for p in self.parents(i))
-            for i, s in self.states.items()
-        )
+        return any(self._startable(i) for i in self.states)
 
     def _fail(self, reason: str) -> None:
         if self.failure is None:  # the first reason is the one to show

@@ -1,0 +1,267 @@
+import { describe, expect, it } from "vitest";
+import { blogHtml, charCount, escapeHtml, fileName, formatOf, plainText, tagLine, youtubeFields } from "./exportResult";
+
+/** Every tag the blog HTML may hold. */
+const ALLOWED = new Set(["h2", "h3", "p", "strong", "em", "ul", "ol", "li", "blockquote", "br", "a"]);
+
+function tagsIn(html: string): string[] {
+  return [...html.matchAll(/<\/?([a-zA-Z][\w-]*)/g)].map((m) => m[1].toLowerCase());
+}
+
+/** Only allowed tags, and the only attributes are an http(s) href and rel on <a>. */
+function expectSafe(html: string) {
+  for (const t of tagsIn(html)) expect(ALLOWED.has(t), `tag <${t}> in ${html}`).toBe(true);
+  for (const m of html.matchAll(/<([a-z0-9]+)([^>]*)>/g)) {
+    const attrs = m[2].trim();
+    if (!attrs) continue;
+    expect(m[1]).toBe("a");
+    expect(attrs).toMatch(/^href="https?:\/\/[^"<>]*" rel="noopener noreferrer"$/);
+  }
+}
+
+describe("escapeHtml", () => {
+  it("escapes the five characters", () => {
+    expect(escapeHtml(`<a href="x" onclick='y'>&</a>`)).toBe(
+      "&lt;a href=&quot;x&quot; onclick=&#39;y&#39;&gt;&amp;&lt;/a&gt;",
+    );
+  });
+});
+
+describe("blogHtml", () => {
+  it("turns the small markdown subset into fixed tags", () => {
+    const md = [
+      "# 캠핑 초보 가이드",
+      "",
+      "처음 가는 캠핑, **이것만** 챙기세요.",
+      "둘째 줄이에요.",
+      "",
+      "## 준비물",
+      "- 텐트",
+      "- *침낭*",
+      "",
+      "### 순서",
+      "1. 자리 잡기",
+      "2. 텐트 치기",
+      "",
+      "> 날씨를 꼭 확인해요",
+    ].join("\n");
+    expect(blogHtml(md)).toBe(
+      [
+        "<h2>캠핑 초보 가이드</h2>",
+        "<p>처음 가는 캠핑, <strong>이것만</strong> 챙기세요.<br>둘째 줄이에요.</p>",
+        "<h2>준비물</h2>",
+        "<ul><li>텐트</li><li><em>침낭</em></li></ul>",
+        "<h3>순서</h3>",
+        "<ol><li>자리 잡기</li><li>텐트 치기</li></ol>",
+        "<blockquote>날씨를 꼭 확인해요</blockquote>",
+      ].join("\n"),
+    );
+  });
+
+  it("keeps a script tag as text", () => {
+    const html = blogHtml("안녕 <script>alert(1)</script> 끝");
+    expect(html).toBe("<p>안녕 &lt;script&gt;alert(1)&lt;/script&gt; 끝</p>");
+    expectSafe(html);
+  });
+
+  it("keeps event-handler attributes as text", () => {
+    const html = blogHtml(`<img src=x onerror="alert(1)">\n**<b onmouseover=alert(1)>굵게</b>**`);
+    expect(html).not.toMatch(/<img|<b /);
+    expect(html).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
+    expectSafe(html);
+  });
+
+  it("makes links only for http(s) addresses", () => {
+    expect(blogHtml("[블로그](https://example.com/a?b=1&c=2)")).toBe(
+      '<p><a href="https://example.com/a?b=1&amp;c=2" rel="noopener noreferrer">블로그</a></p>',
+    );
+    for (const bad of ["javascript:alert(1)", "JAVASCRIPT:alert(1)", "data:text/html,x", "//evil.com", "vbscript:x", "mailto:a@b.c"]) {
+      const html = blogHtml(`[눌러요](${bad})`);
+      expect(html).not.toContain("<a");
+      expect(html).toContain("눌러요");
+      expectSafe(html);
+    }
+  });
+
+  it("can't break out of the href attribute", () => {
+    const html = blogHtml(`[x](https://a.com/"onmouseover="alert(1))`);
+    expectSafe(html);
+    expect(html).not.toContain('"onmouseover');
+    const quote = blogHtml(`[x](https://a.com/'><script>alert(1)</script>)`);
+    expect(quote).not.toContain("<script");
+    expectSafe(quote);
+  });
+
+  it("formats nested markdown in headings and list items, still escaped", () => {
+    const html = blogHtml("## **굵은** 제목 <i>기울임</i> ##\n- [링크 **굵게**](http://a.com)");
+    expect(html).toBe(
+      [
+        "<h2><strong>굵은</strong> 제목 &lt;i&gt;기울임&lt;/i&gt;</h2>",
+        '<ul><li><a href="http://a.com" rel="noopener noreferrer">링크 <strong>굵게</strong></a></li></ul>',
+      ].join("\n"),
+    );
+    expectSafe(blogHtml("# <svg onload=alert(1)> **[x](javascript:alert(1))**"));
+  });
+
+  it("keeps code blocks as plain lines and drops rules", () => {
+    const html = blogHtml("```\n<b>코드</b> **그대로**\n```\n---\n끝");
+    expect(html).toBe("<p>&lt;b&gt;코드&lt;/b&gt; **그대로**</p>\n<p>끝</p>");
+  });
+
+  it("handles Windows line ends and empty input", () => {
+    expect(blogHtml("가\r\n\r\n나")).toBe("<p>가</p>\n<p>나</p>");
+    expect(blogHtml("")).toBe("");
+  });
+
+  it("leaves lone stars and underscores in words alone", () => {
+    expect(blogHtml("2 * 3 = 6, snake_case_name")).toBe("<p>2 * 3 = 6, snake_case_name</p>");
+  });
+});
+
+describe("plainText", () => {
+  it("drops the marks", () => {
+    const md = "# 제목\n\n**굵게** 와 *기울임* `코드`\n\n- 하나\n- 둘\n\n1. 첫째\n1. 둘째\n\n> 인용\n\n---\n[글](https://a.com) [나쁨](javascript:x)";
+    expect(plainText(md)).toBe("제목\n\n굵게 와 기울임 코드\n\n• 하나\n• 둘\n\n1. 첫째\n2. 둘째\n\n인용\n\n글 (https://a.com) 나쁨");
+  });
+
+  it("keeps html-looking text as it is (plain text is never markup)", () => {
+    expect(plainText("<script>x</script>")).toBe("<script>x</script>");
+  });
+});
+
+describe("youtubeFields", () => {
+  it("finds the 칸 from ## headings", () => {
+    const md = [
+      "## 제목",
+      "초보 캠핑 장비 5가지",
+      "",
+      "## 설명",
+      "처음 캠핑을 떠나는 분을 위한 영상이에요.",
+      "**꼭** 끝까지 봐 주세요.",
+      "",
+      "## 태그",
+      "#캠핑 #초보캠핑 #캠핑장비 #캠핑",
+      "",
+      "## 썸네일 문구",
+      "이것만 사면 끝!",
+      "",
+      "## 대본",
+      "### 인트로",
+      "안녕하세요.",
+      "### 본론",
+      "텐트부터 볼게요.",
+    ].join("\n");
+    const f = youtubeFields(md);
+    expect(f.map((x) => x.name)).toEqual(["제목", "설명", "태그", "썸네일 문구", "대본"]);
+    expect(f[0]).toEqual({ name: "제목", text: "초보 캠핑 장비 5가지", limit: 100, over: false });
+    expect(f[1].text).toBe("처음 캠핑을 떠나는 분을 위한 영상이에요.\n꼭 끝까지 봐 주세요.");
+    expect(f[2]).toEqual({ name: "태그", text: "캠핑, 초보캠핑, 캠핑장비", limit: 500, over: false });
+    expect(f[3].limit).toBeNull();
+    expect(f[4].text).toBe("인트로\n\n안녕하세요.\n\n본론\n\n텐트부터 볼게요.");
+  });
+
+  it("reads **제목** and 제목: forms, with the value on the same line", () => {
+    const md = [
+      "**제목**: 텐트 치는 법",
+      "**설명:** 5분 만에 텐트 치기",
+      "태그: 캠핑, 텐트, #야영",
+      "썸네일 문구 (10자 이내): 5분 텐트",
+      "**대본**",
+      "- 오프닝",
+      "- 본론",
+    ].join("\n");
+    const f = youtubeFields(md);
+    expect(f.map((x) => [x.name, x.text])).toEqual([
+      ["제목", "텐트 치는 법"],
+      ["설명", "5분 만에 텐트 치기"],
+      ["태그", "캠핑, 텐트, 야영"],
+      ["썸네일 문구", "5분 텐트"],
+      ["대본", "• 오프닝\n• 본론"],
+    ]);
+  });
+
+  it("allows numbering and emoji before the label, and **제목: 값**", () => {
+    const f = youtubeFields("## 1. 📌 제목\n가\n\n**제목: 나**\n### 🏷️ 태그\n- 하나\n- 둘");
+    expect(f.map((x) => [x.name, x.text])).toEqual([
+      ["제목", "가\n\n제목: 나"],
+      ["태그", "하나, 둘"],
+    ]);
+  });
+
+  it("does not take a heading that only starts with a label", () => {
+    expect(youtubeFields("## 제목 짓는 팁\n짧게 써요\n\n설명하는 법은 이래요")).toEqual([]);
+  });
+
+  it("ends a 칸 at a heading as big as its own", () => {
+    const f = youtubeFields("## 제목\n가\n## 마무리\n이건 제목이 아니에요");
+    expect(f).toEqual([{ name: "제목", text: "가", limit: 100, over: false }]);
+  });
+
+  it("marks a 칸 over YouTube's limit", () => {
+    const f = youtubeFields(`제목: ${"가".repeat(101)}\n설명: 짧아요`);
+    expect(f[0]).toMatchObject({ name: "제목", limit: 100, over: true });
+    expect(charCount(f[0].text)).toBe(101);
+    expect(f[1].over).toBe(false);
+    const tags = youtubeFields(`## 태그\n${Array.from({ length: 80 }, (_, i) => `태그${i}번째`).join(", ")}`);
+    expect(tags[0].over).toBe(true);
+  });
+
+  it("returns nothing when no 칸 is there", () => {
+    expect(youtubeFields("그냥 글이에요.\n제목이 없어요.")).toEqual([]);
+    expect(youtubeFields("## 제목\n\n")).toEqual([]);
+  });
+});
+
+describe("tagLine", () => {
+  it("joins tags with commas, without # and doubles", () => {
+    expect(tagLine("#a #b #a")).toBe("a, b");
+    expect(tagLine("캠핑 장비, 초보")).toBe("캠핑 장비, 초보");
+    expect(tagLine("1. 하나\n2. 둘\n")).toBe("하나, 둘");
+  });
+});
+
+describe("charCount", () => {
+  it("counts an emoji as one", () => {
+    expect(charCount("가😀")).toBe(2);
+  });
+});
+
+describe("fileName", () => {
+  const day = new Date(2026, 11, 21, 9, 0);
+
+  it("puts the recipe name and the date", () => {
+    expect(fileName("블로그 글 한 편", day, "md")).toBe("블로그 글 한 편 2026-12-21.md");
+    expect(fileName("블로그", day, "txt")).toBe("블로그 2026-12-21.txt");
+  });
+
+  it("takes out characters files can't have", () => {
+    expect(fileName('a/b\\c:d*e?f"g<h>i|j\u0000k\nl', day, "md")).toBe("abcdefghij k l 2026-12-21.md");
+    expect(fileName("../../etc/passwd", day, "md")).toBe("etcpasswd 2026-12-21.md");
+  });
+
+  it("falls back to 결과물 and keeps at most 80 characters", () => {
+    expect(fileName(' / : ', day, "md")).toBe("결과물 2026-12-21.md");
+    const long = fileName("가".repeat(200), day, "md");
+    expect(Array.from(long.replace(/\.md$/, "")).length).toBe(80);
+    expect(fileName("x", new Date("nope"), "txt")).toBe("x.txt");
+    expect(fileName("x", null, "txt")).toBe("x.txt");
+  });
+});
+
+describe("formatOf", () => {
+  it("knows blog and youtube, anything else is plain", () => {
+    expect(formatOf("blog")).toBe("blog");
+    expect(formatOf("youtube")).toBe("youtube");
+    expect(formatOf(undefined)).toBe("plain");
+    expect(formatOf("<x>")).toBe("plain");
+  });
+});
+
+describe("headings keep a # that is part of the words", () => {
+  it("strips only a spaced closing sequence", () => {
+    expect(blogHtml("## 언어: C#")).toContain("<h2>언어: C#</h2>");
+    expect(blogHtml("## 제목 ##")).toContain("<h2>제목</h2>");
+    expect(plainText("## 언어: C#")).toBe("언어: C#");
+  });
+});
+

@@ -28,13 +28,18 @@ src/
 │  ├─ divisions/               🏢 본부 보드(DivisionBoard: 본부 이슈 등록·본부 회의록·나누기 안 카드 SplitCard·팀 몫 진행판·본부 보고), model/board, 팀 정보는 /api/offices를 직접 읽음(office에 기대지 않음)
 │  ├─ issues/                  📌 이슈 보드(IssueBoard)·상세·회의록·업무 계획 카드, 🐙 GitHub 가져오기(GitHubImport)·보고 올리기(GitHubReportPost: 미리 보기에서 고친 글만, 경고 문구), ✅ 완료의 GitHub 닫기 체크(기본 꺼짐), model/github: 링크는 github.com 이슈·댓글 주소만 href, 이슈 훅, 보드 계산
 │  ├─ workflow/                📋 레시피(코드 이름은 workflow) 화면(WorkflowStudio: 레시피 카드 RecipeCard·편집·실행 보기),
-│  │                           실행 보기(RunView: 단계 목록, 그림은 "자세히", 🎁 결과물 카드·📋 복사·👍✏️👎 평가), WorkflowCanvas(SVG 화살표 + 노드 카드,
+│  │                           실행 보기(RunView: 단계 목록, 그림은 "자세히", 🎁 결과물 카드·📋 복사·👍✏️👎 평가·💬 이 결과로 레시피 고치기(편집기를 열고 그 실행을 보며 바로 고치기,
+│  │                           레시피가 지워진 실행엔 없음), 결과물 모양별 ResultTools: 📝 블로그용 복사·📺 유튜브 칸별 복사·⬇️ 파일 저장, model/exportResult), WorkflowCanvas(SVG 화살표 + 노드 카드,
 │  │                           📤 발행(components/Publish: 결과물 카드의 📤 올리기 미리 보기 — sticky Modal, 본문은 textarea 글만, PR 링크는 github.com PR 주소만 href —,
 │  │                           레시피 카드의 발행 기록·🤖 제안·"자동 올리기를 껐어요", 편집 화면의 발행 단계·브랜치 칸; model/publish, usePublications·usePublishPreview),
-│  │                           포인터 이벤트로 끌기·잇기), model/graph·geometry·run·schedule·aiDraft·publish·steps·recipe(단계 순서·결과물 노드·칸 안내·평가), useWorkflows·useRuns·useRunDetail·useSchedules·useWorkflowDraft,
-│  │                           편집기(WorkflowEditor: 📋 목록 StepList가 기본·🧩 그림(고급) 전환, model/steps — 한 줄 레시피만 ↑↓·＋·🗑, 배치는 백엔드 초안과 같은 가로 한 줄),
+│  │                           포인터 이벤트로 끌기·잇기), model/graph·geometry·run·schedule·aiDraft·publish·steps·recipe(단계 순서·결과물 노드·칸 안내·평가)·exportResult(블로그용 HTML·꾸밈 뺀 글·유튜브 칸·파일 이름), useWorkflows·useRuns·useRunDetail·useSchedules·useWorkflowDraft,
+│  │                           편집기(WorkflowEditor: 📋 목록 StepList가 기본·🧩 그림(고급) 전환, model/steps — 한 줄 레시피만 ↑↓·＋·🗑·↩ 다시 하기 줄, 배치는 백엔드 초안과 같은 가로 한 줄),
+│  │                           🔀 갈림길(model/branch: 조건·그 밖에·↩ 다시 화살표, 백엔드와 같은 규칙 branchProblems·edgeProblems, tidyBranch, 결과물이 안 갈 수 있는지 mayBeSkipped;
+│  │                           ↩ 화살표는 순서·한 줄·조상 계산에서 빠짐(forward). 🧩 화살표 누르면 EdgeInspector, 앞 노드로 끈 화살표는 조건을 적어야 생김,
+│  │                           조건 말풍선은 글자로만; 실행 보기의 🔀 기록·직접 고르기 model/run의 pathLabel·choiceLine — 앱이 적은 이유는 에이전트 출력이라 글자로만),
 │  │                           DraftDialog(＋ 새 레시피 = ✨ 말로 짜기 / 빈 레시피로 직접), TalkBar(💬 말로 고치기: 편집기의 지금 레시피를 보내고 답은 편집기에만,
-│  │                           바뀐 표시는 model/aiDraft의 diffRecipe로 앱이 비교, ↩ 고치기 전으로는 저장하면 비움, 📤 발행 설정은 그대로),
+│  │                           바뀐 표시는 model/aiDraft의 diffRecipe로 앱이 비교, ↩ 고치기 전으로는 저장하면 비움, 📤 발행 설정·결과물 모양은 그대로,
+│  │                           결과로 고치기면 "🎁 #N 실행 결과도 함께 보고" — workflow_id·run_id를 같이 보냄),
 │  │                           ScheduleDialog(⏰ 예약), WorkflowBoard(사무실 화이트보드에서 여는 옆 패널)
 │  └─ skill/                   🧰 스킬 보관함(SkillLibrary: 가져오기·주소로 받기·검토·새 버전), 직원용 SkillPicker
 └─ shared/
@@ -69,7 +74,7 @@ features/<name>/
 
 ## 코드 규칙
 
-- 에이전트가 만든 글(말풍선, 업무 일지, 보고서, 레시피 결과물, 승인 요청의 명령 원문과 쉬운 말)과 남이 쓴 스킬(SKILL.md, 설명, 파일 이름)은 텍스트로만 렌더링한다. HTML이나, 마크다운을 HTML로 바꾼 결과를 넣지 않는다.
+- 에이전트가 만든 글(말풍선, 업무 일지, 보고서, 레시피 결과물, 승인 요청의 명령 원문과 쉬운 말)과 남이 쓴 스킬(SKILL.md, 설명, 파일 이름)은 텍스트로만 렌더링한다. HTML이나, 마크다운을 HTML로 바꾼 결과를 넣지 않는다. 예외는 📝 블로그용 복사뿐이다: `workflow/model/exportResult`의 `blogHtml`이 글 전체를 먼저 이스케이프한 뒤 정해진 태그(h2·h3·p·strong·em·ul·ol·li·blockquote·br, http(s) 링크만 `<a>`)만 만들고, 그 HTML은 클립보드에만 넣고 화면에는 그리지 않는다.
 - `any`를 쓰지 않는다. 바깥에서 온 값은 `unknown`으로 받아 좁힌다.
 - lint의 `react-hooks/set-state-in-effect`를 지킨다. 대상이 바뀔 때 상태를 초기화하려면 effect 대신 `key`로 컴포넌트를 다시 만든다(`office-floor`의 `EmployeePanel`, `work`의 `useEmployeeTasks` 참고).
 - **맵 위 캐릭터는 감독(`office-floor/hooks/useDirector.ts`의 `Stage`)만 움직인다.** `Walker`는 받은 위치·자세·말풍선을 그리기만 한다.

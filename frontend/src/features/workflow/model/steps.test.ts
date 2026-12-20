@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { WorkflowDraft, WorkflowNode } from "../types";
 import { MAX_NODES } from "./graph";
-import { chainOf, fromChain, insertStep, moveStep, orderOf, removeStep } from "./steps";
+import { addAgain, againOf, cannotAddAgain, chainOf, fromChain, insertStep, moveStep, orderOf, removeStep } from "./steps";
 
 const node = (id: string, employee_id: number | null = 1, x = 0, y = 0): WorkflowNode => ({
   id,
@@ -12,6 +12,15 @@ const node = (id: string, employee_id: number | null = 1, x = 0, y = 0): Workflo
   y,
 });
 const e = (source: string, target: string) => ({ source, target });
+const back = (source: string, target: string, when = "고칠 점이 있으면") => ({ source, target, when, otherwise: false, again: true });
+/** n1 → n2 → n3, ↩ n3 → n1 if 고칠 점이 있으면, else on (그 밖에) when there is a step after it. */
+function looped(...ids: string[]): WorkflowDraft {
+  const d = line(...ids);
+  return {
+    ...d,
+    edges: [...d.edges.map((x) => (x.source === "n3" ? { ...x, when: "", otherwise: true } : x)), back("n3", "n1")],
+  };
+}
 
 function line(...ids: string[]): WorkflowDraft {
   return { title: "레시피", nodes: ids.map((id, i) => node(id, i + 1)), edges: ids.slice(1).map((id, i) => e(ids[i], id)) };
@@ -147,5 +156,67 @@ describe("removeStep", () => {
     expect(removeStep(two, "x")).toBe(two);
     const branch: WorkflowDraft = { title: "", nodes: [node("a"), node("b"), node("c")], edges: [e("a", "b"), e("a", "c")] };
     expect(removeStep(branch, "b")).toBe(branch);
+  });
+});
+
+describe("↩ 다시 in a one-line recipe", () => {
+  it("still reads as a line, and orders by the forward arrows", () => {
+    const d = looped("n1", "n2", "n3", "n4");
+    expect(chainOf(d.nodes, d.edges)).toEqual(["n1", "n2", "n3", "n4"]);
+    expect(orderOf(d.nodes, d.edges)).toEqual(["n1", "n2", "n3", "n4"]);
+    // a forward arrow with a condition is a 갈림길 between steps: the picture
+    const cond = { ...d, edges: d.edges.map((x) => (x.source === "n1" ? { ...x, when: "짧으면" } : x)) };
+    expect(chainOf(cond.nodes, cond.edges)).toBeNull();
+  });
+
+  it("keeps ↩ while it points up and the arrow on as 그 밖에", () => {
+    const d = looped("n1", "n2", "n3", "n4");
+    const down = moveStep(d, "n1", 1); // n2 n1 n3 n4: n3 → n1 still points up
+    expect(down.edges).toContainEqual(back("n3", "n1"));
+    expect(down.edges).toContainEqual({ source: "n3", target: "n4", when: "", otherwise: true });
+    expect(down.edges.filter((x) => x.otherwise)).toHaveLength(1);
+    const up = moveStep(d, "n3", -1); // n1 n3 n2 n4: still up
+    expect(up.edges).toContainEqual(back("n3", "n1"));
+    expect(up.edges).toContainEqual({ source: "n3", target: "n2", when: "", otherwise: true });
+  });
+
+  it("drops a ↩ that would point down, and 그 밖에 with it", () => {
+    const d = looped("n1", "n2", "n3", "n4");
+    const once = moveStep(d, "n3", -1);
+    const twice = moveStep(once, "n3", -1); // n3 n1 n2 n4: n3 → n1 points down now
+    expect(twice.edges.some((x) => x.again)).toBe(false);
+    expect(twice.edges.some((x) => x.otherwise)).toBe(false);
+    expect(chainOf(twice.nodes, twice.edges)).toEqual(["n3", "n1", "n2", "n4"]);
+  });
+
+  it("removing a step takes its ↩ arrows (from it or back to it) along", () => {
+    const d = looped("n1", "n2", "n3", "n4");
+    const noTarget = removeStep(d, "n1");
+    expect(noTarget.edges).toEqual([e("n2", "n3"), e("n3", "n4")]);
+    const noSource = removeStep(d, "n3");
+    expect(noSource.edges.some((x) => x.again)).toBe(false);
+    const other = removeStep(d, "n2");
+    expect(other.edges).toContainEqual(back("n3", "n1"));
+  });
+
+  it("inserting a step keeps ↩", () => {
+    const out = insertStep(looped("n1", "n2", "n3"), 1, 1);
+    expect(out.edges).toContainEqual(back("n3", "n1"));
+    expect(chainOf(out.nodes, out.edges)).toHaveLength(4);
+  });
+
+  it("＋ ↩ 다시 하기 goes back to the first step free, waiting for its condition", () => {
+    const d = line("n1", "n2", "n3");
+    expect(cannotAddAgain(d, "n1")).toContain("첫 단계");
+    expect(cannotAddAgain(d, "n2")).toBeNull();
+    const added = addAgain(d, "n2");
+    expect(againOf(added, "n2")).toEqual([back("n2", "n1", "")]);
+    expect(cannotAddAgain(added, "n2")).toContain("이미");
+    expect(addAgain(added, "n2")).toBe(added);
+    // the last step can have one too (it has no arrow on)
+    const last = addAgain(d, "n3");
+    expect(againOf(last, "n3")).toEqual([back("n3", "n1", "")]);
+    const branch: WorkflowDraft = { title: "", nodes: [node("a"), node("b"), node("c")], edges: [e("a", "b"), e("a", "c")] };
+    expect(cannotAddAgain(branch, "b")).toContain("🧩");
   });
 });

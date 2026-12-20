@@ -1,10 +1,12 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Avatar, type Employee } from "@/features/staff";
 import { workflowApi } from "../api";
 import { useWorkflowDraft } from "../hooks/useWorkflowDraft";
 import { type LookPart, type RecipeDiff, currentOf, diffRecipe, revised, touchLook, touchStep } from "../model/aiDraft";
+import { SKIPPABLE_RESULT, ancestors, edgeKey, edgeProblems, mayBeSkipped, sameEdge } from "../model/branch";
+import { RESULT_FORMATS, formatOf } from "../model/exportResult";
 import { freeSpot } from "../model/geometry";
 import {
   MAX_NODES,
@@ -12,6 +14,7 @@ import {
   addNode,
   blanksOf,
   cannotConnect,
+  cannotGoBack,
   connect,
   disconnect,
   draftOf,
@@ -23,7 +26,8 @@ import {
 import { publishProblem } from "../model/publish";
 import { MAX_ABOUT, MAX_EXAMPLE, MAX_HINT, guideOf, recipeBody } from "../model/recipe";
 import { chainOf, orderOf } from "../model/steps";
-import type { Schedule, Workflow, WorkflowDraft, WorkflowRun } from "../types";
+import type { RunLook, Schedule, Workflow, WorkflowDraft, WorkflowEdge, WorkflowRun } from "../types";
+import { EdgeInspector } from "./EdgeInspector";
 import { NodeInspector } from "./NodeInspector";
 import { PublishSettings } from "./Publish";
 import { RunDialog } from "./RunDialog";
@@ -38,9 +42,9 @@ type Edits = { draft: WorkflowDraft; base: number | null };
 /** 📋 step cards (the default) or the 🧩 picture (고급: branches and joins). */
 type Mode = "list" | "picture";
 
-/** 💬 what the AI said about its last change (agent output: text only). */
-type Said = { changes: string[]; advice: string };
-const SAID_NOTHING: Said = { changes: [], advice: "" };
+/** 💬 what the AI said about its last change (agent output: text only), and the run it looked at (null: none). */
+type Said = { changes: string[]; advice: string; run: number | null };
+const SAID_NOTHING: Said = { changes: [], advice: "", run: null };
 
 /** 💬 the editor just before one 말로 고치기 (↩ goes back to it). */
 type Before = { edits: Edits | null; marks: RecipeDiff | null; said: Said };
@@ -64,6 +68,7 @@ export function WorkflowEditor({
   showSchedules = false,
   initial,
   advice = "",
+  fix,
 }: {
   officeId: number;
   /** null: a new one. */
@@ -85,10 +90,14 @@ export function WorkflowEditor({
   initial?: WorkflowDraft;
   /** The draft's advice (agent output: text only). */
   advice?: string;
+  /** 💬 결과로 고치기 (a saved recipe only): ask right away with the owner's words, looking at that finished run. */
+  fix?: { runId: number; words: string };
 }) {
   // what is on screen: the saved picture, or the owner's changes on top of it
   const [edits, setEdits] = useState<Edits | null>(null);
   const [selected, setSelected] = useState<Selection>(null);
+  // ↩ an arrow drawn back to an earlier step: on the canvas (in red) until its condition is written, then it is made
+  const [pending, setPending] = useState<{ source: string; target: string } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -104,6 +113,10 @@ export function WorkflowEditor({
   const [marks, setMarks] = useState<RecipeDiff | null>(null);
   const [said, setSaid] = useState<Said>(SAID_NOTHING);
   const [befores, setBefores] = useState<Before[]>([]);
+  // 💬 결과로 고치기: the run every ask also looks at until the owner takes it off; the words wait in the bar until the
+  // first ask is answered (they stay there if it couldn't go or failed)
+  const [look, setLook] = useState<RunLook | null>(() => (fix && workflow ? { workflowId: workflow.id, runId: fix.runId } : null));
+  const [prefill, setPrefill] = useState(fix?.words ?? "");
 
   const latest = useRef<Edits | null>(null); // the newest edits, set in event handlers (read after awaits)
   const draft = edits?.draft ?? (workflow ? draftOf(workflow) : (initial ?? emptyDraft()));
@@ -138,13 +151,15 @@ export function WorkflowEditor({
   /** 💬 고쳐 주세요: the recipe on screen as it is (saved or not) goes; the answer replaces its picture and look. */
   async function ask(words: string): Promise<boolean> {
     const before = draft;
+    setPending(null); // a ↩ still waiting for its condition is not part of what goes
     const back: Before = { edits, marks, said };
-    const answer = await talk.revise(words, currentOf(before));
+    const from = look ?? undefined;
+    const answer = await talk.revise(words, currentOf(before), from);
     if (!answer) return false;
     const after = revised(before, answer);
     put(after);
     setMarks(diffRecipe(before, after));
-    setSaid({ changes: answer.changes ?? [], advice: answer.advice ?? "" });
+    setSaid({ changes: answer.changes ?? [], advice: answer.advice ?? "", run: from?.runId ?? null });
     setBefores((list) => [...list, back]);
     return true;
   }
@@ -154,6 +169,7 @@ export function WorkflowEditor({
     const back = befores.at(-1);
     if (!back || talk.busy || busy) return; // not while saving: the save would take the old picture as new edits
     setBefores(befores.slice(0, -1));
+    setPending(null);
     latest.current = back.edits;
     setEdits(back.edits);
     setMarks(back.marks);
@@ -172,8 +188,18 @@ export function WorkflowEditor({
 
   function link(source: string, target: string) {
     const why = cannotConnect(draft, source, target);
-    if (why) return setNote(why);
-    change(connect(draft, source, target));
+    if (!why) return change(connect(draft, source, target));
+    const back = cannotGoBack(draft, source, target);
+    if (back !== null) return setNote(ancestors(draft.edges, source).has(target) ? back : why);
+    setPending({ source, target });
+    setSelected({ kind: "edge", source, target });
+    setNote("↩ 앞 단계로 돌아가는 화살표예요. 오른쪽에 언제 다시 할지 조건을 적어 주세요.");
+  }
+
+  /** Picking something else forgets a ↩ arrow still waiting for its condition. */
+  function select(s: Selection) {
+    setSelected(s);
+    if (pending && !(s?.kind === "edge" && s.source === pending.source && s.target === pending.target)) setPending(null);
   }
 
   async function act(work: () => Promise<void>) {
@@ -233,6 +259,14 @@ export function WorkflowEditor({
   }
 
   const node = selected?.kind === "node" && draft.nodes.some((n) => n.id === selected.id) ? selected.id : null;
+  const pendingEdge: WorkflowEdge | null =
+    pending && !draft.edges.some((e) => sameEdge(e, pending.source, pending.target))
+      ? { ...pending, when: "", otherwise: false, again: true }
+      : null;
+  const shown = pendingEdge ? [...draft.edges, pendingEdge] : draft.edges;
+  const arrowProblems = edgeProblems({ edges: shown });
+  const edge =
+    selected?.kind === "edge" ? (shown.find((e) => sameEdge(e, selected.source, selected.target)) ?? null) : null;
   const cannotRun = dirty ? "먼저 💾 저장해 주세요." : issues.run[0] ?? null;
 
   const talkBlocked =
@@ -246,8 +280,23 @@ export function WorkflowEditor({
             ? `먼저 고쳐 주세요: ${issues.save[0]}`
             : null;
 
+  /** 💬 결과로 고치기 asks once, as the editor opens (unless asking can't start: the words then wait in the bar). */
+  const askOnOpen = useEffectEvent(() => {
+    if (!fix || !look || talkBlocked) return;
+    ask(fix.words).then((ok) => {
+      if (ok) setPrefill("");
+    });
+  });
+  useEffect(() => {
+    // a tick later: a remount right away (React's dev double mount) clears it, so only one ask goes
+    const t = setTimeout(askOnOpen, 0);
+    return () => clearTimeout(t);
+  }, []);
+
   const nameOf = (id: number | null) => employees.find((e) => e.id === id)?.name ?? "직원 없음";
   const order = orderOf(draft.nodes, draft.edges);
+  const resultStep = draft.deliverable && draft.nodes.some((n) => n.id === draft.deliverable) ? draft.deliverable : (order.at(-1) ?? null);
+  const skippable = mayBeSkipped(draft.nodes, draft.edges, resultStep);
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
@@ -266,7 +315,10 @@ export function WorkflowEditor({
               aria-pressed={mode === m}
               title={hint}
               className={`rounded-full px-3 py-1 text-sm ${mode === m ? "bg-brand font-display text-white" : "text-ink-soft hover:bg-[#fff4ea]"}`}
-              onClick={() => setMode(m)}
+              onClick={() => {
+                setMode(m);
+                setPending(null);
+              }}
             >
               {label}
             </button>
@@ -280,6 +332,11 @@ export function WorkflowEditor({
         </div>
       )}
       <TalkBar
+        key={prefill ? "prefill" : "talk"}
+        initialWords={prefill}
+        fromRun={look?.runId ?? null}
+        onDropRun={() => setLook(null)}
+        lookedAt={said.run}
         busy={talk.busy}
         error={talk.error}
         blocked={talkBlocked}
@@ -371,10 +428,15 @@ export function WorkflowEditor({
             {note ?? cannotSave ?? `실행하려면: ${issues.run.join(" ")}`}
           </p>
         )}
+        {skippable && (
+          <p className="rounded-2xl bg-[#fff3d6] px-3 py-2 text-sm" role="note">
+            🔀 {SKIPPABLE_RESULT} 📋 레시피 카드에서 결과물 단계를 갈림길 앞이나 길이 다시 합쳐진 뒤 단계로 골라 주세요.
+          </p>
+        )}
 
         <details className="rounded-2xl bg-white px-3 py-2 shadow-sm">
           <summary className="cursor-pointer font-display text-sm">
-            📋 레시피 카드 <span className="text-xs text-ink-soft">— 한 줄 설명 · 칸 안내 · 결과물 · 📤 발행</span>
+            📋 레시피 카드 <span className="text-xs text-ink-soft">— 한 줄 설명 · 칸 안내 · 결과물 · 결과물 모양 · 📤 발행</span>
             {marks?.look.some((p) => p !== "title") && <span className="ml-2 text-xs text-[#6b4fd8]">✏️ 바뀐 칸이 있어요</span>}
           </summary>
           <div className="mt-2 grid gap-3 md:grid-cols-2">
@@ -443,6 +505,28 @@ export function WorkflowEditor({
                 );
               })
             )}
+            <label className="flex flex-col gap-1">
+              <span className="label">결과물 모양</span>
+              <select
+                className="input !py-1 text-sm"
+                value={formatOf(draft.result_format)}
+                title="실행이 끝나면 🎁 결과물 카드에 이 모양에 맞는 복사 버튼이 생겨요"
+                onChange={(e) => change({ ...draft, result_format: formatOf(e.target.value) })}
+              >
+                {RESULT_FORMATS.map((f) => (
+                  <option key={f.key} value={f.key}>
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+              <span className="text-xs text-ink-soft">
+                {formatOf(draft.result_format) === "blog"
+                  ? "📝 블로그용 복사: 제목·굵게·목록을 살려 붙여넣어요."
+                  : formatOf(draft.result_format) === "youtube"
+                    ? "📺 제목·설명·태그를 칸별로 복사해요. 결과물 단계 지시에 \"## 제목\" 같은 칸 제목으로 쓰라고 적어 두세요."
+                    : "📋 복사와 ⬇️ 파일로 저장만 있어요."}
+              </span>
+            </label>
             <PublishSettings
               draft={draft}
               blanks={blanks}
@@ -499,24 +583,27 @@ export function WorkflowEditor({
               </span>
             </div>
 
-            <div className={`grid min-h-0 flex-1 gap-3 ${node ? "lg:grid-cols-[1fr_320px]" : ""}`}>
+            <div className={`grid min-h-0 flex-1 gap-3 ${node || edge ? "lg:grid-cols-[1fr_320px]" : ""}`}>
               <div className={`min-h-[420px] min-w-0 ${talk.busy ? "pointer-events-none" : ""}`}>
                 <WorkflowCanvas
                   nodes={draft.nodes}
-                  edges={draft.edges}
+                  edges={shown}
                   employees={employees}
                   selected={selected}
-                  onSelect={setSelected}
+                  onSelect={select}
                   editable
                   onMove={(id, x, y) => change(moveNode(draft, id, x, y))}
                   onConnect={link}
-                  onDisconnect={(s, t) => change(disconnect(draft, s, t))}
+                  onDisconnect={(s, t) =>
+                    pendingEdge && sameEdge(pendingEdge, s, t) ? setPending(null) : change(disconnect(draft, s, t), { step: s })
+                  }
                   onRemove={(id) => {
                     change(removeNode(draft, id));
-                    setSelected(null);
+                    select(null);
                   }}
                   onDropEmployee={place}
                   problems={issues.nodes}
+                  edgeProblems={arrowProblems}
                 />
               </div>
               {node && (
@@ -528,7 +615,25 @@ export function WorkflowEditor({
                     employees={employees}
                     problems={issues.nodes[node] ?? []}
                     onChange={(d) => change(d, { step: node })}
-                    onDone={() => setSelected(null)}
+                    onDone={() => select(null)}
+                  />
+                </aside>
+              )}
+              {edge && (
+                <aside className="card overflow-y-auto p-4">
+                  <EdgeInspector
+                    key={edgeKey(edge)}
+                    draft={draft}
+                    edge={edge}
+                    pending={edge === pendingEdge}
+                    employees={employees}
+                    problems={arrowProblems[edgeKey(edge)] ?? []}
+                    onChange={(d) => {
+                      if (talk.busy) return; // nothing changes while 💬 works: keep the ↩ waiting too
+                      change(d, { step: edge.source });
+                      if (edge === pendingEdge) setPending(null);
+                    }}
+                    onDone={() => select(null)}
                   />
                 </aside>
               )}

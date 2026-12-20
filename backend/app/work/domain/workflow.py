@@ -1,7 +1,12 @@
 """🧩 워크플로우: a saved picture of employee nodes joined by arrows (A → B: B starts when A is done and gets A's
-result). Branches (one node, many next) and joins (many before, one node) are fine; loops are not.
+result). Branches (one node, many next) and joins (many before, one node) are fine; loops are not, except a
+↩ 다시 arrow (`again`) back to an earlier step.
 
-The order and every node's work order are the owner's own words: an agent's output never picks who runs next.
+🔀 갈림길: arrows may carry a condition in the owner's words (`when`) or be the "그 밖에" path (`otherwise`). A node
+with such an arrow is a 갈림길 node: all its arrows out are conditions (one may be 그 밖에), and when it is done the
+app picks ONE of them (`application/path_choice`). Every path is one the owner drew; the order and every node's
+work order are the owner's own words: an agent's output only picks among the drawn paths, never makes one.
+Docs: docs/specs/2026-12-21-next-steps.md
 Pure Python."""
 
 from __future__ import annotations
@@ -31,6 +36,10 @@ PUBLISH_STAGES = ("ready", "confirm", "auto")  # 📤 발행 단계: 발행 직�
 PUBLISH_KINDS = ("github_pr",)  # 📤 where a recipe's result goes (one platform at a time)
 AUTO_OFF_EDITED = "레시피의 단계·지시를 고쳐서 확인 후 올리기로 바꿨어요."
 AUTO_OFF_TARGET = "올릴 곳을 바꿔서 확인 후 올리기로 바꿨어요."
+RESULT_FORMATS = ("plain", "blog", "youtube")  # 🎁 결과물 모양: how the result card offers copying
+MAX_WHEN = 60  # 🔀 an arrow's condition, in the owner's words
+MAX_PATHS = 4  # 🔀 arrows out of one 갈림길 node
+MAX_CONDITIONS = 8  # 🔀 arrows with a condition (or 그 밖에) in one picture
 KEEP: Any = object()  # "leave it as it is" for a value where None means "none"
 
 _NODE_ID = re.compile(r"[A-Za-z0-9]{1,12}")
@@ -64,6 +73,25 @@ class Node:
 class Edge:
     source: str
     target: str
+    when: str = ""  # 🔀 the condition in the owner's words ("" on a plain arrow and on 그 밖에)
+    otherwise: bool = False  # 🔀 그 밖에: the path when no condition fits
+    again: bool = False  # ↩ 다시: back to an earlier step (always with a condition)
+
+    @classmethod
+    def of(cls, source: str, target: str, when: str = "", otherwise: bool = False, again: bool = False) -> Edge:
+        text = "" if otherwise else _line(when)
+        if len(text) > MAX_WHEN:
+            raise Invalid(f"화살표 조건은 {MAX_WHEN}자까지 적을 수 있어요.")
+        return cls(source, target, text, otherwise, again)
+
+    @property
+    def conditional(self) -> bool:
+        return bool(self.when) or self.otherwise
+
+    @property
+    def key(self) -> str:
+        """ "a>b": names the arrow in a run's ↩ counts."""
+        return f"{self.source}>{self.target}"
 
 
 @dataclass(frozen=True)
@@ -108,14 +136,54 @@ def _line(text: str) -> str:
 # ---------- the picture ----------
 
 
+def forward(edges: Iterable[Edge]) -> list[Edge]:
+    """The arrows that point on: every one but ↩ 다시 (which goes back to an earlier step)."""
+    return [e for e in edges if not e.again]
+
+
 def parents(edges: Iterable[Edge], node_id: str) -> list[str]:
-    return [e.source for e in edges if e.target == node_id]
+    """The nodes right before this one (↩ 다시 arrows are not "before")."""
+    return [e.source for e in forward(edges) if e.target == node_id]
+
+
+def after(edges: Iterable[Edge], node_id: str) -> set[str]:
+    """Every node after this one along forward arrows (not itself)."""
+    ahead = forward(edges)
+    seen: set[str] = set()
+    todo = [node_id]
+    while todo:
+        i = todo.pop()
+        for e in ahead:
+            if e.source == i and e.target not in seen:
+                seen.add(e.target)
+                todo.append(e.target)
+    return seen
+
+
+def before(edges: Iterable[Edge], node_id: str) -> set[str]:
+    """Every node before this one along forward arrows (not itself)."""
+    behind = forward(edges)
+    seen: set[str] = set()
+    todo = [node_id]
+    while todo:
+        i = todo.pop()
+        for e in behind:
+            if e.target == i and e.source not in seen:
+                seen.add(e.source)
+                todo.append(e.source)
+    return seen
+
+
+def between(edges: Iterable[Edge], again: Edge) -> set[str]:
+    """↩ the steps that run again when `again` is taken: its target, its source and every step on the way."""
+    edges = list(edges)
+    return ({again.target} | after(edges, again.target)) & ({again.source} | before(edges, again.source))
 
 
 def topological(nodes: Iterable[Node], edges: Iterable[Edge]) -> Optional[list[str]]:
-    """Node ids in an order where every arrow points forward; None if there is a loop."""
+    """Node ids in an order where every forward arrow points forward; None if there is a loop."""
     ids = [n.id for n in nodes]
-    edges = list(edges)
+    edges = forward(edges)
     before = {i: sum(1 for e in edges if e.target == i) for i in ids}
     ready = [i for i in ids if before[i] == 0]
     out: list[str] = []
@@ -136,7 +204,7 @@ def joined(nodes: Iterable[Node], edges: Iterable[Edge]) -> bool:
     if len(ids) <= 1:
         return True
     near: dict[str, set[str]] = {i: set() for i in ids}
-    for e in edges:
+    for e in forward(edges):
         near[e.source].add(e.target)
         near[e.target].add(e.source)
     seen, todo = {ids[0]}, [ids[0]]
@@ -159,10 +227,35 @@ def check_picture(nodes: tuple[Node, ...], edges: tuple[Edge, ...]) -> None:
         raise Invalid("화살표가 없는 노드를 가리켜요.")
     if any(e.source == e.target for e in edges):
         raise Invalid("노드에서 자기 자신으로 가는 화살표는 그릴 수 없어요.")
-    if len(set(edges)) != len(edges):
+    if len({(e.source, e.target) for e in edges}) != len(edges):
         raise Invalid("같은 화살표가 두 번 있어요.")
     if topological(nodes, edges) is None:
-        raise Invalid("화살표가 빙글 도는 길(고리)이 있어요. 워크플로우는 한쪽으로만 흘러야 해요.")
+        raise Invalid("화살표가 빙글 도는 길(고리)이 있어요. 되돌아가는 화살표는 조건을 단 ↩ 다시로만 그릴 수 있어요.")
+    check_conditions(edges)
+
+
+def check_conditions(edges: tuple[Edge, ...]) -> None:
+    """🔀 갈림길 rules (the picture's ids and its forward order are checked already)."""
+    if sum(1 for e in edges if e.conditional) > MAX_CONDITIONS:
+        raise Invalid(f"조건이 있는 화살표는 {MAX_CONDITIONS}개까지 그릴 수 있어요.")
+    for e in edges:
+        if e.again and (e.otherwise or not e.when):
+            raise Invalid("↩ 다시 화살표에는 조건을 적어 주세요.")
+        if e.again and e.target not in before(edges, e.source):
+            raise Invalid("↩ 다시 화살표는 앞 단계로만 그릴 수 있어요.")
+    for source in {e.source for e in edges if e.conditional}:
+        out = [e for e in edges if e.source == source]
+        if any(not e.conditional for e in out):
+            raise Invalid("갈림길 단계에서 나가는 화살표에는 모두 조건을 적거나 하나만 '그 밖에'로 해 주세요.")
+        if sum(1 for e in out if e.otherwise) > 1:
+            raise Invalid("'그 밖에' 화살표는 갈림길마다 하나만 그릴 수 있어요.")
+        if len(out) > MAX_PATHS:
+            raise Invalid(f"갈림길 하나에서 나가는 길은 {MAX_PATHS}개까지예요.")
+
+
+def is_branch(edges: Iterable[Edge], node_id: str) -> bool:
+    """🔀 a 갈림길 node: its arrows out carry conditions."""
+    return any(e.source == node_id and e.conditional for e in edges)
 
 
 def blanks_in(text: str) -> list[str]:
@@ -212,6 +305,7 @@ class Workflow:
     publish_to: Optional[PublishTarget] = None  # 📤 needed for confirm / auto
     auto_off_reason: str = ""  # 📤 why 자동으로 올리기 was turned off by the app (shown until the owner changes it)
     auto_since: Optional[datetime] = None  # 📤 when 🤖 was turned on: only runs started after it go up by themselves
+    result_format: str = "plain"  # 🎁 결과물 모양: plain / blog / youtube (how the result card offers copying)
 
     @classmethod
     def create(cls, office_id: int, title: str, nodes: Iterable[Node], edges: Iterable[Edge]) -> Workflow:
@@ -247,9 +341,14 @@ class Workflow:
         deliverable: Optional[str] = "",
         publish_stage: Optional[str] = None,
         publish_to: Any = KEEP,
+        result_format: Optional[str] = None,
     ) -> None:
         """📋 how the recipe shows itself. None (or "" for `deliverable`, KEEP for `publish_to`) leaves that part
         as it is. 🤖 auto can't be picked here: only `turn_auto_on`, after the app suggested it."""
+        if result_format is not None:
+            if result_format not in RESULT_FORMATS:
+                raise Invalid("결과물 모양은 plain, blog, youtube 중 하나예요.")
+            self.result_format = result_format
         if about is not None:
             text = _line(about)
             if len(text) > MAX_ABOUT:

@@ -1,7 +1,26 @@
 import { describe, expect, it } from "vitest";
 import type { Task } from "@/features/work";
 import type { WorkflowRun } from "../types";
-import { askingNodes, canCancel, canHandOff, finalReport, isRunning, needsOwner, newer, nodeTasks, progressOf, runPasses } from "./run";
+import type { PathChoice } from "../types";
+import {
+  askingNodes,
+  canCancel,
+  canHandOff,
+  choiceLine,
+  choicesAt,
+  finalReport,
+  isRunning,
+  needsOwner,
+  newer,
+  nodeTasks,
+  ownerPicks,
+  pathLabel,
+  progressOf,
+  roundsOf,
+  runPasses,
+  statusLook,
+  stepNames,
+} from "./run";
 
 function run(states: Record<string, WorkflowRun["states"][string]>, status: WorkflowRun["status"] = "running", version = 1): WorkflowRun {
   const node = (id: string, who: number) => ({ id, employee_id: who, prompt: id, confirm: false, x: 0, y: 0 });
@@ -97,5 +116,81 @@ describe("run", () => {
     const tasks = [t(1, "a"), t(2, "b"), t(3, null)];
     expect([...askingNodes(tasks, [{ task_id: 2 }, { task_id: 3 }, { task_id: 99 }])]).toEqual(["b"]);
     expect(askingNodes(tasks, []).size).toBe(0);
+  });
+});
+
+describe("🔀 갈림길 in a run", () => {
+  const names = new Map([
+    ["a", "하나"],
+    ["b", "토리"],
+  ]);
+  const choice = (more: Partial<PathChoice>): PathChoice => ({
+    node: "a",
+    source: "a",
+    target: "b",
+    again: false,
+    when: "",
+    otherwise: false,
+    by: "app",
+    reason: "",
+    at: "",
+    ...more,
+  });
+
+  it("counts 안 감 as over and a pick as waiting", () => {
+    const p = progressOf(run({ a: "pick", b: "passed", c: "done", d: "pending" }, "waiting"));
+    expect(p).toMatchObject({ done: 2, total: 4, waiting: 1 });
+  });
+
+  it("names steps by employee, with the number when one has more steps", () => {
+    const r = run({});
+    const same = { ...r, nodes: r.nodes.map((n) => ({ ...n, employee_id: n.id === "d" ? 1 : n.employee_id })) };
+    const nameOf = (id: number | null) => ["", "하나", "토리", "별이"][id ?? 0];
+    expect([...stepNames(same, nameOf)]).toEqual([
+      ["a", "하나(1번째)"],
+      ["b", "토리"],
+      ["c", "별이"],
+      ["d", "하나(4번째)"],
+    ]);
+  });
+
+  it("labels the paths to pick from, with ↩ rounds used", () => {
+    expect(pathLabel({ source: "a", target: "b", when: "자료가 충분하면" }, names)).toBe("'자료가 충분하면' → 토리");
+    expect(pathLabel({ source: "a", target: "b", otherwise: true }, names)).toBe("그 밖에 → 토리");
+    expect(pathLabel({ source: "a", target: "b", when: "고칠 점이 있으면", again: true }, names, 1)).toBe(
+      "↩ '고칠 점이 있으면' → 토리부터 다시 (1/2번 했어요)",
+    );
+    expect(roundsOf({ rounds: { "a>b": 1 } }, { source: "a", target: "b" })).toBe(1);
+    expect(roundsOf({}, { source: "a", target: "b" })).toBe(0);
+  });
+
+  it("writes one 🔀 line per pick (the reason is shown apart, as text)", () => {
+    expect(choiceLine(choice({ when: "고칠 점이 있으면", again: true, reason: "수치 확인" }), names)).toBe(
+      "🔀 하나 → '고칠 점이 있으면' ↩ 토리 · 앱이 골랐어요",
+    );
+    expect(choiceLine(choice({ otherwise: true, by: "owner" }), names)).toBe("🔀 하나 → 그 밖에 → 토리 · 직접 골랐어요");
+    expect(choiceLine(choice({ target: null, by: "owner" }), names)).toBe("🔀 하나 → 다시 하지 않고 넘어갔어요 · 직접 골랐어요");
+    const r = { choices: [choice({}), choice({ node: "b", source: "b" })] };
+    expect(choicesAt(r, "b")).toHaveLength(1);
+    expect(choicesAt({}, "a")).toEqual([]);
+  });
+
+  it("says a run waits for a pick, not a ✋ check", () => {
+    const paths = [{ source: "a", target: "b", when: "x", otherwise: false, again: false }];
+    const r = run({ a: "pick", b: "pending", c: "pending", d: "pending" }, "waiting");
+    expect(statusLook({ ...r, choosing: [{ node: "a", by: "owner", paths, can_go_on: false }] }).label).toBe("🙋 길 골라 주세요");
+    expect(statusLook(r).label).toBe("✋ 확인 기다림");
+    const both = run({ a: "pick", b: "waiting", c: "pending", d: "pending" }, "waiting");
+    expect(statusLook({ ...both, choosing: [{ node: "a", by: "owner", paths, can_go_on: false }] }).label).toBe("✋ 확인 기다림");
+  });
+
+  it("finds the picks waiting for the owner", () => {
+    const paths = [{ source: "a", target: "b", when: "x", otherwise: false, again: false }];
+    const choosing = [
+      { node: "a", by: "app" as const, paths, can_go_on: false },
+      { node: "c", by: "owner" as const, paths, can_go_on: true },
+    ];
+    expect(ownerPicks({ choosing }).map((c) => c.node)).toEqual(["c"]);
+    expect(ownerPicks({})).toEqual([]);
   });
 });

@@ -2,7 +2,8 @@
 
 import { useRef, useState } from "react";
 import { Avatar, type Employee } from "@/features/staff";
-import { GRID, NODE_H, NODE_W, type Point, canvasSize, curve, inPort, middle, outPort, snap } from "../model/geometry";
+import { edgeKey, isConditional, whenOf } from "../model/branch";
+import { GRID, NODE_H, NODE_W, type Point, backCurve, backMiddle, canvasSize, curve, inPort, middle, outPort, snap } from "../model/geometry";
 import type { NodeState, WorkflowEdge, WorkflowNode } from "../types";
 
 export type Selection = { kind: "node"; id: string } | { kind: "edge"; source: string; target: string } | null;
@@ -17,6 +18,9 @@ const STATE_LOOK: Record<NodeState, { label: string; cls: string }> = {
   done: { label: "✅ 끝", cls: "border-[#7cc9a0] bg-[#e8f8ef]" },
   failed: { label: "😵 실패", cls: "border-[#ee8a8a] bg-[#ffecec]" },
   skipped: { label: "⏭️ 안 함", cls: "border-line bg-white opacity-50" },
+  choosing: { label: "🤔 길 고르는 중", cls: "border-[#b9a6ff] bg-[#f3efff]" },
+  pick: { label: "🙋 길 골라 주세요", cls: "border-[#ff8fb1] bg-[#ffe6ee]" },
+  passed: { label: "➖ 안 감", cls: "border-dashed border-line bg-white opacity-50" },
 };
 
 export { STATE_LOOK };
@@ -42,6 +46,15 @@ interface Props {
   asking?: Set<string>;
   /** Per-node problems, shown as a red outline. */
   problems?: Record<string, string[]>;
+  /** 🔀 per-arrow problems ("a>b"), shown in red (a ↩ still waiting for its condition, …). */
+  edgeProblems?: Record<string, string[]>;
+}
+
+/** 🔀 the words on an arrow's bubble (null: a plain arrow has none). Text only. */
+function bubbleOf(e: WorkflowEdge): string | null {
+  if (e.again) return `↩ ${whenOf(e) || "조건을 적어 주세요"}`;
+  if (e.otherwise) return "그 밖에";
+  return isConditional(e) ? whenOf(e) : null;
 }
 
 type Drag = { id: string; from: Point; at: Point; moved: boolean };
@@ -62,6 +75,7 @@ export function WorkflowCanvas({
   states,
   asking,
   problems,
+  edgeProblems,
 }: Props) {
   const plane = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
@@ -191,6 +205,9 @@ export function WorkflowCanvas({
             <marker id="wf-arrow-on" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
               <path d="M0 0 L10 5 L0 10 z" fill="#ff8a5c" />
             </marker>
+            <marker id="wf-arrow-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+              <path d="M0 0 L10 5 L0 10 z" fill="#e25d5d" />
+            </marker>
           </defs>
           {edges.map((edge) => {
             const a = byId.get(edge.source);
@@ -198,7 +215,9 @@ export function WorkflowCanvas({
             if (!a || !b) return null;
             const on =
               selected?.kind === "edge" && selected.source === edge.source && selected.target === edge.target;
-            const d = curve(outPort(a), inPort(b));
+            const bad = (edgeProblems?.[edgeKey(edge)]?.length ?? 0) > 0;
+            const d = edge.again ? backCurve(a, b) : curve(outPort(a), inPort(b));
+            const hot = on || flowing(edge);
             return (
               <g key={`${edge.source}>${edge.target}`}>
                 <path
@@ -215,9 +234,10 @@ export function WorkflowCanvas({
                 <path
                   d={d}
                   fill="none"
-                  stroke={on || flowing(edge) ? "#ff8a5c" : "#c9b8a6"}
+                  stroke={hot ? "#ff8a5c" : bad ? "#e25d5d" : edge.again ? "#a48fe0" : "#c9b8a6"}
                   strokeWidth={on ? 3.5 : 2.5}
-                  markerEnd={on || flowing(edge) ? "url(#wf-arrow-on)" : "url(#wf-arrow)"}
+                  strokeDasharray={edge.again ? "7 5" : undefined}
+                  markerEnd={hot ? "url(#wf-arrow-on)" : bad ? "url(#wf-arrow-bad)" : "url(#wf-arrow)"}
                   className={flowing(edge) ? "wf-flow" : undefined}
                 />
               </g>
@@ -234,18 +254,61 @@ export function WorkflowCanvas({
           )}
         </svg>
 
+        {edges.map((edge) => {
+          const a = byId.get(edge.source);
+          const b = byId.get(edge.target);
+          const text = bubbleOf(edge);
+          if (!a || !b || text === null) return null;
+          const m = edge.again ? backMiddle(a, b) : middle(outPort(a), inPort(b));
+          const bad = edgeProblems?.[edgeKey(edge)];
+          const on = selected?.kind === "edge" && selected.source === edge.source && selected.target === edge.target;
+          const from = people.get(byId.get(edge.source)?.employee_id ?? -1)?.name ?? "직원 없음";
+          const to = people.get(byId.get(edge.target)?.employee_id ?? -1)?.name ?? "직원 없음";
+          return (
+            <button
+              key={`bubble ${edgeKey(edge)}`}
+              type="button"
+              aria-pressed={on}
+              aria-label={`${from}에서 ${to}(으)로 가는 ${edge.again ? "↩ 다시 " : ""}화살표: ${text}${bad ? `, 고칠 것: ${bad.join(" ")}` : ""}`}
+              title={bad?.join("\n") ?? text}
+              className={`absolute z-20 max-w-[180px] -translate-x-1/2 -translate-y-1/2 truncate rounded-full border-2 px-2 py-0.5 text-[11px] shadow-sm ${
+                bad
+                  ? "border-[#e25d5d] bg-[#ffecec] text-[#c24a4a]"
+                  : edge.again
+                    ? "border-[#c9b8ff] bg-[#f6f2ff]"
+                    : "border-line bg-white"
+              } ${on ? "ring-4 ring-[#ffc7b3]" : ""}`}
+              style={{ left: m.x, top: m.y }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => onSelect({ kind: "edge", source: edge.source, target: edge.target })}
+              onKeyDown={(e) => {
+                if (editable && (e.key === "Delete" || e.key === "Backspace")) {
+                  e.preventDefault();
+                  onDisconnect?.(edge.source, edge.target);
+                  onSelect(null);
+                }
+              }}
+            >
+              {text}
+            </button>
+          );
+        })}
+
         {editable &&
           selected?.kind === "edge" &&
           (() => {
+            const edge = edges.find((x) => x.source === selected.source && x.target === selected.target);
             const a = byId.get(selected.source);
             const b = byId.get(selected.target);
-            if (!a || !b) return null;
-            const m = middle(outPort(a), inPort(b));
+            if (!edge || !a || !b) return null;
+            const m = edge.again ? backMiddle(a, b) : middle(outPort(a), inPort(b));
+            // under the arrow's bubble when it has one
+            const top = bubbleOf(edge) === null ? m.y : m.y + 26;
             return (
               <button
                 type="button"
                 className="absolute z-20 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-line bg-white px-2 py-0.5 text-xs shadow hover:bg-[#fff1ec]"
-                style={{ left: m.x, top: m.y }}
+                style={{ left: m.x, top }}
                 onClick={() => {
                   onDisconnect?.(selected.source, selected.target);
                   onSelect(null);
@@ -308,7 +371,7 @@ export function WorkflowCanvas({
                   onLostPointerCapture={() => setLink(null)}
                 />
               )}
-              {edges.some((e) => e.target === n.id) && (
+              {edges.some((e) => e.target === n.id && !e.again) && (
                 <span className="absolute -left-[7px] top-1/2 h-3 w-3 -translate-y-1/2 rounded-full border-2 border-white bg-[#c9b8a6]" aria-hidden />
               )}
             </div>

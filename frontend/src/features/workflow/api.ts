@@ -6,6 +6,7 @@ import type {
   PublishRecord,
   RecipeNow,
   RunDetail,
+  RunLook,
   RunRating,
   Schedule,
   ScheduleDraft,
@@ -19,11 +20,12 @@ export const workflowApi = {
   /** ✨ 말로 짜기: a new recipe from one line. Aborting the signal stops the claude run on the server too. Nothing is saved. */
   draft: (officeId: number, goal: string, signal?: AbortSignal) =>
     req<AiWorkflowDraft>(`/api/offices/${officeId}/workflows/draft`, { method: "POST", body: json({ goal }), signal }),
-  /** 💬 말로 고치기: the editor's recipe changed as asked (same endpoint, same stopping). Nothing is saved. */
-  revise: (officeId: number, ask: string, current: RecipeNow, signal?: AbortSignal) =>
+  /** 💬 말로 고치기: the editor's recipe changed as asked (same endpoint, same stopping). Nothing is saved. With
+   * `from` (a finished run of that saved recipe) the AI also reads that run's results and rating (else 400). */
+  revise: (officeId: number, ask: string, current: RecipeNow, signal?: AbortSignal, from?: RunLook) =>
     req<AiWorkflowDraft>(`/api/offices/${officeId}/workflows/draft`, {
       method: "POST",
-      body: json({ ask, current }),
+      body: json(from ? { ask, current, workflow_id: from.workflowId, run_id: from.runId } : { ask, current }),
       signal,
     }),
   create: (officeId: number, draft: WorkflowDraft) =>
@@ -40,6 +42,10 @@ export const workflowApi = {
   /** ▶ 넘기기 (after the owner looked at a ✋ node's result). */
   handOff: (runId: number, nodeId: string) =>
     req<WorkflowRun>(`/api/runs/${runId}/nodes/${encodeURIComponent(nodeId)}/hand-off`, { method: "POST" }),
+  /** 🔀 직접 고르기: the path of a 갈림길 step waiting for the owner (`target` null: "다시 하지 않고 넘어가기", only when
+   * it can go on). Refused (409) when it isn't waiting for a pick, 400 for a path it can't take. */
+  pickPath: (runId: number, nodeId: string, pick: { source: string; target: string | null }) =>
+    req<WorkflowRun>(`/api/runs/${runId}/paths/${encodeURIComponent(nodeId)}`, { method: "POST", body: json(pick) }),
   /** 📋 👍 / ✏️ / 👎 on a finished run's 결과물 (null: take it back). Refused (409) unless the run is done. */
   rate: (runId: number, rating: RunRating | null) =>
     req<WorkflowRun>(`/api/runs/${runId}/rating`, { method: "PUT", body: json({ rating }) }),

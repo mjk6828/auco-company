@@ -204,3 +204,28 @@ def test_odd_recipe_looks_and_ratings_are_left_out_not_the_whole_row(db):
     assert odd.fields == {"길이": FieldHint("", "")} and broken.fields == {}
     [run] = runs.list_by_office(2, 20)
     assert run.rating is None
+
+
+def test_paths_rounds_choices_and_result_format_round_trip(db):
+    repo, runs = SqlWorkflowRepository(db), SqlRunRepository(db)
+    nodes = [Node.of("a", 1, "쓰기"), Node.of("b", 1, "검토"), Node.of("c", 1, "마무리")]
+    edges = [Edge("a", "b"), Edge.of("b", "a", "고칠 점이 있으면", again=True), Edge.of("b", "c", otherwise=True)]
+    wf = Workflow.create(1, "검토", nodes, edges)
+    wf.present(result_format="youtube")
+    got = repo.get(repo.add(wf).id)
+    assert got.edges == tuple(edges) and got.result_format == "youtube"
+    run = WorkflowRun.start(got, {}, {1})
+    for i in "ab":
+        run.begin(i)
+        run.node_done(i)
+    run.choose("b", run.edge("b", "a"), "app", "다시 해요")
+    back = runs.get(runs.add(run).id)
+    assert back.rounds == {"b>a": 1} and back.choices == run.choices and back.states == run.states
+    assert back.feedback_from("a") == "b"
+    with db.session() as s:  # an old or hand-edited row: still opens, without the unreadable parts
+        row = s.get(WorkflowRunRow, back.id)
+        row.rounds, row.choices, row.states = "nope", '[1, {"x": 2}]', '{"a": "passed", "b": "pick", "c": "pending"}'
+        s.add(row)
+        s.commit()
+    odd = runs.get(back.id)
+    assert (odd.rounds, odd.choices, odd.states["b"]) == ({}, [], NodeState.PICK)

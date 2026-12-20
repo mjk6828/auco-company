@@ -366,24 +366,36 @@ MAX_HANDOVER_TOTAL = 24000  # a review's numbered findings must reach the next s
 MIN_HANDOVER_BLOCK = 3000  # 7 nodes before a join (8 at most) still fit in the total
 
 
-def workflow_prompt(run: WorkflowRun, node_id: str, previous: list[Handover]) -> str:
+MAX_FEEDBACK = 6000  # ↩ the 갈림길 step's result that sent a step back
+FEEDBACK_LINE = "검토에서 다시 해 달라고 했어요. 아래 의견을 반영해 고쳐 주세요."
+
+
+def workflow_prompt(
+    run: WorkflowRun, node_id: str, previous: list[Handover], feedback: Optional[Handover] = None
+) -> str:
     """A node's work order: the owner's words (blanks filled in) first, then what every node before it reported.
-    A join gets one block per node before it, sharing the room (each keeps its end)."""
+    A join gets one block per node before it, sharing the room (each keeps its end). ↩ `feedback`: the step runs
+    again because a later 갈림길 step sent it back; that step's result comes last."""
     order = run.node(node_id).prompt
-    if not previous:
+    if not previous and feedback is None:
         return order
-    room = max(MIN_HANDOVER_BLOCK, MAX_HANDOVER_TOTAL // len(previous))
-    reports = []
-    for p in previous:
-        result = clip_result(p.result, room) or "(결과 없음)"
-        reports.append(block("result", result, room, kind="previous step", by=p.name))
-    who = ", ".join(f"{_inline(p.name, 40)}({_inline(p.role, 40)})" for p in previous)
-    return (
-        f"{order}\n\n"
-        f'---\n워크플로우 "{_inline(run.title, 80)}"의 한 단계예요. 앞에서 {who}이(가) 한 일:\n'
-        + "\n".join(reports)
-        + "\n같은 작업 폴더에서 일했으니 필요하면 파일을 직접 확인해요."
-    )
+    parts = [f'{order}\n\n---\n워크플로우 "{_inline(run.title, 80)}"의 한 단계예요.']
+    if previous:
+        room = max(MIN_HANDOVER_BLOCK, MAX_HANDOVER_TOTAL // len(previous))
+        reports = []
+        for p in previous:
+            result = clip_result(p.result, room) or "(결과 없음)"
+            reports.append(block("result", result, room, kind="previous step", by=p.name))
+        who = ", ".join(f"{_inline(p.name, 40)}({_inline(p.role, 40)})" for p in previous)
+        parts[0] += f" 앞에서 {who}이(가) 한 일:\n" + "\n".join(reports)
+    if feedback is not None:
+        note = clip_result(feedback.result, MAX_FEEDBACK) or "(결과 없음)"
+        parts.append(
+            f"{FEEDBACK_LINE} ({_inline(feedback.name, 40)}의 의견)\n"
+            + block("result", note, MAX_FEEDBACK, kind="feedback", by=feedback.name)
+        )
+    parts.append("같은 작업 폴더에서 일했으니 필요하면 파일을 직접 확인해요.")
+    return "\n".join(parts)
 
 
 MAX_REPORT_RESULTS = 24000  # every result together in a final report's order (workflow nodes, issue plan items)

@@ -41,7 +41,7 @@ describe("✨ AI draft as the editor's recipe", () => {
     expect(recipeOf(answer)).toEqual({
       title: "소개 글",
       nodes: [{ id: "n1", employee_id: 3, prompt: "{주제} 써 줘", confirm: true, x: 40, y: 40 }],
-      edges: [{ source: "n1", target: "n2" }],
+      edges: [{ source: "n1", target: "n2", when: "", otherwise: false, again: false }],
       about: "주제 하나로 소개 글",
       fields: { 주제: { hint: "무엇에 대해?", example: "캠핑" } },
       deliverable: "n1",
@@ -60,6 +60,14 @@ describe("✨ AI draft as the editor's recipe", () => {
     expect(after.publish_stage).toBe("confirm");
     expect(after.publish_to).toEqual({ kind: "github_pr", branch_blank: "주제" });
     expect(after.title).toBe("소개 글");
+  });
+
+  it("💬/✨ never change the 결과물 모양, even if the answer has one", () => {
+    const before: WorkflowDraft = { title: "t", nodes: [], edges: [], result_format: "blog" };
+    const sneaky = { ...answer, result_format: "youtube" } as typeof answer;
+    expect(revised(before, sneaky).result_format).toBe("blog");
+    expect("result_format" in recipeOf(sneaky)).toBe(false);
+    expect("result_format" in currentOf({ ...before, nodes: [node("n1", 1, "x")] })).toBe(false);
   });
 
   it("sends the editor's recipe without publish settings, guides only for blanks it has", () => {
@@ -148,6 +156,35 @@ describe("diffRecipe", () => {
     const noBlank = { ...before, nodes: before.nodes.map((n) => (n.id === "n1" ? { ...n, prompt: "조사" } : n)) };
     expect(diffRecipe(before, noBlank).look).toEqual(["fields"]);
     expect(diffRecipe(before, { ...before, deliverable: "n2" }).look).toEqual(["deliverable"]);
+  });
+
+  it("🔀 marks a step whose conditions or ↩ 다시 changed (not its plain arrows)", () => {
+    const loop: WorkflowDraft = {
+      ...before,
+      edges: [...before.edges, { source: "n3", target: "n1", when: "고칠 점이 있으면", again: true }],
+    };
+    expect(diffRecipe(before, loop).steps).toEqual({ n3: { kind: "changed", what: ["조건"] } });
+    const reworded = { ...loop, edges: loop.edges.map((e) => (e.again ? { ...e, when: "틀린 곳이 있으면" } : e)) };
+    expect(diffRecipe(loop, reworded).steps).toEqual({ n3: { kind: "changed", what: ["조건"] } });
+    // the same condition with spaces around, and every key spelled out, is no change
+    const spelled = {
+      ...loop,
+      edges: loop.edges.map((e) => ({ when: "", otherwise: false, again: false, ...e, ...(e.again ? { when: " 고칠 점이  있으면 " } : {}) })),
+    };
+    expect(diffRecipe(loop, spelled).steps).toEqual({});
+  });
+
+  it("💬 sends and takes every arrow key", () => {
+    const loop: WorkflowDraft = {
+      ...before,
+      edges: [{ source: "n1", target: "n2", otherwise: true }, { source: "n2", target: "n1", when: " 다시 ", again: true }],
+    };
+    expect(currentOf(loop).edges).toEqual([
+      { source: "n1", target: "n2", when: "", otherwise: true, again: false },
+      { source: "n2", target: "n1", when: "다시", otherwise: false, again: true },
+    ]);
+    const answered = { ...answer, edges: [{ source: "n2", target: "n1", when: "다시", again: true }] } as unknown as AiWorkflowDraft;
+    expect(recipeOf(answered).edges).toEqual([{ source: "n2", target: "n1", when: "다시", otherwise: false, again: true }]);
   });
 
   it("clears marks as the owner touches them", () => {

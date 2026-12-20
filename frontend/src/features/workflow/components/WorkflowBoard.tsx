@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Avatar, type Employee } from "@/features/staff";
 import { useSchedules } from "../hooks/useSchedules";
 import { lastRunOf } from "../model/recipe";
-import { RUN_STATUS, isRunning, needsOwner, progressOf } from "../model/run";
+import { isRunning, needsOwner, progressOf, statusLook } from "../model/run";
 import { schedulesOf, whenLabel } from "../model/schedule";
 import type { Workflow, WorkflowRun } from "../types";
 import { RecipeCard } from "./RecipeCard";
@@ -116,7 +116,7 @@ export function WorkflowBoard({
                 className="flex items-center gap-2 rounded-2xl bg-white px-3 py-2 text-sm shadow-sm hover:bg-[#fff4ea]"
               >
                 <span className="min-w-0 flex-1 truncate">{r.title}</span>
-                <span className={`rounded-full px-2 text-[11px] ${RUN_STATUS[r.status].cls}`}>{RUN_STATUS[r.status].label}</span>
+                <span className={`rounded-full px-2 text-[11px] ${statusLook(r).cls}`}>{statusLook(r).label}</span>
               </Link>
             ))}
           </section>

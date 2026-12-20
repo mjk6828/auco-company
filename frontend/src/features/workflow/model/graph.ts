@@ -1,4 +1,6 @@
 import type { Workflow, WorkflowDraft, WorkflowEdge, WorkflowNode } from "../types";
+import { MAX_CONDITIONS, ancestors, branchProblems, dropEdge, forward, isConditional, tidyBranch } from "./branch";
+import { formatOf } from "./exportResult";
 
 /** Limits checked again by the backend (work/domain/workflow.py). */
 export const MAX_NODES = 8;
@@ -26,6 +28,7 @@ export function draftOf(w: Workflow): WorkflowDraft {
     deliverable: w.deliverable ?? null,
     publish_stage: w.publish_stage ?? "ready",
     publish_to: w.publish_to ?? null,
+    result_format: formatOf(w.result_format),
   };
 }
 
@@ -45,11 +48,14 @@ export function addNode(d: WorkflowDraft, employeeId: number | null, x: number, 
 }
 
 export function removeNode(d: WorkflowDraft, id: string): WorkflowDraft {
+  const touched = new Set(d.edges.filter((e) => e.target === id).map((e) => e.source));
+  let edges = d.edges.filter((e) => e.source !== id && e.target !== id);
+  for (const s of touched) edges = tidyBranch(edges, s);
   return {
     ...d,
     deliverable: d.deliverable === id ? null : d.deliverable, // its id may be given to a new node later
     nodes: d.nodes.filter((n) => n.id !== id),
-    edges: d.edges.filter((e) => e.source !== id && e.target !== id),
+    edges,
   };
 }
 
@@ -61,15 +67,17 @@ export function setNode(d: WorkflowDraft, id: string, patch: Partial<Omit<Workfl
   return { ...d, nodes: d.nodes.map((n) => (n.id === id ? { ...n, ...patch } : n)) };
 }
 
+/** The nodes right before this one (↩ 다시 arrows are not "before"). */
 export function parentsOf(edges: WorkflowEdge[], id: string): string[] {
-  return edges.filter((e) => e.target === id).map((e) => e.source);
+  return forward(edges).filter((e) => e.target === id).map((e) => e.source);
 }
 
+/** The nodes this one hands on to (not its ↩ 다시 arrows). */
 export function childrenOf(edges: WorkflowEdge[], id: string): string[] {
-  return edges.filter((e) => e.source === id).map((e) => e.target);
+  return forward(edges).filter((e) => e.source === id).map((e) => e.target);
 }
 
-/** Can `from` be reached from `start` along the arrows? */
+/** Can `from` be reached from `start` along the forward arrows? */
 function reaches(edges: WorkflowEdge[], start: string, from: string): boolean {
   const seen = new Set([start]);
   const todo = [start];
@@ -92,16 +100,32 @@ export function cannotConnect(d: WorkflowDraft, source: string, target: string):
   if (!d.nodes.some((n) => n.id === source) || !d.nodes.some((n) => n.id === target)) return "없는 노드예요.";
   if (d.edges.some((e) => e.source === source && e.target === target)) return "이미 이어져 있어요.";
   if (d.edges.length >= MAX_EDGES) return `화살표는 ${MAX_EDGES}개까지예요.`;
-  if (reaches(d.edges, target, source)) return "이으면 빙글 도는 길(고리)이 생겨요.";
+  if (reaches(d.edges, target, source)) return "앞 단계로 돌아가는 화살표는 조건을 단 ↩ 다시로만 그릴 수 있어요.";
   return null;
 }
 
+/** A forward arrow (on a 갈림길 it may become 그 밖에: see `tidyBranch`). */
 export function connect(d: WorkflowDraft, source: string, target: string): WorkflowDraft {
-  return cannotConnect(d, source, target) ? d : { ...d, edges: [...d.edges, { source, target }] };
+  return cannotConnect(d, source, target) ? d : { ...d, edges: tidyBranch([...d.edges, { source, target }], source) };
+}
+
+/** Why a ↩ 다시 arrow `source → target` can't be drawn (null: it can: `target` is a step before `source`). */
+export function cannotGoBack(d: WorkflowDraft, source: string, target: string): string | null {
+  if (!ancestors(d.edges, source).has(target)) return "↩ 다시는 앞 단계로만 그릴 수 있어요.";
+  if (d.edges.some((e) => e.source === source && e.target === target)) return "이미 이어져 있어요.";
+  if (d.edges.length >= MAX_EDGES) return `화살표는 ${MAX_EDGES}개까지예요.`;
+  if (d.edges.filter(isConditional).length >= MAX_CONDITIONS) return `조건이 있는 화살표는 ${MAX_CONDITIONS}개까지예요.`;
+  return null;
+}
+
+/** ↩ 다시 back to an earlier step, waiting for its condition: saving is refused until the owner writes one. */
+export function connectBack(d: WorkflowDraft, source: string, target: string, when = ""): WorkflowDraft {
+  if (cannotGoBack(d, source, target)) return d;
+  return { ...d, edges: tidyBranch([...d.edges, { source, target, when, otherwise: false, again: true }], source) };
 }
 
 export function disconnect(d: WorkflowDraft, source: string, target: string): WorkflowDraft {
-  return { ...d, edges: d.edges.filter((e) => !(e.source === source && e.target === target)) };
+  return { ...d, edges: dropEdge(d.edges, source, target) };
 }
 
 /** Node ids that are not joined (either way along arrows) to the biggest group: they would never be reached. */
@@ -117,7 +141,7 @@ export function looseNodes(d: WorkflowDraft): Set<string> {
     while (todo.length) {
       const at = todo.pop()!;
       group.push(at);
-      for (const e of d.edges) {
+      for (const e of forward(d.edges)) {
         const other = e.source === at ? e.target : e.target === at ? e.source : null;
         if (other && !seen.has(other)) {
           seen.add(other);
@@ -164,6 +188,7 @@ export function problems(d: WorkflowDraft, memberIds: number[]): Problems {
   if (d.nodes.length === 0) save.push("＋ 단계 넣기로 첫 단계를 만들어 주세요.");
   if (blanksOf(d).length > MAX_BLANKS) save.push(`빈칸({이름})은 ${MAX_BLANKS}개까지예요.`);
   if (d.nodes.some((n) => n.prompt.length > MAX_PROMPT)) save.push(`노드의 할 일은 ${MAX_PROMPT}자까지예요.`);
+  save.push(...branchProblems(d));
   const loose = looseNodes(d);
   const nodes: Record<string, string[]> = {};
   for (const n of d.nodes) {

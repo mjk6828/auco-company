@@ -28,6 +28,7 @@ MAX_NODES = 8
 MAX_EDGES = 16
 MAX_FIELDS = 5
 MODELS = ("haiku", "sonnet", "opus")
+RESULT_FORMATS = ("plain", "blog", "youtube")
 _ID = re.compile(r"[a-z0-9-]{1,40}")
 _KEY = re.compile(r"[a-z0-9]{1,20}")
 _NOT_IN_FOLDER_NAMES = re.compile(r'[\\/:*?"<>|]')
@@ -65,6 +66,7 @@ class KitRecipe:
     deliverable: Optional[str]
     publish_to: Optional[tuple[str, str]] = None  # 📤 (kind, branch blank)
     publish_stage: str = "ready"  # ready / confirm (🤖 auto only from the app's suggestion, never from a kit)
+    result_format: str = "plain"  # 🎁 결과물 모양: plain / blog / youtube
 
 
 @dataclass(frozen=True)
@@ -179,8 +181,19 @@ def _recipe(d: Any, roles: set[str]) -> KitRecipe:
         stage = _str(publish, "stage", "confirm")
         if stage not in ("ready", "confirm"):
             raise Invalid("꾸러미의 발행 단계는 ready나 confirm이에요.")
+    result_format = _str(d, "result_format", "plain")
+    if result_format not in RESULT_FORMATS:
+        raise Invalid(f"꾸러미의 결과물 모양은 {', '.join(RESULT_FORMATS)} 중 하나예요.")
     return KitRecipe(
-        _str(d, "title"), _str(d, "about", "", 200), fields, tuple(nodes), tuple(edges), deliverable, target, stage
+        _str(d, "title"),
+        _str(d, "about", "", 200),
+        fields,
+        tuple(nodes),
+        tuple(edges),
+        deliverable,
+        target,
+        stage,
+        result_format,
     )
 
 
@@ -245,6 +258,7 @@ def kit_doc(kit: Kit) -> dict[str, Any]:
                 ],
                 "edges": [{"source": a, "target": b} for a, b in r.edges],
                 "deliverable": r.deliverable,
+                **({"result_format": r.result_format} if r.result_format != "plain" else {}),
                 **(
                     {
                         "publish": {

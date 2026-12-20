@@ -9,7 +9,7 @@ import { useSchedules } from "../hooks/useSchedules";
 import { useWorkflows } from "../hooks/useWorkflows";
 import { recipeOf } from "../model/aiDraft";
 import { lastRunOf, ratingEmoji } from "../model/recipe";
-import { RUN_STATUS } from "../model/run";
+import { statusLook } from "../model/run";
 import { schedulesOf } from "../model/schedule";
 import type { WorkflowDraft } from "../types";
 import { DraftDialog } from "./DraftDialog";
@@ -17,14 +17,19 @@ import { RecipeCard } from "./RecipeCard";
 import { RunView } from "./RunView";
 import { WorkflowEditor } from "./WorkflowEditor";
 
+/** 💬 결과로 고치기: the editor opens and asks right away with the owner's words, looking at this run (`n`: a fresh
+ * editor for each ask). */
+type Fix = { runId: number; words: string; n: number };
+
 type View =
-  | { kind: "workflow"; id: number; schedules?: boolean }
+  | { kind: "workflow"; id: number; schedules?: boolean; fix?: Fix }
   // `start`: a ✨ AI draft to begin from (each new recipe opens a fresh editor: `n`)
   | { kind: "new"; start?: WorkflowDraft; advice?: string; n?: number }
   | { kind: "run"; id: number }
   | null;
 
 let drafts = 0;
+let fixes = 0;
 
 /** Where the screen opens: `?w=<id>` a workflow (`&schedule=1` with its ⏰ window), `?run=<id>` a run. */
 function viewFrom(params: URLSearchParams): View {
@@ -108,8 +113,8 @@ export function WorkflowStudio({
                 onClick={() => go({ kind: "run", id: r.id })}
               >
                 <span className="block truncate">{r.title}</span>
-                <span className={`mt-0.5 inline-block rounded-full px-2 text-[11px] ${RUN_STATUS[r.status].cls}`}>
-                  {RUN_STATUS[r.status].label}
+                <span className={`mt-0.5 inline-block rounded-full px-2 text-[11px] ${statusLook(r).cls}`}>
+                  {statusLook(r).label}
                 </span>
                 <span className="ml-1 text-[11px] text-ink-soft">
                   #{r.id}
@@ -158,9 +163,10 @@ export function WorkflowStudio({
         )}
         {shown?.kind === "workflow" && open && (
           <WorkflowEditor
-            key={open.id}
+            key={`${open.id}-${shown.fix?.n ?? 0}`}
             officeId={officeId}
             workflow={open}
+            fix={shown.fix}
             employees={employees}
             onDirty={markDirty}
             onSaved={saved}
@@ -189,6 +195,7 @@ export function WorkflowStudio({
             onOpenWorkflow={(id) => setView({ kind: "workflow", id })}
             approvals={approvals}
             workflows={workflows}
+            onFixRecipe={(id, runId, words) => go({ kind: "workflow", id, fix: { runId, words, n: ++fixes } })}
           />
         )}
         {!shown && loaded && workflows.length === 0 && (

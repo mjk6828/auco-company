@@ -1,4 +1,5 @@
 import type { AiWorkflowDraft, RecipeNow, WorkflowDraft } from "../types";
+import { fullEdge, isConditional } from "./branch";
 import { MAX_TITLE, blanksOf } from "./graph";
 import { MAX_ABOUT, guideOf } from "./recipe";
 import { orderOf } from "./steps";
@@ -12,7 +13,7 @@ export function recipeOf(d: AiWorkflowDraft): WorkflowDraft {
   return {
     title: d.title.slice(0, MAX_TITLE),
     nodes: d.nodes.map(({ id, employee_id, prompt, confirm, x, y }) => ({ id, employee_id, prompt, confirm, x, y })),
-    edges: d.edges.map(({ source, target }) => ({ source, target })),
+    edges: d.edges.map(fullEdge),
     about: (d.about ?? "").slice(0, MAX_ABOUT),
     fields: Object.fromEntries(
       Object.entries(d.fields ?? {}).map(([k, v]) => [k, { hint: String(v.hint ?? ""), example: String(v.example ?? "") }]),
@@ -33,7 +34,7 @@ export function currentOf(d: WorkflowDraft): RecipeNow {
     title: d.title.trim(),
     about: (d.about ?? "").trim(),
     nodes: d.nodes.map(({ id, employee_id, prompt, confirm, x, y }) => ({ id, employee_id, prompt, confirm, x, y })),
-    edges: d.edges.map(({ source, target }) => ({ source, target })),
+    edges: d.edges.map(fullEdge),
     fields: Object.fromEntries(
       Object.entries(d.fields ?? {})
         .filter(([k]) => blanks.includes(k))
@@ -62,7 +63,7 @@ export function askProblem(ask: string): string | null {
 
 // ---------- 💬 what changed (the app compares; it doesn't take the AI's word) ----------
 
-export type StepPart = "담당" | "지시" | "✋";
+export type StepPart = "담당" | "지시" | "✋" | "조건";
 export type StepChange = { kind: "new" } | { kind: "changed"; what: StepPart[] };
 /** The recipe card's own boxes. */
 export type LookPart = "title" | "about" | "fields" | "deliverable";
@@ -79,6 +80,15 @@ export interface RecipeDiff {
 function resultOf(d: WorkflowDraft): string | null {
   if (d.deliverable && d.nodes.some((n) => n.id === d.deliverable)) return d.deliverable;
   return orderOf(d.nodes, d.edges).at(-1) ?? null;
+}
+
+/** 🔀 a step's conditions and ↩ 다시 arrows, comparable (plain arrows are the picture's order, not shown). */
+function pathsKey(d: WorkflowDraft, id: string): string {
+  return d.edges
+    .filter((e) => e.source === id && (isConditional(e) || e.again))
+    .map((e) => JSON.stringify(fullEdge(e)))
+    .sort()
+    .join("|");
 }
 
 function sameFields(a: WorkflowDraft, b: WorkflowDraft): boolean {
@@ -106,6 +116,7 @@ export function diffRecipe(before: WorkflowDraft, after: WorkflowDraft): RecipeD
     if (was.employee_id !== n.employee_id) what.push("담당");
     if (was.prompt.trim() !== n.prompt.trim()) what.push("지시");
     if (was.confirm !== n.confirm) what.push("✋");
+    if (pathsKey(before, n.id) !== pathsKey(after, n.id)) what.push("조건");
     if (what.length) steps[n.id] = { kind: "changed", what };
   }
   const removed = orderOf(before.nodes, before.edges)
