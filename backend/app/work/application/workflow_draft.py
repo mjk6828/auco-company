@@ -1,6 +1,7 @@
 """✨ 말로 짜기: a recipe draft for a one-line goal, with the office's own employees. 💬 말로 고치기: the recipe in the
 editor (saved or not) changed as the owner asked. Never saved: the editor shows the answer, and the owner reads,
-changes and presses 저장 (`CreateWorkflow` / `UpdateWorkflow` check it again). Publishing settings are not touched.
+changes and presses 저장 (`CreateWorkflow` / `UpdateWorkflow` check it again). Publishing settings are not touched,
+and 💬 never changes the 결과물 모양 (`result_format` null: the editor keeps its own; ✨ only suggests one).
 
 Docs: docs/specs/2026-12-19-workflow-draft.md, docs/specs/2026-12-20-talk-recipe.md
 """
@@ -64,19 +65,24 @@ class WorkflowDraftView:
     fields: dict[str, dict[str, str]]  # blank → {hint, example}
     deliverable: Optional[str]
     changes: list[str]
+    result_format: Optional[str] = None  # ✨ suggested 결과물 모양; 💬 null: keep the editor's
 
 
 def _view(d: workflow_draft.Draft) -> WorkflowDraftView:
     return WorkflowDraftView(
         title=d.title,
         nodes=[DraftNodeView(n.id, n.employee_id or 0, n.prompt, n.confirm, n.x, n.y) for n in d.nodes],
-        edges=[{"source": e.source, "target": e.target} for e in d.edges],
+        edges=[
+            {"source": e.source, "target": e.target, "when": e.when, "otherwise": e.otherwise, "again": e.again}
+            for e in d.edges
+        ],
         blanks=d.blanks,
         advice=d.advice,
         about=d.about,
         fields={k: {"hint": g.hint, "example": g.example} for k, g in d.fields.items()},
         deliverable=d.deliverable,
         changes=d.changes,
+        result_format=d.result_format,
     )
 
 

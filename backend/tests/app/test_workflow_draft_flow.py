@@ -43,7 +43,7 @@ def test_a_draft_uses_the_team_and_is_not_saved(api: Api, runner: FakeRunner):
         ("n1", people[0]["id"], False),
         ("n2", people[1]["id"], True),
     ]
-    assert d["edges"] == [{"source": "n1", "target": "n2"}]
+    assert d["edges"] == [{"source": "n1", "target": "n2", "when": "", "otherwise": False, "again": False}]
     assert d["advice"].startswith("디자이너")
     assert api.call("GET", f"/api/offices/{office['id']}/workflows") == []  # nothing saved
 

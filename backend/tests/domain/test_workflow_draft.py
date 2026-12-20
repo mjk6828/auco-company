@@ -349,3 +349,90 @@ def test_change_lines_never_show_step_keys():
     wf = recipe()
     raw = full([("n1", 1, "{주제} 초안을 써 줘", False)], changes=["검토 단계(n3)를 뺐어요", "새 단계(new1) 없음"])
     assert wd.read(raw, TEAM, wf).changes == ["검토 단계를 뺐어요", "새 단계 없음"]
+
+
+# ---------- 🔀 갈림길 and 결과물 모양 in drafts ----------
+
+
+def cond(a, b, when="", otherwise=False, again=False):
+    return {"from": a, "to": b, "when": when, "otherwise": otherwise, "again": again}
+
+
+def with_edges(nodes, edges, **extra):
+    d = json.loads(full(nodes, (), **extra))
+    d["edges"] = edges
+    return json.dumps(d, ensure_ascii=False)
+
+
+STEPS = [("w", 1, "써 줘", False), ("r", 2, "검토해 줘", False), ("p", 3, "올려 줘", False)]
+
+
+def test_a_review_loop_is_kept_and_a_plain_way_on_becomes_otherwise():
+    raw = with_edges(
+        STEPS,
+        [cond("w", "r"), cond("r", "w", "고칠 점이 있으면", again=True), cond("r", "p")],
+        result_format="blog",
+    )
+    d = wd.read(raw, TEAM)
+    assert d.edges == (
+        Edge("n1", "n2"),
+        Edge("n2", "n3", otherwise=True),  # its only plain arrow out: the 그 밖에 path
+        Edge("n2", "n1", "고칠 점이 있으면", again=True),
+    )
+    assert d.result_format == "blog"
+    assert [n.x for n in d.nodes] == [40, 300, 560]  # laid out by the forward arrows only
+
+
+def test_bad_conditions_are_left_out_but_the_picture_stays():
+    raw = with_edges(
+        STEPS,
+        [
+            cond("w", "r"),
+            cond("w", "p"),
+            cond("r", "p"),
+            cond("r", "w", "", again=True),  # ↩ with no condition
+            cond("p", "r", "다시"),  # a loop that isn't ↩
+            cond("w", "p", "가끔"),  # w → p is drawn already
+        ],
+        result_format="pdf",
+    )
+    d = wd.read(raw, TEAM)
+    assert d.edges == (Edge("n1", "n2"), Edge("n1", "n3"), Edge("n2", "n3")) and d.result_format == "plain"
+
+
+def test_a_condition_next_to_one_plain_arrow_makes_it_the_otherwise_path():
+    d = wd.read(with_edges(STEPS, [cond("w", "r"), cond("w", "p", "짧으면")]), TEAM)
+    assert d.edges == (Edge("n1", "n2", otherwise=True), Edge("n1", "n3", "짧으면"))
+
+
+def test_a_broken_plain_picture_still_fails():
+    with pytest.raises(Unavailable):
+        wd.read(with_edges(STEPS, [cond("w", "r"), cond("r", "w")]), TEAM)
+
+
+def test_revise_shows_conditions_keeps_the_owners_words_and_never_the_format():
+    wf = Workflow.create(
+        1,
+        "검토",
+        [Node.of("n1", 1, "써 줘"), Node.of("n2", 2, "검토해 줘")],
+        [Edge("n1", "n2"), Edge.of("n2", "n1", "고칠 점이 <있으면>", again=True)],
+    )
+    wf.present(result_format="youtube")
+    text = wd.recipe_text(wf)
+    assert "n1 → n2, n2 → n1 [again, when: 고칠 점이 <있으면>]" in text
+    raw = with_edges(
+        [("n1", 1, "써 줘", False), ("n2", 2, "검토해 줘", False)],
+        [cond("n1", "n2"), cond("n2", "n1", "고칠 점이 ‹있으면›", again=True)],
+        result_format="plain",
+    )
+    d = wd.read(raw, TEAM, wf)
+    assert d.edges == wf.edges and d.result_format is None  # the editor keeps 유튜브
+    assert {n.id: (n.x, n.y) for n in d.nodes} == {n.id: (n.x, n.y) for n in wf.nodes}  # same shape: kept
+
+
+def test_the_schema_asks_for_conditions_and_a_format():
+    schema = json.loads(wd.SCHEMA)
+    edge = schema["properties"]["edges"]["items"]
+    assert set(edge["required"]) == {"from", "to", "when", "otherwise", "again"}
+    assert schema["properties"]["result_format"]["enum"] == ["plain", "blog", "youtube"]
+    assert "again" in wd.SYSTEM and "otherwise" in wd.SYSTEM

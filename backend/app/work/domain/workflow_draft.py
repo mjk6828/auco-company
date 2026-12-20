@@ -30,12 +30,15 @@ from .workflow import (
     MAX_NODES,
     MAX_PROMPT,
     MAX_TITLE,
+    MAX_WHEN,
+    RESULT_FORMATS,
     Edge,
     FieldHint,
     Node,
     Workflow,
     blanks_in,
     check_picture,
+    forward,
     topological,
 )
 
@@ -83,6 +86,18 @@ SYSTEM = (
     "- advice: empty, or 1-2 short Korean sentences when no listed employee really fits a step (e.g. that a "
     "reviewer would help). Never suggest anything else.\n"
     "- Never write about publishing settings (where results are posted): the owner sets those apart.\n"
+    "- An arrow may carry a condition ('when', a short Korean phrase like '고칠 점이 있으면'): then the app reads the "
+    "step's result and takes only the ONE arrow whose condition fits. All arrows out of such a step need a "
+    "condition, except at most one 'otherwise' arrow (taken when none fits). Keep when empty and otherwise/again "
+    "false on a plain arrow. Prefer a straight line with no conditions; use a condition only when the goal says "
+    "what to do in which case.\n"
+    "- again: an arrow with a condition that goes BACK to an earlier step, to redo the work from there (at most "
+    "twice per run). Use it for 'if the review finds problems, redo from the writer': review -> writer with when "
+    "'고칠 점이 있으면' and again true, plus review -> next step with otherwise true (or nothing more if the "
+    "review is the last step).\n"
+    "- result_format: 'blog' when the final result is a blog post, 'youtube' when it is a YouTube upload (title, "
+    "description, tags, thumbnail text, script), else 'plain'. With 'youtube', the final step's prompt asks for the "
+    "sections under the headings '## 제목', '## 설명', '## 태그', '## 썸네일 문구', '## 대본'.\n"
     "When a <recipe> block is given, the owner wants THAT recipe changed as the <ask> block says:\n"
     "- Change only what was asked. Keep every other step, its employee, its prompt word for word, its confirm, "
     "the arrows, the blanks and the title as they are.\n"
@@ -126,8 +141,14 @@ SCHEMA = json.dumps(
                 "maxItems": MAX_EDGES,
                 "items": {
                     "type": "object",
-                    "properties": {"from": {"type": "string"}, "to": {"type": "string"}},
-                    "required": ["from", "to"],
+                    "properties": {
+                        "from": {"type": "string"},
+                        "to": {"type": "string"},
+                        "when": {"type": "string", "maxLength": MAX_WHEN * 2},
+                        "otherwise": {"type": "boolean"},
+                        "again": {"type": "boolean"},
+                    },
+                    "required": ["from", "to", "when", "otherwise", "again"],
                     "additionalProperties": False,
                 },
             },
@@ -147,6 +168,7 @@ SCHEMA = json.dumps(
                 },
             },
             "deliverable": {"type": "string", "maxLength": 12},
+            "result_format": {"type": "string", "enum": list(RESULT_FORMATS)},
             "advice": {"type": "string", "maxLength": MAX_ADVICE},
             "changes": {
                 "type": "array",
@@ -154,7 +176,17 @@ SCHEMA = json.dumps(
                 "items": {"type": "string", "maxLength": MAX_CHANGE * 2},
             },
         },
-        "required": ["title", "about", "nodes", "edges", "fields", "deliverable", "advice", "changes"],
+        "required": [
+            "title",
+            "about",
+            "nodes",
+            "edges",
+            "fields",
+            "deliverable",
+            "result_format",
+            "advice",
+            "changes",
+        ],
         "additionalProperties": False,
     }
 )
@@ -211,11 +243,20 @@ def recipe_text(wf: Workflow) -> str:
         n = by_id[nid]
         who = "none (not picked yet)" if n.employee_id is None else str(n.employee_id)
         lines.append(f"- id: {n.id}\n  employee_id: {who}\n  confirm: {str(n.confirm).lower()}\n  prompt: {n.prompt}")
-    lines.append("arrows: " + (", ".join(f"{e.source} → {e.target}" for e in wf.edges) or "-"))
+    lines.append("arrows: " + (", ".join(_arrow(e) for e in wf.edges) or "-"))
     for name, g in wf.fields.items():
         lines.append(f"blank {{{name}}}: hint: {g.hint or '-'} / example: {g.example or '-'}")
     lines.append(f"deliverable: {wf.result_node()}")
     return "\n".join(lines)
+
+
+def _arrow(e: Edge) -> str:
+    """One arrow of the <recipe> block, with its 🔀 condition so 💬 keeps it."""
+    if e.again:
+        return f"{e.source} → {e.target} [again, when: {e.when}]"
+    if e.otherwise:
+        return f"{e.source} → {e.target} [otherwise]"
+    return f"{e.source} → {e.target}" + (f" [when: {e.when}]" if e.when else "")
 
 
 MAX_RECIPE_SHOWN = MAX_NODES * (MAX_PROMPT + 120) + 2000
@@ -272,6 +313,7 @@ class Draft:
     fields: dict[str, FieldHint] = field(default_factory=dict)  # only blanks it has
     deliverable: str | None = None  # a node id; None: the last node
     changes: list[str] = field(default_factory=list)  # 💬 what was changed (shown as text only)
+    result_format: str | None = None  # ✨ suggested 결과물 모양; 💬 None: the editor keeps its own
 
 
 def _text(value: Any, limit: int, required: bool = True) -> str:
@@ -381,10 +423,17 @@ def read(raw: str, members: Sequence[Member], current: Workflow | None = None) -
     if not kept:
         raise Unavailable(FAILED)
 
-    nexts: dict[str, list[str]] = {k: [] for k in seen}
+    nexts: dict[str, list[str]] = {k: [] for k in seen}  # plain arrows
+    conditions: list[tuple[str, str, str, bool, bool]] = []  # 🔀 (from, to, when, otherwise, again)
     for e in answer.get("edges") if isinstance(answer.get("edges"), list) else []:
         if isinstance(e, dict) and isinstance(a := e.get("from"), str) and isinstance(b := e.get("to"), str):
-            if a in nexts and b in nexts and a != b and b not in nexts[a]:
+            if a not in nexts or b not in nexts or a == b:
+                continue
+            when = " ".join(_text(e.get("when"), MAX_WHEN * 2, required=False).split())[:MAX_WHEN].strip()
+            otherwise, again = e.get("otherwise") is True, e.get("again") is True
+            if when or otherwise or again:
+                conditions.append((a, b, when, otherwise, again))
+            elif b not in nexts[a]:
                 nexts[a].append(b)
 
     def reach(start: str) -> list[str]:
@@ -406,35 +455,40 @@ def read(raw: str, members: Sequence[Member], current: Workflow | None = None) -
     arrows = [(a, b) for a in kept for b in reach(a)][:MAX_EDGES]
 
     keys = list(kept)
-    depth = _depths(keys, arrows)
-    if depth is None:
+    if _depths(keys, arrows) is None:
         raise Unavailable(FAILED)
     ids = _new_ids(keys, current)
-    edges = tuple(Edge(ids[a], ids[b]) for a, b in arrows)
-    # 💬 the same steps and arrows: keep where the owner put them on the 🧩 picture; else lay it out again
-    where = {n.id: (n.x, n.y) for n in current.nodes} if current else {}
-    same_shape = current is not None and set(ids.values()) == set(where) and set(edges) == set(current.edges)
-    rows: dict[int, int] = {}
-    nodes: list[Node] = []
+    nodes = []
     for k in keys:
-        col = depth[k]
-        row = rows.get(col, 0)
-        rows[col] = row + 1
         who, order, confirm = kept[k]
         if ids[k] in before:
             order = _echo(before[ids[k]].prompt, order)
-        x, y = where[ids[k]] if same_shape else (LEFT + col * COLUMN, TOP + row * ROW)
-        nodes.append(Node.of(ids[k], who, order, confirm, x, y))
+        nodes.append(Node.of(ids[k], who, order, confirm))
+    edges = _with_conditions(
+        tuple(nodes),
+        [Edge(ids[a], ids[b]) for a, b in arrows],
+        [(ids[a], ids[b], w, o, g) for a, b, w, o, g in conditions if a in kept and b in kept],
+        current,
+    )
+    # 💬 the same steps and arrows: keep where the owner put them on the 🧩 picture; else lay it out again
+    where = {n.id: (n.x, n.y) for n in current.nodes} if current else {}
+    same_shape = current is not None and set(ids.values()) == set(where) and set(edges) == set(current.edges)
+    depth = _depths([n.id for n in nodes], [(e.source, e.target) for e in forward(edges)]) or {}
+    rows: dict[int, int] = {}
+    placed: list[Node] = []
+    for node in nodes:
+        col = depth.get(node.id, 0)
+        row = rows.get(col, 0)
+        rows[col] = row + 1
+        x, y = where[node.id] if same_shape else (LEFT + col * COLUMN, TOP + row * ROW)
+        placed.append(Node.of(node.id, node.employee_id, node.prompt, node.confirm, x, y))
+    nodes = placed
 
     blanks: list[str] = []
     for n in nodes:
         blanks += [b for b in blanks_in(n.prompt) if b not in blanks]
     if len(blanks) > MAX_BLANKS:
         raise Unavailable(FAILED)
-    try:
-        check_picture(tuple(nodes), edges)
-    except Invalid:
-        raise Unavailable(FAILED) from None
     title = " ".join(_text(answer.get("title"), MAX_TITLE * 2, required=False).split())[:MAX_TITLE].strip()
     about = " ".join(_text(answer.get("about"), MAX_ABOUT * 2, required=False).split())[:MAX_ABOUT].strip()
     chosen = answer.get("deliverable")
@@ -453,4 +507,48 @@ def read(raw: str, members: Sequence[Member], current: Workflow | None = None) -
         fields=_fields(answer, blanks, current),
         deliverable=deliverable,
         changes=_lines(answer.get("changes"), MAX_CHANGES, MAX_CHANGE) if current else [],
+        result_format=None if current is not None else _format(answer.get("result_format")),
     )
+
+
+def _format(value: Any) -> str:
+    return value if isinstance(value, str) and value in RESULT_FORMATS else "plain"
+
+
+def _with_conditions(
+    nodes: tuple[Node, ...],
+    plain: list[Edge],
+    conditions: list[tuple[str, str, str, bool, bool]],
+    current: Workflow | None,
+) -> tuple[Edge, ...]:
+    """The plain arrows (they must make a good picture, else the draft fails), then each 🔀 arrow that keeps the
+    picture good (one that breaks a rule is left out). A step with ↩ / conditions and one plain arrow out: that
+    arrow is its 그 밖에 path. 💬 a condition given back as the editor had it keeps the owner's words."""
+    try:
+        check_picture(nodes, tuple(plain))
+    except Invalid:
+        raise Unavailable(FAILED) from None
+    old = {(e.source, e.target): e.when for e in current.edges} if current else {}
+    pairs = {(e.source, e.target) for e in plain}
+    edges = list(plain)
+    sources = {a for a, b, *_ in conditions if (a, b) not in pairs}
+    for src in sources:
+        out = [i for i, e in enumerate(edges) if e.source == src]
+        has_otherwise = any(a == src and o for a, _, _, o, _ in conditions)
+        if len(out) == 1 and not has_otherwise:
+            edges[out[0]] = Edge(src, edges[out[0]].target, otherwise=True)
+    for a, b, when, otherwise, again in conditions:
+        if (a, b) in pairs or len(edges) >= MAX_EDGES:
+            continue
+        try:
+            edge = Edge.of(a, b, _echo(old.get((a, b), ""), when), otherwise and not again, again)
+            check_picture(nodes, (*edges, edge))
+        except Invalid:
+            continue
+        edges.append(edge)
+        pairs.add((a, b))
+    # a lone 그 밖에 (its conditions were all left out) is just a plain arrow again
+    for i, e in enumerate(edges):
+        if e.otherwise and not any(x.source == e.source and x.when for x in edges):
+            edges[i] = Edge(e.source, e.target)
+    return tuple(edges)
