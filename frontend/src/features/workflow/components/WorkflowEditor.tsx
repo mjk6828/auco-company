@@ -3,6 +3,8 @@
 import { useRef, useState } from "react";
 import { Avatar, type Employee } from "@/features/staff";
 import { workflowApi } from "../api";
+import { useWorkflowDraft } from "../hooks/useWorkflowDraft";
+import { type LookPart, type RecipeDiff, currentOf, diffRecipe, revised, touchLook, touchStep } from "../model/aiDraft";
 import { freeSpot } from "../model/geometry";
 import {
   MAX_NODES,
@@ -19,18 +21,34 @@ import {
   removeNode,
 } from "../model/graph";
 import { publishProblem } from "../model/publish";
-import { MAX_ABOUT, MAX_EXAMPLE, MAX_HINT, guideOf, nodeOrder, recipeBody } from "../model/recipe";
+import { MAX_ABOUT, MAX_EXAMPLE, MAX_HINT, guideOf, recipeBody } from "../model/recipe";
+import { chainOf, orderOf } from "../model/steps";
 import type { Schedule, Workflow, WorkflowDraft, WorkflowRun } from "../types";
 import { NodeInspector } from "./NodeInspector";
 import { PublishSettings } from "./Publish";
 import { RunDialog } from "./RunDialog";
 import { ScheduleDialog } from "./ScheduleDialog";
+import { StepList } from "./StepList";
+import { TalkBar } from "./TalkBar";
 import { EMPLOYEE_DRAG, type Selection, WorkflowCanvas } from "./WorkflowCanvas";
 
 /** Unsaved changes, and the version they were made on (null: a new workflow). */
 type Edits = { draft: WorkflowDraft; base: number | null };
 
-/** Draw one workflow: employees in, arrows between, 💾 save, ▶ run, 🗑️ delete. */
+/** 📋 step cards (the default) or the 🧩 picture (고급: branches and joins). */
+type Mode = "list" | "picture";
+
+/** 💬 what the AI said about its last change (agent output: text only). */
+type Said = { changes: string[]; advice: string };
+const SAID_NOTHING: Said = { changes: [], advice: "" };
+
+/** 💬 the editor just before one 말로 고치기 (↩ goes back to it). */
+type Before = { edits: Edits | null; marks: RecipeDiff | null; said: Said };
+
+/** Which mark the owner's own change clears. */
+type Touch = { step: string } | { look: LookPart };
+
+/** Edit one recipe: 📋 step cards or the 🧩 picture, the recipe card's look, 💾 save, ▶ run, 🗑️ delete. */
 export function WorkflowEditor({
   officeId,
   workflow,
@@ -76,7 +94,16 @@ export function WorkflowEditor({
   const [deleting, setDeleting] = useState(false);
   const [running, setRunning] = useState(false);
   const [scheduling, setScheduling] = useState(showSchedules && workflow !== null);
+  // new recipes and ✨ drafts open as a list; a saved one too unless it has branches
+  const [mode, setMode] = useState<Mode>(() =>
+    workflow === null || chainOf(workflow.nodes, workflow.edges) !== null ? "list" : "picture",
+  );
   const sending = useRef(false);
+  // 💬 말로 고치기: while it works the editor is locked; after, the app's marks and the ↩ stack (gone on 💾 저장)
+  const talk = useWorkflowDraft(officeId);
+  const [marks, setMarks] = useState<RecipeDiff | null>(null);
+  const [said, setSaid] = useState<Said>(SAID_NOTHING);
+  const [befores, setBefores] = useState<Before[]>([]);
 
   const latest = useRef<Edits | null>(null); // the newest edits, set in event handlers (read after awaits)
   const draft = edits?.draft ?? (workflow ? draftOf(workflow) : (initial ?? emptyDraft()));
@@ -87,12 +114,52 @@ export function WorkflowEditor({
   const blanks = blanksOf(draft);
   const cannotSave = issues.save[0] ?? publishProblem(draft) ?? undefined;
 
-  function change(next: WorkflowDraft) {
+  function put(next: WorkflowDraft) {
     const e = { draft: next, base: edits?.base ?? workflow?.version ?? null };
     latest.current = e;
     setEdits(e);
     setNote(null);
     onDirty?.(true);
+  }
+
+  /** The owner's own change (ignored while 💬 works): the mark on what they touched goes. */
+  function change(next: WorkflowDraft, touched?: Touch) {
+    if (talk.busy) return;
+    put(next);
+    if (marks && touched) setMarks("step" in touched ? touchStep(marks, touched.step) : touchLook(marks, touched.look));
+  }
+
+  function forgetTalk() {
+    setMarks(null);
+    setSaid(SAID_NOTHING);
+    setBefores([]);
+  }
+
+  /** 💬 고쳐 주세요: the recipe on screen as it is (saved or not) goes; the answer replaces its picture and look. */
+  async function ask(words: string): Promise<boolean> {
+    const before = draft;
+    const back: Before = { edits, marks, said };
+    const answer = await talk.revise(words, currentOf(before));
+    if (!answer) return false;
+    const after = revised(before, answer);
+    put(after);
+    setMarks(diffRecipe(before, after));
+    setSaid({ changes: answer.changes ?? [], advice: answer.advice ?? "" });
+    setBefores((list) => [...list, back]);
+    return true;
+  }
+
+  /** ↩ 고치기 전으로: one 💬 change back per press. */
+  function undo() {
+    const back = befores.at(-1);
+    if (!back || talk.busy || busy) return; // not while saving: the save would take the old picture as new edits
+    setBefores(befores.slice(0, -1));
+    latest.current = back.edits;
+    setEdits(back.edits);
+    setMarks(back.marks);
+    setSaid(back.said);
+    setNote(null);
+    onDirty?.(back.edits !== null || (workflow === null && initial !== undefined));
   }
 
   function place(employeeId: number, x?: number, y?: number) {
@@ -136,6 +203,7 @@ export function WorkflowEditor({
       latest.current = kept && latest.current ? { ...latest.current, base: saved.version } : null;
       setEdits(latest.current);
       onDirty?.(kept);
+      forgetTalk();
       onSaved(saved);
       setNote("💾 저장했어요.");
     });
@@ -167,240 +235,308 @@ export function WorkflowEditor({
   const node = selected?.kind === "node" && draft.nodes.some((n) => n.id === selected.id) ? selected.id : null;
   const cannotRun = dirty ? "먼저 💾 저장해 주세요." : issues.run[0] ?? null;
 
+  const talkBlocked =
+    employees.length === 0
+      ? "먼저 직원을 채용해 주세요."
+      : draft.nodes.length === 0
+        ? "단계를 하나 넣거나 ＋ 새 레시피에서 ✨ 말로 짜면, 그다음부터 말로 고칠 수 있어요."
+        : busy
+          ? "잠깐만요, 하던 일이 끝나면 고칠 수 있어요."
+          : issues.save[0]
+            ? `먼저 고쳐 주세요: ${issues.save[0]}`
+            : null;
+
   const nameOf = (id: number | null) => employees.find((e) => e.id === id)?.name ?? "직원 없음";
-  const order = nodeOrder(draft.nodes, draft.edges);
+  const order = orderOf(draft.nodes, draft.edges);
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
-      <p className="font-display text-sm text-ink-soft">🛠 고급: 워크플로우 편집</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="font-display text-sm text-ink-soft">📋 레시피 고치기</p>
+        <div className="ml-auto flex gap-1 rounded-full bg-white p-1 shadow-sm" role="group" aria-label="보기">
+          {(
+            [
+              ["list", "📋 목록", "단계를 위에서 아래로 놓고 고쳐요"],
+              ["picture", "🧩 그림(고급)", "갈래·합치기를 화살표로 그려요"],
+            ] as const
+          ).map(([m, label, hint]) => (
+            <button
+              key={m}
+              type="button"
+              aria-pressed={mode === m}
+              title={hint}
+              className={`rounded-full px-3 py-1 text-sm ${mode === m ? "bg-brand font-display text-white" : "text-ink-soft hover:bg-[#fff4ea]"}`}
+              onClick={() => setMode(m)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
       {initial && workflow === null && (
         <div className="rounded-2xl border-2 border-dashed border-[#c9b8ff] bg-[#f6f2ff] px-3 py-2 text-sm" role="note">
-          <p>✨ AI 초안이에요. 노드마다 지시를 읽어 보고 고친 뒤 💾 저장해 주세요. 저장하기 전에는 아무것도 실행되지 않아요.</p>
+          <p>✨ AI 초안이에요. 단계를 읽어 보고 고친 뒤 💾 저장해 주세요. 저장하기 전에는 아무것도 실행되지 않아요.</p>
           {advice && <p className="mt-1 text-ink-soft">💡 {advice}</p>}
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        <input
-          className="input min-w-[220px] flex-1 font-display text-lg"
-          placeholder="레시피 이름 (예: 주간 보고서 만들기)"
-          aria-label="레시피 이름"
-          maxLength={MAX_TITLE}
-          value={draft.title}
-          onChange={(e) => change({ ...draft, title: e.target.value })}
-        />
-        <button
-          type="button"
-          className="btn btn-ghost"
-          disabled={busy || !dirty || cannotSave !== undefined}
-          title={cannotSave}
-          onClick={save}
-        >
-          💾 저장
-        </button>
-        {workflow && (
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={busy || cannotRun !== null}
-            title={cannotRun ?? (blanks.length ? `칸 ${blanks.join(", ")}을(를) 채우고 돌려요` : "지금 돌려요")}
-            onClick={() => (blanks.length ? setRunning(true) : act(() => start({})))}
-          >
-            ▶ 돌리기
-          </button>
-        )}
-        {workflow && (
+      <TalkBar
+        busy={talk.busy}
+        error={talk.error}
+        blocked={talkBlocked}
+        onAsk={ask}
+        onStop={talk.stop}
+        changes={said.changes}
+        advice={said.advice}
+        undoable={busy ? 0 : befores.length}
+        onUndo={undo}
+      />
+      <fieldset disabled={talk.busy} className={`flex min-h-0 min-w-0 flex-1 flex-col gap-3 ${talk.busy ? "opacity-60" : ""}`}>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            className="input min-w-[220px] flex-1 font-display text-lg"
+            placeholder="레시피 이름 (예: 주간 보고서 만들기)"
+            aria-label="레시피 이름"
+            maxLength={MAX_TITLE}
+            value={draft.title}
+            onChange={(e) => change({ ...draft, title: e.target.value }, { look: "title" })}
+          />
+          {marks?.look.includes("title") && <Changed />}
           <button
             type="button"
             className="btn btn-ghost"
-            title="정한 요일·시각에 자동으로 실행해요"
-            onClick={() => setScheduling(true)}
+            disabled={busy || !dirty || cannotSave !== undefined}
+            title={cannotSave}
+            onClick={save}
           >
-            ⏰ 예약{schedules.length > 0 && ` ${schedules.filter((s) => s.enabled).length}/${schedules.length}`}
+            💾 저장
           </button>
-        )}
-        {workflow &&
-          (deleting ? (
-            <span className="flex items-center gap-1 text-sm">
-              정말 지울까요?
-              <button type="button" className="btn btn-danger !py-1" disabled={busy} onClick={remove}>
-                지우기
-              </button>
-              <button type="button" className="btn btn-ghost !py-1" onClick={() => setDeleting(false)}>
-                아니요
-              </button>
-            </span>
-          ) : (
-            <button type="button" className="btn btn-ghost" onClick={() => setDeleting(true)} title="실행 기록은 남아요">
-              🗑️
-            </button>
-          ))}
-      </div>
-
-      {stale && (
-        <p className="rounded-2xl bg-[#fff3d6] px-3 py-2 text-sm">
-          다른 곳에서 이 레시피가 바뀌었어요. 저장하면 거절돼요.{" "}
-          <button
-            type="button"
-            className="underline"
-            onClick={() => {
-              latest.current = null;
-              setEdits(null);
-              onDirty?.(false);
-            }}
-          >
-            바뀐 것으로 다시 불러오기
-          </button>
-        </p>
-      )}
-      {(note || cannotSave || (!dirty && issues.run.length > 0)) && (
-        <p className="text-sm text-ink-soft" role="status">
-          {note ?? cannotSave ?? `실행하려면: ${issues.run.join(" ")}`}
-        </p>
-      )}
-
-      <details className="rounded-2xl bg-white px-3 py-2 shadow-sm">
-        <summary className="cursor-pointer font-display text-sm">
-          📋 레시피 카드 <span className="text-xs text-ink-soft">— 한 줄 설명 · 칸 안내 · 결과물 · 📤 발행</span>
-        </summary>
-        <div className="mt-2 grid gap-3 md:grid-cols-2">
-          <label className="flex flex-col gap-1">
-            <span className="label">한 줄 설명</span>
-            <input
-              className="input !py-1 text-sm"
-              maxLength={MAX_ABOUT}
-              placeholder="예: 주제 하나로 영상 기획부터 대본까지"
-              value={draft.about ?? ""}
-              onChange={(e) => change({ ...draft, about: e.target.value })}
-            />
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className="label">결과물로 보여 줄 단계</span>
-            <select
-              className="input !py-1 text-sm"
-              value={draft.deliverable && draft.nodes.some((n) => n.id === draft.deliverable) ? draft.deliverable : ""}
-              onChange={(e) => change({ ...draft, deliverable: e.target.value || null })}
-            >
-              <option value="">마지막 단계</option>
-              {order.map((id, i) => {
-                const n = draft.nodes.find((x) => x.id === id)!;
-                return (
-                  <option key={id} value={id}>
-                    {i + 1}. {nameOf(n.employee_id)} — {n.prompt.slice(0, 24) || "(할 일 없음)"}
-                  </option>
-                );
-              })}
-            </select>
-          </label>
-          {blanks.length === 0 ? (
-            <p className="text-xs text-ink-soft md:col-span-2">
-              지시에 <code className="rounded bg-cream px-1">{"{주제}"}</code>처럼 칸을 넣으면 돌릴 때마다 채울 수 있어요. 칸마다 안내와 예시를 여기서 적어요.
-            </p>
-          ) : (
-            blanks.map((b) => {
-              const g = guideOf(draft.fields, b);
-              const put = (patch: Partial<typeof g>) =>
-                change({ ...draft, fields: { ...(draft.fields ?? {}), [b]: { ...g, ...patch } } });
-              return (
-                <div key={b} className="flex flex-col gap-1 md:col-span-2">
-                  <span className="label">채울 칸 {`{${b}}`}</span>
-                  <div className="flex flex-wrap gap-2">
-                    <input
-                      className="input !w-auto min-w-0 flex-1 !py-1 text-sm"
-                      maxLength={MAX_HINT}
-                      placeholder="안내 (예: 어떤 영상인가요?)"
-                      aria-label={`${b} 안내`}
-                      value={g.hint}
-                      onChange={(e) => put({ hint: e.target.value })}
-                    />
-                    <input
-                      className="input !w-auto min-w-0 flex-1 !py-1 text-sm"
-                      maxLength={MAX_EXAMPLE}
-                      placeholder="예시 (예: 초보 캠핑 장비 5가지)"
-                      aria-label={`${b} 예시`}
-                      value={g.example}
-                      onChange={(e) => put({ example: e.target.value })}
-                    />
-                  </div>
-                </div>
-              );
-            })
-          )}
-          <PublishSettings
-            draft={draft}
-            blanks={blanks}
-            onChange={change}
-            onAutoOff={autoOff}
-            busy={busy}
-            offReason={workflow?.auto_off_reason ?? ""}
-          />
-        </div>
-      </details>
-
-      <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-white px-3 py-2 shadow-sm">
-        <span className="text-xs text-ink-soft">직원을 캔버스로 끌어다 놓거나 ＋</span>
-        {employees.map((e) => (
-          <span
-            key={e.id}
-            draggable
-            onDragStart={(ev) => {
-              ev.dataTransfer.setData(EMPLOYEE_DRAG, String(e.id));
-              ev.dataTransfer.effectAllowed = "copy";
-            }}
-            className="flex cursor-grab items-center gap-1 rounded-full border-2 border-line bg-[#fffaf3] py-0.5 pl-1 pr-1 text-sm active:cursor-grabbing"
-          >
-            <Avatar {...e} size={20} />
-            {e.name}
+          {workflow && (
             <button
               type="button"
-              className="rounded-full px-1.5 text-brand hover:bg-[#ffeee6]"
-              aria-label={`${e.name} 노드 더하기`}
-              disabled={draft.nodes.length >= MAX_NODES}
-              onClick={() => place(e.id)}
+              className="btn btn-primary"
+              disabled={busy || cannotRun !== null}
+              title={cannotRun ?? (blanks.length ? `칸 ${blanks.join(", ")}을(를) 채우고 돌려요` : "지금 돌려요")}
+              onClick={() => (blanks.length ? setRunning(true) : act(() => start({})))}
             >
-              ＋
+              ▶ 돌리기
             </button>
-          </span>
-        ))}
-        {employees.length === 0 && <span className="text-sm text-ink-soft">사무실에 직원이 없어요. 먼저 채용해 주세요.</span>}
-        <span className="ml-auto text-xs text-ink-soft">
-          노드 {draft.nodes.length}/{MAX_NODES}
-        </span>
-      </div>
-
-      <div className={`grid min-h-0 flex-1 gap-3 ${node ? "lg:grid-cols-[1fr_320px]" : ""}`}>
-        <div className="min-h-[420px] min-w-0">
-          <WorkflowCanvas
-            nodes={draft.nodes}
-            edges={draft.edges}
-            employees={employees}
-            selected={selected}
-            onSelect={setSelected}
-            editable
-            onMove={(id, x, y) => change(moveNode(draft, id, x, y))}
-            onConnect={link}
-            onDisconnect={(s, t) => change(disconnect(draft, s, t))}
-            onRemove={(id) => {
-              change(removeNode(draft, id));
-              setSelected(null);
-            }}
-            onDropEmployee={place}
-            problems={issues.nodes}
-          />
+          )}
+          {workflow && (
+            <button
+              type="button"
+              className="btn btn-ghost"
+              title="정한 요일·시각에 자동으로 실행해요"
+              onClick={() => setScheduling(true)}
+            >
+              ⏰ 예약{schedules.length > 0 && ` ${schedules.filter((s) => s.enabled).length}/${schedules.length}`}
+            </button>
+          )}
+          {workflow &&
+            (deleting ? (
+              <span className="flex items-center gap-1 text-sm">
+                정말 지울까요?
+                <button type="button" className="btn btn-danger !py-1" disabled={busy} onClick={remove}>
+                  지우기
+                </button>
+                <button type="button" className="btn btn-ghost !py-1" onClick={() => setDeleting(false)}>
+                  아니요
+                </button>
+              </span>
+            ) : (
+              <button type="button" className="btn btn-ghost" onClick={() => setDeleting(true)} title="실행 기록은 남아요">
+                🗑️
+              </button>
+            ))}
         </div>
-        {node && (
-          <aside className="card overflow-y-auto p-4">
-            <NodeInspector
-              key={node}
-              draft={draft}
-              nodeId={node}
-              employees={employees}
-              problems={issues.nodes[node] ?? []}
-              onChange={change}
-              onDone={() => setSelected(null)}
-            />
-          </aside>
+
+        {stale && (
+          <p className="rounded-2xl bg-[#fff3d6] px-3 py-2 text-sm">
+            다른 곳에서 이 레시피가 바뀌었어요. 저장하면 거절돼요.{" "}
+            <button
+              type="button"
+              className="underline"
+              onClick={() => {
+                latest.current = null;
+                setEdits(null);
+                forgetTalk();
+                onDirty?.(false);
+              }}
+            >
+              바뀐 것으로 다시 불러오기
+            </button>
+          </p>
         )}
-      </div>
+        {(note || cannotSave || (!dirty && issues.run.length > 0)) && (
+          <p className="text-sm text-ink-soft" role="status">
+            {note ?? cannotSave ?? `실행하려면: ${issues.run.join(" ")}`}
+          </p>
+        )}
+
+        <details className="rounded-2xl bg-white px-3 py-2 shadow-sm">
+          <summary className="cursor-pointer font-display text-sm">
+            📋 레시피 카드 <span className="text-xs text-ink-soft">— 한 줄 설명 · 칸 안내 · 결과물 · 📤 발행</span>
+            {marks?.look.some((p) => p !== "title") && <span className="ml-2 text-xs text-[#6b4fd8]">✏️ 바뀐 칸이 있어요</span>}
+          </summary>
+          <div className="mt-2 grid gap-3 md:grid-cols-2">
+            <label className="flex flex-col gap-1">
+              <span className="label">한 줄 설명{marks?.look.includes("about") && <Changed />}</span>
+              <input
+                className="input !py-1 text-sm"
+                maxLength={MAX_ABOUT}
+                placeholder="예: 주제 하나로 영상 기획부터 대본까지"
+                value={draft.about ?? ""}
+                onChange={(e) => change({ ...draft, about: e.target.value }, { look: "about" })}
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="label">결과물로 보여 줄 단계{marks?.look.includes("deliverable") && <Changed />}</span>
+              <select
+                className="input !py-1 text-sm"
+                value={draft.deliverable && draft.nodes.some((n) => n.id === draft.deliverable) ? draft.deliverable : ""}
+                onChange={(e) => change({ ...draft, deliverable: e.target.value || null }, { look: "deliverable" })}
+              >
+                <option value="">마지막 단계</option>
+                {order.map((id, i) => {
+                  const n = draft.nodes.find((x) => x.id === id)!;
+                  return (
+                    <option key={id} value={id}>
+                      {i + 1}. {nameOf(n.employee_id)} — {n.prompt.slice(0, 24) || "(할 일 없음)"}
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
+            {blanks.length === 0 ? (
+              <p className="text-xs text-ink-soft md:col-span-2">
+                지시에 <code className="rounded bg-cream px-1">{"{주제}"}</code>처럼 칸을 넣으면 돌릴 때마다 채울 수 있어요. 칸마다 안내와 예시를 여기서 적어요.
+              </p>
+            ) : (
+              blanks.map((b) => {
+                const g = guideOf(draft.fields, b);
+                const put = (patch: Partial<typeof g>) =>
+                  change({ ...draft, fields: { ...(draft.fields ?? {}), [b]: { ...g, ...patch } } }, { look: "fields" });
+                return (
+                  <div key={b} className="flex flex-col gap-1 md:col-span-2">
+                    <span className="label">
+                      채울 칸 {`{${b}}`}
+                      {marks?.look.includes("fields") && <Changed />}
+                    </span>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        className="input !w-auto min-w-0 flex-1 !py-1 text-sm"
+                        maxLength={MAX_HINT}
+                        placeholder="안내 (예: 어떤 영상인가요?)"
+                        aria-label={`${b} 안내`}
+                        value={g.hint}
+                        onChange={(e) => put({ hint: e.target.value })}
+                      />
+                      <input
+                        className="input !w-auto min-w-0 flex-1 !py-1 text-sm"
+                        maxLength={MAX_EXAMPLE}
+                        placeholder="예시 (예: 초보 캠핑 장비 5가지)"
+                        aria-label={`${b} 예시`}
+                        value={g.example}
+                        onChange={(e) => put({ example: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                );
+              })
+            )}
+            <PublishSettings
+              draft={draft}
+              blanks={blanks}
+              onChange={change}
+              onAutoOff={autoOff}
+              busy={busy}
+              offReason={workflow?.auto_off_reason ?? ""}
+            />
+          </div>
+        </details>
+
+        {mode === "list" && (
+          <div className="min-h-0 flex-1 overflow-y-auto pb-2">
+            <StepList
+              draft={draft}
+              employees={employees}
+              problems={issues.nodes}
+              marks={marks}
+              onChange={(next, step) => change(next, step ? { step } : undefined)}
+            />
+          </div>
+        )}
+
+        {mode === "picture" && (
+          <>
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-white px-3 py-2 shadow-sm">
+              <span className="text-xs text-ink-soft">직원을 캔버스로 끌어다 놓거나 ＋</span>
+              {employees.map((e) => (
+                <span
+                  key={e.id}
+                  draggable
+                  onDragStart={(ev) => {
+                    ev.dataTransfer.setData(EMPLOYEE_DRAG, String(e.id));
+                    ev.dataTransfer.effectAllowed = "copy";
+                  }}
+                  className="flex cursor-grab items-center gap-1 rounded-full border-2 border-line bg-[#fffaf3] py-0.5 pl-1 pr-1 text-sm active:cursor-grabbing"
+                >
+                  <Avatar {...e} size={20} />
+                  {e.name}
+                  <button
+                    type="button"
+                    className="rounded-full px-1.5 text-brand hover:bg-[#ffeee6]"
+                    aria-label={`${e.name} 노드 더하기`}
+                    disabled={draft.nodes.length >= MAX_NODES}
+                    onClick={() => place(e.id)}
+                  >
+                    ＋
+                  </button>
+                </span>
+              ))}
+              {employees.length === 0 && <span className="text-sm text-ink-soft">사무실에 직원이 없어요. 먼저 채용해 주세요.</span>}
+              <span className="ml-auto text-xs text-ink-soft">
+                노드 {draft.nodes.length}/{MAX_NODES}
+              </span>
+            </div>
+
+            <div className={`grid min-h-0 flex-1 gap-3 ${node ? "lg:grid-cols-[1fr_320px]" : ""}`}>
+              <div className={`min-h-[420px] min-w-0 ${talk.busy ? "pointer-events-none" : ""}`}>
+                <WorkflowCanvas
+                  nodes={draft.nodes}
+                  edges={draft.edges}
+                  employees={employees}
+                  selected={selected}
+                  onSelect={setSelected}
+                  editable
+                  onMove={(id, x, y) => change(moveNode(draft, id, x, y))}
+                  onConnect={link}
+                  onDisconnect={(s, t) => change(disconnect(draft, s, t))}
+                  onRemove={(id) => {
+                    change(removeNode(draft, id));
+                    setSelected(null);
+                  }}
+                  onDropEmployee={place}
+                  problems={issues.nodes}
+                />
+              </div>
+              {node && (
+                <aside className="card overflow-y-auto p-4">
+                  <NodeInspector
+                    key={node}
+                    draft={draft}
+                    nodeId={node}
+                    employees={employees}
+                    problems={issues.nodes[node] ?? []}
+                    onChange={(d) => change(d, { step: node })}
+                    onDone={() => setSelected(null)}
+                  />
+                </aside>
+              )}
+            </div>
+          </>
+        )}
+
+      </fieldset>
 
       {scheduling && workflow && (
         <ScheduleDialog
@@ -417,5 +553,14 @@ export function WorkflowEditor({
         <RunDialog title={workflow.title} blanks={blanks} fields={workflow.fields} onRun={start} onClose={() => setRunning(false)} />
       )}
     </div>
+  );
+}
+
+/** ✏️ next to a recipe card box the last 💬 change touched. */
+function Changed() {
+  return (
+    <span className="ml-1 text-xs text-[#6b4fd8]" title="💬 말로 고치기에서 바뀌었어요" role="img" aria-label="바뀜">
+      ✏️
+    </span>
   );
 }

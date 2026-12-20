@@ -111,7 +111,7 @@ def test_cuts_nodes_edges_and_cleans_text():
 
 def test_untitled_gets_a_name_and_long_prompts_are_cut():
     d = wd.read(answer([("a", 1, "가" * (wd.MAX_PROMPT + 50), False)], title=""), TEAM)
-    assert d.title == "✨ 새 워크플로우"
+    assert d.title == "✨ 새 레시피"
     assert len(d.nodes[0].prompt) == wd.MAX_PROMPT
 
 
@@ -192,3 +192,160 @@ def test_a_loop_through_a_left_out_node_fails():
     )
     with pytest.raises(Unavailable):
         wd.read(raw, TEAM)
+
+
+# ---------- 💬 말로 짜기: the whole recipe / 말로 고치기 ----------
+
+from app.work.domain.workflow import Edge, FieldHint, Node, Workflow  # noqa: E402
+
+
+def full(nodes, edges=(), **extra):
+    d = json.loads(answer(nodes, edges))
+    d.update({"about": "", "fields": [], "deliverable": "", "changes": []})
+    d.update(extra)
+    return json.dumps(d, ensure_ascii=False)
+
+
+def recipe() -> Workflow:
+    wf = Workflow.create(
+        1,
+        "블로그 글",
+        [Node.of("n1", 1, "{주제} 초안을 써 줘", x=40, y=40), Node.of("n3", 2, "검토해 줘", True, x=300, y=40)],
+        [Edge("n1", "n3")],
+    )
+    wf.present(about="블로그 글 한 편", fields={"주제": FieldHint.of("무엇에 대해", "홈카페")})
+    return wf
+
+
+def test_a_new_draft_fills_the_whole_recipe():
+    raw = full(
+        [("a", 1, "{주제} 글을 {길이}로 써 줘", False), ("b", 2, "검토", False)],
+        [("a", "b")],
+        about="  주제를 받아   글을 써요 " + "가" * 200,
+        fields=[
+            {"name": "{주제}", "hint": "무엇에 대해", "example": "홈카페"},
+            {"name": "없는칸", "hint": "버림", "example": "x"},
+            {"name": "길이", "hint": "가" * 200, "example": "나" * 300},
+        ],
+        deliverable="a",
+        changes=["새로 짤 때는 안 씀"],
+    )
+    d = wd.read(raw, TEAM)
+    assert d.about.startswith("주제를 받아 글을 써요") and len(d.about) == wd.MAX_ABOUT
+    assert list(d.fields) == ["주제", "길이"]
+    assert d.fields["주제"] == FieldHint("무엇에 대해", "홈카페")
+    assert len(d.fields["길이"].hint) == wd.MAX_HINT and len(d.fields["길이"].example) == wd.MAX_EXAMPLE
+    assert d.deliverable == "n1" and d.changes == []
+
+
+def test_a_deliverable_that_is_not_a_kept_node_means_the_last_one():
+    raw = full([("a", 1, "써", False), ("b", 9, "남의 직원", False)], [("a", "b")], deliverable="b")
+    assert wd.read(raw, TEAM).deliverable is None
+    assert wd.read(full([("a", 1, "써", False)], deliverable=7), TEAM).deliverable is None
+
+
+def test_revising_keeps_ids_of_steps_that_stay_and_gives_new_ones_fresh_ids():
+    wf = recipe()
+    raw = full(
+        [("n1", 1, "{주제} 초안을 써 줘", False), ("new1", 3, "홍보 문구", False), ("n3", 2, "꼼꼼히 검토해 줘", True)],
+        [("n1", "new1"), ("new1", "n3")],
+        changes=["홍보 문구 단계를 넣었어요", "", "검토를 꼼꼼히"] + ["더"] * 10,
+        deliverable="n3",
+    )
+    d = wd.read(raw, TEAM, wf)
+    assert [n.id for n in d.nodes] == ["n1", "n2", "n3"]  # n2 was free; n1, n3 kept
+    assert {(e.source, e.target) for e in d.edges} == {("n1", "n2"), ("n2", "n3")}
+    assert d.changes[:2] == ["홍보 문구 단계를 넣었어요", "검토를 꼼꼼히"] and len(d.changes) == wd.MAX_CHANGES
+    assert d.deliverable == "n3"
+    # left empty by the answer: the recipe's own title, about and guides stay
+    assert d.title == "소개 글"  # the answer had one
+    assert d.about == "블로그 글 한 편" and d.fields == {"주제": FieldHint("무엇에 대해", "홈카페")}
+
+
+def test_a_new_id_never_reuses_an_old_one_and_a_repeated_old_key_is_left_out():
+    wf = recipe()
+    raw = full([("n3", 2, "검토", False), ("n1", 1, "다시 {주제}", False), ("x", 1, "새 일", False)], [("n1", "n3")])
+    ids = [n.id for n in wf.nodes]
+    d = wd.read(raw, TEAM, wf)
+    assert {n.id for n in d.nodes} == {"n1", "n2", "n3"} and "n2" not in ids
+
+
+def test_same_steps_and_arrows_keep_the_owners_positions_else_laid_out_again():
+    wf = Workflow.create(
+        1, "글", [Node.of("n1", 1, "써", x=500, y=600), Node.of("n2", 2, "봐", x=900, y=100)], [Edge("n1", "n2")]
+    )
+    same = wd.read(full([("n1", 1, "더 짧게 써", False), ("n2", 2, "봐", False)], [("n1", "n2")]), TEAM, wf)
+    assert [(n.x, n.y) for n in same.nodes] == [(500, 600), (900, 100)]
+    more = wd.read(
+        full([("n1", 1, "써", False), ("n2", 2, "봐", False), ("k", 3, "알려", False)], [("n1", "n2"), ("n2", "k")]),
+        TEAM,
+        wf,
+    )
+    assert [(n.x, n.y) for n in more.nodes] == [(40, 40), (300, 40), (560, 40)]
+
+
+def test_a_blank_gone_from_the_answer_drops_its_guide():
+    wf = recipe()
+    d = wd.read(full([("n1", 1, "고양이 글을 써 줘", False)]), TEAM, wf)
+    assert d.blanks == [] and d.fields == {}
+
+
+def test_ask_text():
+    assert wd.ask_text("  검토 단계\n넣어 줘 ") == "검토 단계 넣어 줘"
+    with pytest.raises(Invalid):
+        wd.ask_text("  \u200b ")
+    with pytest.raises(Invalid):
+        wd.ask_text("가" * (wd.MAX_ASK + 1))
+
+
+def test_revise_prompt_puts_the_ask_and_recipe_in_data_blocks():
+    wf = recipe()
+    p = wd.revise_prompt("검토 단계를 빼 줘", wf, TEAM)
+    assert "<ask>\n검토 단계를 빼 줘\n</ask>" in p
+    recipe_block = p[p.index("<recipe>") : p.index("</recipe>")]
+    assert "id: n1" in recipe_block and "{주제} 초안을 써 줘" in recipe_block and "n1 → n3" in recipe_block
+    assert "blank {주제}: hint: 무엇에 대해 / example: 홈카페" in recipe_block and "deliverable: n3" in recipe_block
+    assert '<employee id="1"' in p and "<goal>" not in p
+
+
+def test_a_step_without_an_employee_is_shown_as_not_picked():
+    wf = Workflow.create(1, "글", [Node.of("n1", None, "써")], [])
+    assert "employee_id: none (not picked yet)" in wd.recipe_text(wf)
+
+
+def test_an_echo_of_the_data_block_keeps_the_owners_own_text():
+    wf = Workflow.create(1, "A<B> 글", [Node.of("n1", 1, "A -> B 로 <div> 바꿔 ①\n둘째 줄")], [])
+    wf.present(about="＜중요＞ 한 줄")
+    seen = wd.revise_prompt("그대로", wf, TEAM)
+    echoed = seen[seen.index("prompt: ") + len("prompt: ") : seen.index("\narrows:")]
+    assert "‹div›" in echoed  # what claude saw
+    raw = full([("n1", 1, echoed, False)], title="A‹B› 글", about="‹중요› 한 줄")
+    d = wd.read(raw, TEAM, wf)
+    assert (
+        d.nodes[0].prompt == "A -> B 로 <div> 바꿔 ①\n둘째 줄" and d.title == "A<B> 글" and d.about == "＜중요＞ 한 줄"
+    )
+    changed = wd.read(full([("n1", 1, "A -› C 로 바꿔", False)]), TEAM, wf)
+    assert changed.nodes[0].prompt == "A -› C 로 바꿔"  # a real change stays as written
+
+
+def test_a_big_office_never_loses_the_recipes_own_employee_to_the_cut():
+    team = [member(i) for i in range(1, 41)]
+    wf = Workflow.create(1, "글", [Node.of("n1", 40, "써")], [])
+    assert 40 in {m.id for m in wd.shown(team, wf)} and len(wd.shown(team, wf)) == wd.MAX_MEMBERS_SHOWN
+    assert '<employee id="40"' in wd.revise_prompt("고쳐", wf, team)
+    assert wd.read(full([("n1", 40, "더 써", False)]), team, wf).nodes[0].employee_id == 40
+
+
+def test_an_unusable_deliverable_keeps_the_owners_choice():
+    wf = Workflow.create(1, "글", [Node.of("n1", 1, "써"), Node.of("n2", 2, "봐")], [Edge("n1", "n2")])
+    wf.present(deliverable="n1")
+    d = wd.read(full([("n1", 1, "써", False), ("n2", 2, "봐", False)], [("n1", "n2")], deliverable="zz"), TEAM, wf)
+    assert d.deliverable == "n1"
+    gone = wd.read(full([("n2", 2, "봐", False)]), TEAM, wf)
+    assert gone.deliverable is None
+
+
+def test_change_lines_never_show_step_keys():
+    wf = recipe()
+    raw = full([("n1", 1, "{주제} 초안을 써 줘", False)], changes=["검토 단계(n3)를 뺐어요", "새 단계(new1) 없음"])
+    assert wd.read(raw, TEAM, wf).changes == ["검토 단계를 뺐어요", "새 단계 없음"]

@@ -186,14 +186,32 @@ export interface WorkflowDraft {
   publish_to?: PublishTarget | null;
 }
 
-/** ✨ AI로 그리기's answer (backend work/application/workflow_draft.py): never saved; agent output, text only. */
+/** ✨ 말로 짜기 / 💬 말로 고치기's answer (backend work/application/workflow_draft.py): never saved; agent output,
+ * text only. No 📤 publish settings: the editor keeps its own. */
 export interface AiWorkflowDraft {
   title: string;
   nodes: WorkflowNode[];
   edges: WorkflowEdge[];
   blanks: string[];
+  about: string;
+  /** 채울 칸 guides, only for blanks it has. */
+  fields: Record<string, FieldGuide>;
+  /** null: the last node. */
+  deliverable: string | null;
   /** Empty, or a line or two about a step no employee really fits. */
   advice: string;
+  /** 💬 what it changed, a few short lines (empty for a new draft). */
+  changes: string[];
+}
+
+/** 💬 the recipe in the editor, sent to be changed (`current`; checked like a save). */
+export interface RecipeNow {
+  title: string;
+  about: string;
+  nodes: WorkflowNode[];
+  edges: WorkflowEdge[];
+  fields: Record<string, FieldGuide> | null;
+  deliverable: string | null;
 }
 
 /** Live messages owned by workflow (see backend work/infrastructure/live.py). */

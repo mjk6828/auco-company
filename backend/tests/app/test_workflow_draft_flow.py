@@ -123,3 +123,88 @@ def test_one_draft_at_a_time(api: Api, runner: FakeRunner):
     assert first["r"]["title"] == "소개 글"
     runner.hold = False
     api.call("POST", url, json={"goal": "또"})  # free again
+
+
+# ---------- 💬 말로 고치기 ----------
+
+
+def current(people: list[dict]) -> dict:
+    a, b = people[0]["id"], people[1]["id"]
+    return {
+        "title": "소개 글",
+        "about": "소개 글 한 편",
+        "nodes": [
+            {"id": "n1", "employee_id": a, "prompt": "{주제} 소개 글을 써 줘", "confirm": False, "x": 40, "y": 40},
+            {"id": "n2", "employee_id": b, "prompt": "검토해 줘", "confirm": True, "x": 300, "y": 40},
+        ],
+        "edges": [{"source": "n1", "target": "n2"}],
+        "fields": {"주제": {"hint": "무엇에 대해", "example": "홈카페"}},
+        "deliverable": None,
+    }
+
+
+def revised(people: list[dict]) -> str:
+    a, b = people[0]["id"], people[1]["id"]
+    return json.dumps(
+        {
+            "title": "소개 글",
+            "about": "",
+            "nodes": [
+                {"key": "n1", "employee_id": a, "prompt": "{주제} 소개 글을 짧게 써 줘", "confirm": False},
+                {"key": "n2", "employee_id": b, "prompt": "검토해 줘", "confirm": True},
+                {"key": "new1", "employee_id": a, "prompt": "홍보 문구 세 줄", "confirm": False},
+            ],
+            "edges": [{"from": "n1", "to": "n2"}, {"from": "n2", "to": "new1"}],
+            "fields": [],
+            "deliverable": "n2",
+            "advice": "",
+            "changes": ["글을 짧게 쓰라고 했어요", "홍보 문구 단계를 더했어요"],
+        },
+        ensure_ascii=False,
+    )
+
+
+def test_revise_changes_the_editor_recipe_and_saves_nothing(api: Api, runner: FakeRunner):
+    office, people = setup(api, 2)
+    drawing(runner, revised(people))
+    url = f"/api/offices/{office['id']}/workflows/draft"
+    d = api.call("POST", url, json={"ask": "짧게 쓰고 홍보 문구도", "current": current(people)})
+    assert [n["id"] for n in d["nodes"]] == ["n1", "n2", "n3"]
+    assert d["changes"] == ["글을 짧게 쓰라고 했어요", "홍보 문구 단계를 더했어요"]
+    assert d["about"] == "소개 글 한 편" and d["fields"] == {"주제": {"hint": "무엇에 대해", "example": "홈카페"}}
+    assert d["deliverable"] == "n2" and "publish_to" not in d and "publish_stage" not in d
+    assert api.call("GET", f"/api/offices/{office['id']}/workflows") == []
+
+    req = runner.requests[-1]
+    assert req.talk_only and not req.allowed_tools and office["workdir"] not in req.prompt
+    assert "<ask>\n짧게 쓰고 홍보 문구도\n</ask>" in req.prompt and "<recipe>" in req.prompt
+
+
+def test_revise_input_rules(api: Api, runner: FakeRunner):
+    office, people = setup(api, 2)
+    drawing(runner, revised(people))
+    url = f"/api/offices/{office['id']}/workflows/draft"
+    cur = current(people)
+    assert api.call("POST", url, 400, json={"ask": "고쳐"})["detail"] == "고칠 말과 지금 레시피를 함께 보내 주세요."
+    assert api.call("POST", url, 400, json={"current": cur})["detail"] == "고칠 말과 지금 레시피를 함께 보내 주세요."
+    both = api.call("POST", url, json={"goal": "새로", "ask": "고쳐", "current": cur})  # ask wins: it is a 고치기
+    assert "<ask>" in runner.requests[-1].prompt and both["changes"]
+    runner.requests.clear()
+    assert api.call("POST", url, 400, json={"ask": " ", "current": cur})["detail"].startswith("어떻게 고칠지")
+    stranger = {**cur, "nodes": [{**cur["nodes"][0], "employee_id": 99999}, cur["nodes"][1]]}
+    assert "없는 직원" in api.call("POST", url, 400, json={"ask": "고쳐", "current": stranger})["detail"]
+    loop = {**cur, "edges": cur["edges"] + [{"source": "n2", "target": "n1"}]}
+    api.call("POST", url, 400, json={"ask": "고쳐", "current": loop})
+    blanks = {**cur, "nodes": [{**cur["nodes"][0], "prompt": "{a}{b}{c}{d}{e}{f}"}, cur["nodes"][1]]}
+    assert "빈칸" in api.call("POST", url, 400, json={"ask": "고쳐", "current": blanks})["detail"]
+    assert not any(r.json_schema for r in runner.requests)  # none of them asked claude
+    # an unsaved recipe without a title or an employee yet is fine
+    loose = {**cur, "title": "", "nodes": [{**cur["nodes"][0], "employee_id": None}, cur["nodes"][1]]}
+    assert api.call("POST", url, json={"ask": "고쳐", "current": loose})["title"] == "소개 글"
+
+
+def test_revise_answer_that_breaks_fails(api: Api, runner: FakeRunner):
+    office, people = setup(api, 2)
+    drawing(runner, "not json")
+    url = f"/api/offices/{office['id']}/workflows/draft"
+    api.call("POST", url, 503, json={"ask": "고쳐", "current": current(people)})

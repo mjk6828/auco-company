@@ -27,12 +27,14 @@ src/
 │  ├─ work/                    업무 타입, 업무 일지 카드(TaskCard), 🙋 승인 카드(ApprovalCard: 쉬운 말 먼저, 명령은 "자세히", 🌐 이 사이트는 늘 허용), 업무 훅(📥 보고함 `useReports` 포함), 이벤트→말풍선 변환
 │  ├─ divisions/               🏢 본부 보드(DivisionBoard: 본부 이슈 등록·본부 회의록·나누기 안 카드 SplitCard·팀 몫 진행판·본부 보고), model/board, 팀 정보는 /api/offices를 직접 읽음(office에 기대지 않음)
 │  ├─ issues/                  📌 이슈 보드(IssueBoard)·상세·회의록·업무 계획 카드, 🐙 GitHub 가져오기(GitHubImport)·보고 올리기(GitHubReportPost: 미리 보기에서 고친 글만, 경고 문구), ✅ 완료의 GitHub 닫기 체크(기본 꺼짐), model/github: 링크는 github.com 이슈·댓글 주소만 href, 이슈 훅, 보드 계산
-│  ├─ workflow/                📋 레시피(코드 이름은 workflow) 화면(WorkflowStudio: 레시피 카드 RecipeCard·고급 캔버스 편집·실행 보기),
+│  ├─ workflow/                📋 레시피(코드 이름은 workflow) 화면(WorkflowStudio: 레시피 카드 RecipeCard·편집·실행 보기),
 │  │                           실행 보기(RunView: 단계 목록, 그림은 "자세히", 🎁 결과물 카드·📋 복사·👍✏️👎 평가), WorkflowCanvas(SVG 화살표 + 노드 카드,
 │  │                           📤 발행(components/Publish: 결과물 카드의 📤 올리기 미리 보기 — sticky Modal, 본문은 textarea 글만, PR 링크는 github.com PR 주소만 href —,
 │  │                           레시피 카드의 발행 기록·🤖 제안·"자동 올리기를 껐어요", 편집 화면의 발행 단계·브랜치 칸; model/publish, usePublications·usePublishPreview),
-│  │                           포인터 이벤트로 끌기·잇기), model/graph·geometry·run·schedule·aiDraft·publish·recipe(단계 순서·결과물 노드·칸 안내·평가), useWorkflows·useRuns·useRunDetail·useSchedules·useWorkflowDraft,
-│  │                           DraftDialog(✨ AI로 그리기),
+│  │                           포인터 이벤트로 끌기·잇기), model/graph·geometry·run·schedule·aiDraft·publish·steps·recipe(단계 순서·결과물 노드·칸 안내·평가), useWorkflows·useRuns·useRunDetail·useSchedules·useWorkflowDraft,
+│  │                           편집기(WorkflowEditor: 📋 목록 StepList가 기본·🧩 그림(고급) 전환, model/steps — 한 줄 레시피만 ↑↓·＋·🗑, 배치는 백엔드 초안과 같은 가로 한 줄),
+│  │                           DraftDialog(＋ 새 레시피 = ✨ 말로 짜기 / 빈 레시피로 직접), TalkBar(💬 말로 고치기: 편집기의 지금 레시피를 보내고 답은 편집기에만,
+│  │                           바뀐 표시는 model/aiDraft의 diffRecipe로 앱이 비교, ↩ 고치기 전으로는 저장하면 비움, 📤 발행 설정은 그대로),
 │  │                           ScheduleDialog(⏰ 예약), WorkflowBoard(사무실 화이트보드에서 여는 옆 패널)
 │  └─ skill/                   🧰 스킬 보관함(SkillLibrary: 가져오기·주소로 받기·검토·새 버전), 직원용 SkillPicker
 └─ shared/

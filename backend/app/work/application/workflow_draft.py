@@ -1,7 +1,8 @@
-"""✨ AI로 그리기: a workflow draft for a one-line goal, drawn with the office's own employees. Never saved: the editor
-opens it as a new picture, and the owner reads, changes and presses 저장 (`CreateWorkflow` checks it again).
+"""✨ 말로 짜기: a recipe draft for a one-line goal, with the office's own employees. 💬 말로 고치기: the recipe in the
+editor (saved or not) changed as the owner asked. Never saved: the editor shows the answer, and the owner reads,
+changes and presses 저장 (`CreateWorkflow` / `UpdateWorkflow` check it again). Publishing settings are not touched.
 
-Docs: docs/specs/2026-12-19-workflow-draft.md
+Docs: docs/specs/2026-12-19-workflow-draft.md, docs/specs/2026-12-20-talk-recipe.md
 """
 
 from __future__ import annotations
@@ -9,17 +10,34 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Optional
 
 from ...shared.domain import Conflict, Invalid, NotFound
 from ..domain import workflow_draft
 from ..domain.ports import MemberDirectory, WorkplaceDirectory
+from ..domain.workflow import Workflow
+from .workflows import EdgeIn, LookIn, NodeIn, _picture, _present
 
 # AskOnce: (system, prompt, json schema) → the answer's JSON text; talk-only, no tools, an empty temporary folder
 Ask = Callable[[str, str, str], Awaitable[str]]
 
 BUSY = "이미 초안을 그리고 있어요. 끝나면 다시 눌러 주세요."
 NOBODY = "먼저 직원을 채용해 주세요. 초안은 이 사무실 직원으로만 그려요."
+STRANGER = "지금 레시피에 이 사무실에 없는 직원이 있어요. 담당을 다시 골라 주세요."
+UNTITLED = "새 레시피"
+DRAFT_TIMEOUT_S = 120.0  # 💬 고치기 sends the whole recipe
+
+
+@dataclass(frozen=True)
+class CurrentIn:
+    """💬 the recipe in the editor as the browser has it (maybe not saved yet)."""
+
+    title: str
+    nodes: list[NodeIn]
+    edges: list[EdgeIn]
+    about: str = ""
+    fields: Optional[dict[str, tuple[str, str]]] = None  # blank → (hint, example)
+    deliverable: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -39,6 +57,24 @@ class WorkflowDraftView:
     edges: list[dict[str, Any]]
     blanks: list[str]
     advice: str
+    about: str
+    fields: dict[str, dict[str, str]]  # blank → {hint, example}
+    deliverable: Optional[str]
+    changes: list[str]
+
+
+def _view(d: workflow_draft.Draft) -> WorkflowDraftView:
+    return WorkflowDraftView(
+        title=d.title,
+        nodes=[DraftNodeView(n.id, n.employee_id or 0, n.prompt, n.confirm, n.x, n.y) for n in d.nodes],
+        edges=[{"source": e.source, "target": e.target} for e in d.edges],
+        blanks=d.blanks,
+        advice=d.advice,
+        about=d.about,
+        fields={k: {"hint": g.hint, "example": g.example} for k, g in d.fields.items()},
+        deliverable=d.deliverable,
+        changes=d.changes,
+    )
 
 
 class DraftWorkflow:
@@ -59,11 +95,25 @@ class DraftWorkflow:
             raise Conflict(BUSY)
         async with self._busy:
             raw = await self.ask(workflow_draft.SYSTEM, workflow_draft.prompt(checked, team), workflow_draft.SCHEMA)
-            d = workflow_draft.read(raw, team)
-            return WorkflowDraftView(
-                title=d.title,
-                nodes=[DraftNodeView(n.id, n.employee_id or 0, n.prompt, n.confirm, n.x, n.y) for n in d.nodes],
-                edges=[{"source": e.source, "target": e.target} for e in d.edges],
-                blanks=d.blanks,
-                advice=d.advice,
-            )
+            return _view(workflow_draft.read(raw, team))
+
+    async def revise(self, office_id: int, ask: str, current: CurrentIn) -> WorkflowDraftView:
+        """💬 the recipe in the editor changed as asked. It is checked like a save first (a bad one is 400)."""
+        if self.workplaces.find(office_id) is None:
+            raise NotFound("사무실을 찾을 수 없어요.")
+        checked = workflow_draft.ask_text(ask)
+        team = self.members.members_of(office_id)
+        if not team:
+            raise Invalid(NOBODY)
+        present = {m.id for m in team}
+        if any(n.employee_id is not None and n.employee_id not in present for n in current.nodes):
+            raise Invalid(STRANGER)
+        nodes, edges = _picture(current.nodes, current.edges, present)
+        wf = Workflow.create(office_id, current.title.strip() or UNTITLED, nodes, edges)
+        _present(wf, LookIn(current.about, current.fields, current.deliverable))
+        if self._busy.locked():
+            raise Conflict(BUSY)
+        async with self._busy:
+            prompt = workflow_draft.revise_prompt(checked, wf, team)
+            raw = await self.ask(workflow_draft.SYSTEM, prompt, workflow_draft.SCHEMA)
+            return _view(workflow_draft.read(raw, team, wf))

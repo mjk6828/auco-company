@@ -89,3 +89,11 @@ describe("graph", () => {
     expect(mergeSnapshot([a], [{ id: 2, version: 1 }], true).map((x) => x.id)).toEqual([2, 1]);
   });
 });
+
+describe("removeNode and the 결과물", () => {
+  it("drops the 결과물 mark of the node it removes", () => {
+    const d = { ...picture(), deliverable: "n1" };
+    expect(removeNode(d, "n1").deliverable).toBeNull();
+    expect(removeNode({ ...d, deliverable: "n2" }, "n1").deliverable).toBe("n2");
+  });
+});

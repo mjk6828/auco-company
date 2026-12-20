@@ -3,14 +3,15 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "@/shared/api";
 import { workflowApi } from "../api";
-import type { AiWorkflowDraft } from "../types";
+import type { AiWorkflowDraft, RecipeNow } from "../types";
 
 // When a draft was stopped last: the server needs a moment to end that claude run.
 let lastStop = 0;
 const STOP_GRACE_MS = 3000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** ✨ AI로 그리기: one request at a time. Stopping (or closing the window) aborts it: the server then stops claude. */
+/** ✨ 말로 짜기 / 💬 말로 고치기: one request at a time. Stopping (or closing the window) aborts it: the server then
+ * stops claude. */
 export function useWorkflowDraft(officeId: number) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -24,7 +25,13 @@ export function useWorkflowDraft(officeId: number) {
     [],
   );
 
-  async function draw(goal: string): Promise<AiWorkflowDraft | null> {
+  /** ✨ a new recipe from one line. */
+  const draw = (goal: string) => ask((signal) => workflowApi.draft(officeId, goal.trim(), signal));
+  /** 💬 the editor's recipe changed as asked. */
+  const revise = (words: string, current: RecipeNow) =>
+    ask((signal) => workflowApi.revise(officeId, words.trim(), current, signal));
+
+  async function ask(call: (signal: AbortSignal) => Promise<AiWorkflowDraft>): Promise<AiWorkflowDraft | null> {
     running.current?.abort();
     const ctrl = new AbortController();
     running.current = ctrl;
@@ -33,9 +40,9 @@ export function useWorkflowDraft(officeId: number) {
     try {
       for (let attempt = 0; ; attempt++) {
         try {
-          return await workflowApi.draft(officeId, goal.trim(), ctrl.signal);
+          return await call(ctrl.signal);
         } catch (err) {
-          // "이미 그리고 있어요" right after a stop is the stopped run still ending: wait and try again
+          // "이미 초안을 그리고 있어요" right after a stop is the stopped run still ending: wait and try again
           const justStopped = Date.now() - lastStop < STOP_GRACE_MS;
           if (!(err instanceof ApiError && err.status === 409 && justStopped && attempt < 10) || ctrl.signal.aborted) throw err;
           await sleep(300);
@@ -60,5 +67,5 @@ export function useWorkflowDraft(officeId: number) {
     setBusy(false);
   }
 
-  return { busy, error, draw, stop };
+  return { busy, error, draw, revise, stop };
 }

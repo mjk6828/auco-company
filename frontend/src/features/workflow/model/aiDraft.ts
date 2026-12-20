@@ -1,22 +1,145 @@
-import type { AiWorkflowDraft, WorkflowDraft } from "../types";
-import { MAX_TITLE } from "./graph";
+import type { AiWorkflowDraft, RecipeNow, WorkflowDraft } from "../types";
+import { MAX_TITLE, blanksOf } from "./graph";
+import { MAX_ABOUT, guideOf } from "./recipe";
+import { orderOf } from "./steps";
 
+/** Checked again by the backend (work/domain/workflow_draft.py `MAX_GOAL`, `MAX_ASK`). */
 export const MAX_GOAL = 200;
+export const MAX_ASK = 300;
 
-/** ✨ the answer as the editor's starting picture: only the picture's own fields (the rest is for the banner). */
-export function pictureOf(d: AiWorkflowDraft): WorkflowDraft {
+/** ✨/💬 the answer as the editor's recipe: picture and look only (📤 publish settings are never in it). */
+export function recipeOf(d: AiWorkflowDraft): WorkflowDraft {
   return {
     title: d.title.slice(0, MAX_TITLE),
     nodes: d.nodes.map(({ id, employee_id, prompt, confirm, x, y }) => ({ id, employee_id, prompt, confirm, x, y })),
     edges: d.edges.map(({ source, target }) => ({ source, target })),
+    about: (d.about ?? "").slice(0, MAX_ABOUT),
+    fields: Object.fromEntries(
+      Object.entries(d.fields ?? {}).map(([k, v]) => [k, { hint: String(v.hint ?? ""), example: String(v.example ?? "") }]),
+    ),
+    deliverable: d.deliverable ?? null,
   };
 }
 
-/** Why ✨ 그리기 can't be pressed yet (null: it can). */
+/** 💬 the editor's recipe after the answer: the answer's picture and look, the owner's 📤 settings as they were. */
+export function revised(before: WorkflowDraft, d: AiWorkflowDraft): WorkflowDraft {
+  return { ...before, ...recipeOf(d) };
+}
+
+/** 💬 what goes to the AI as `current`: the picture and look as they would be saved (no 📤 settings). */
+export function currentOf(d: WorkflowDraft): RecipeNow {
+  const blanks = blanksOf(d);
+  return {
+    title: d.title.trim(),
+    about: (d.about ?? "").trim(),
+    nodes: d.nodes.map(({ id, employee_id, prompt, confirm, x, y }) => ({ id, employee_id, prompt, confirm, x, y })),
+    edges: d.edges.map(({ source, target }) => ({ source, target })),
+    fields: Object.fromEntries(
+      Object.entries(d.fields ?? {})
+        .filter(([k]) => blanks.includes(k))
+        .map(([k, v]) => [k, { hint: v.hint.trim(), example: v.example.trim() }]),
+    ),
+    deliverable: d.deliverable && d.nodes.some((n) => n.id === d.deliverable) ? d.deliverable : null,
+  };
+}
+
+/** Why ✨ 짜 주세요 can't be pressed yet (null: it can). */
 export function goalProblem(goal: string, employees: number): string | null {
-  if (employees === 0) return "먼저 직원을 채용해 주세요. 초안은 이 사무실 직원으로만 그려요.";
+  if (employees === 0) return "먼저 직원을 채용해 주세요. 초안은 이 사무실 직원으로만 짜요.";
   const g = goal.trim();
-  if (!g) return "어떤 일을 흘려보낼지 한 줄로 적어 주세요.";
+  if (!g) return "어떤 일을 하고 싶은지 한 줄로 적어 주세요.";
   if (g.length > MAX_GOAL) return `하고 싶은 일은 ${MAX_GOAL}자까지 적을 수 있어요.`;
   return null;
+}
+
+/** Why 💬 고쳐 주세요 can't be pressed yet (null: it can). */
+export function askProblem(ask: string): string | null {
+  const a = ask.trim();
+  if (!a) return "어떻게 고칠지 한 줄로 적어 주세요.";
+  if (a.length > MAX_ASK) return `고칠 말은 ${MAX_ASK}자까지 적을 수 있어요.`;
+  return null;
+}
+
+// ---------- 💬 what changed (the app compares; it doesn't take the AI's word) ----------
+
+export type StepPart = "담당" | "지시" | "✋";
+export type StepChange = { kind: "new" } | { kind: "changed"; what: StepPart[] };
+/** The recipe card's own boxes. */
+export type LookPart = "title" | "about" | "fields" | "deliverable";
+
+export interface RecipeDiff {
+  /** Only steps that are new or changed. */
+  steps: Record<string, StepChange>;
+  /** Steps that were there before and are gone now, in the old order. */
+  removed: { id: string; prompt: string }[];
+  look: LookPart[];
+}
+
+/** The 결과물 node: the chosen one if it is there, else the last. */
+function resultOf(d: WorkflowDraft): string | null {
+  if (d.deliverable && d.nodes.some((n) => n.id === d.deliverable)) return d.deliverable;
+  return orderOf(d.nodes, d.edges).at(-1) ?? null;
+}
+
+function sameFields(a: WorkflowDraft, b: WorkflowDraft): boolean {
+  const ba = blanksOf(a);
+  const bb = blanksOf(b);
+  if (ba.length !== bb.length || ba.some((x) => !bb.includes(x))) return false;
+  return ba.every((k) => {
+    const ga = guideOf(a.fields, k);
+    const gb = guideOf(b.fields, k);
+    return ga.hint.trim() === gb.hint.trim() && ga.example.trim() === gb.example.trim();
+  });
+}
+
+export function diffRecipe(before: WorkflowDraft, after: WorkflowDraft): RecipeDiff {
+  const old = new Map(before.nodes.map((n) => [n.id, n]));
+  const now = new Set(after.nodes.map((n) => n.id));
+  const steps: Record<string, StepChange> = {};
+  for (const n of after.nodes) {
+    const was = old.get(n.id);
+    if (!was) {
+      steps[n.id] = { kind: "new" };
+      continue;
+    }
+    const what: StepPart[] = [];
+    if (was.employee_id !== n.employee_id) what.push("담당");
+    if (was.prompt.trim() !== n.prompt.trim()) what.push("지시");
+    if (was.confirm !== n.confirm) what.push("✋");
+    if (what.length) steps[n.id] = { kind: "changed", what };
+  }
+  const removed = orderOf(before.nodes, before.edges)
+    .filter((id) => !now.has(id))
+    .map((id) => ({ id, prompt: old.get(id)!.prompt }));
+  const look: LookPart[] = [];
+  if (before.title.trim() !== after.title.trim()) look.push("title");
+  if ((before.about ?? "").trim() !== (after.about ?? "").trim()) look.push("about");
+  if (!sameFields(before, after)) look.push("fields");
+  if (resultOf(before) !== resultOf(after)) look.push("deliverable");
+  return { steps, removed, look };
+}
+
+/** The owner changed a step card: its mark goes. */
+export function touchStep(d: RecipeDiff, id: string): RecipeDiff {
+  if (!(id in d.steps)) return d;
+  const steps = { ...d.steps };
+  delete steps[id];
+  return { ...d, steps };
+}
+
+/** The owner changed one of the recipe card's boxes: its ✏️ goes. */
+export function touchLook(d: RecipeDiff, part: LookPart): RecipeDiff {
+  return d.look.includes(part) ? { ...d, look: d.look.filter((p) => p !== part) } : d;
+}
+
+/** "✏️ 바뀜: 담당·지시" */
+export function changeLabel(c: StepChange): string {
+  return c.kind === "new" ? "🆕 새 단계" : `✏️ 바뀜: ${c.what.join("·")}`;
+}
+
+/** The start of an order, one line (for "🗑 빠짐: …"). */
+export function promptStart(prompt: string, max = 30): string {
+  const line = prompt.trim().split("\n")[0].trim();
+  if (!line) return "(지시 없음)";
+  return line.length > max ? `${line.slice(0, max)}…` : line;
 }
