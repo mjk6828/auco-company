@@ -6,6 +6,7 @@ import type {
   PublishRecord,
   RecipeNow,
   RunDetail,
+  RunLook,
   RunRating,
   Schedule,
   ScheduleDraft,
@@ -19,11 +20,12 @@ export const workflowApi = {
   /** ✨ 말로 짜기: a new recipe from one line. Aborting the signal stops the claude run on the server too. Nothing is saved. */
   draft: (officeId: number, goal: string, signal?: AbortSignal) =>
     req<AiWorkflowDraft>(`/api/offices/${officeId}/workflows/draft`, { method: "POST", body: json({ goal }), signal }),
-  /** 💬 말로 고치기: the editor's recipe changed as asked (same endpoint, same stopping). Nothing is saved. */
-  revise: (officeId: number, ask: string, current: RecipeNow, signal?: AbortSignal) =>
+  /** 💬 말로 고치기: the editor's recipe changed as asked (same endpoint, same stopping). Nothing is saved. With
+   * `from` (a finished run of that saved recipe) the AI also reads that run's results and rating (else 400). */
+  revise: (officeId: number, ask: string, current: RecipeNow, signal?: AbortSignal, from?: RunLook) =>
     req<AiWorkflowDraft>(`/api/offices/${officeId}/workflows/draft`, {
       method: "POST",
-      body: json({ ask, current }),
+      body: json(from ? { ask, current, workflow_id: from.workflowId, run_id: from.runId } : { ask, current }),
       signal,
     }),
   create: (officeId: number, draft: WorkflowDraft) =>

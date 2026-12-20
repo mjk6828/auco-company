@@ -149,6 +149,11 @@ describe("recipeBody", () => {
     const body = recipeBody({ title: "t", nodes: [], edges: [] });
     expect("about" in body || "fields" in body || "deliverable" in body).toBe(false);
     expect("publish_stage" in body || "publish_to" in body).toBe(false);
+    expect("result_format" in body).toBe(false);
+  });
+  it("sends the 결과물 모양, an unknown one as plain", () => {
+    expect(recipeBody({ ...draft, result_format: "blog" }).result_format).toBe("blog");
+    expect(recipeBody({ ...draft, result_format: "html" as never }).result_format).toBe("plain");
   });
   it("sends the 📤 target while its blank is there, and drops it (back to ready) when it is gone", () => {
     const target = { kind: "github_pr" as const, branch_blank: "주제" };

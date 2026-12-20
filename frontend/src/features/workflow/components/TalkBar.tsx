@@ -4,7 +4,8 @@ import { useState } from "react";
 import { MAX_ASK, askProblem } from "../model/aiDraft";
 
 /** 💬 말로 고치기: one line about what to change in the recipe on screen, ■ 멈추기 while it works, then what the AI
- * says it changed (agent output: text only) and ↩ 고치기 전으로. */
+ * says it changed (agent output: text only) and ↩ 고치기 전으로. With a run (💬 결과로 고치기) the asks also look at
+ * that run's results. */
 export function TalkBar({
   busy,
   error,
@@ -15,6 +16,10 @@ export function TalkBar({
   advice,
   undoable,
   onUndo,
+  initialWords = "",
+  fromRun = null,
+  onDropRun,
+  lookedAt = null,
 }: {
   busy: boolean;
   error: string | null;
@@ -29,8 +34,16 @@ export function TalkBar({
   /** How many 💬 changes ↩ can take back, one per press. */
   undoable: number;
   onUndo: () => void;
+  /** The line as it opens (💬 결과로 고치기's words). */
+  initialWords?: string;
+  /** The finished run the asks also look at (null: none). */
+  fromRun?: number | null;
+  /** Stop looking at that run. */
+  onDropRun?: () => void;
+  /** The run the last answer looked at (null: none). */
+  lookedAt?: number | null;
 }) {
-  const [words, setWords] = useState("");
+  const [words, setWords] = useState(initialWords);
   const why = blocked ?? askProblem(words);
 
   async function submit(e: React.FormEvent) {
@@ -41,6 +54,16 @@ export function TalkBar({
 
   return (
     <div className="flex flex-col gap-2 rounded-2xl border-2 border-[#c9b8ff] bg-[#f6f2ff] px-3 py-2">
+      {fromRun !== null && (
+        <p className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="rounded-full bg-white px-2 py-0.5">🎁 #{fromRun} 실행 결과도 함께 보고 고쳐요</span>
+          {onDropRun && !busy && (
+            <button type="button" className="text-ink-soft underline" onClick={onDropRun}>
+              결과는 빼고 고치기
+            </button>
+          )}
+        </p>
+      )}
       <form className="flex flex-wrap items-center gap-2" onSubmit={submit}>
         <label className="flex min-w-[240px] flex-1 items-center gap-2">
           <span className="shrink-0 font-display text-sm">💬 어떻게 고칠까요?</span>
@@ -56,7 +79,7 @@ export function TalkBar({
         {busy ? (
           <>
             <span className="text-sm text-ink-soft" role="status">
-              💬 고치는 중…
+              💬 {fromRun !== null ? `#${fromRun} 실행 결과를 보고 ` : ""}고치는 중…
             </span>
             <button type="button" className="btn btn-ghost !py-1 text-sm" onClick={onStop}>
               ■ 멈추기
@@ -89,8 +112,11 @@ export function TalkBar({
           {error}
         </p>
       )}
-      {(changes.length > 0 || advice) && (
+      {(changes.length > 0 || advice || lookedAt !== null) && (
         <div className="rounded-xl bg-white/70 px-3 py-2 text-sm" role="note">
+          {lookedAt !== null && (
+            <p className="font-display text-xs text-[#6b4fd8]">🎁 #{lookedAt} 실행 결과를 보고 고쳤어요</p>
+          )}
           {changes.length > 0 && (
             <>
               <p className="font-display text-xs text-ink-soft">💬 이렇게 고쳤어요 — 읽어 보고 💾 저장해 주세요</p>

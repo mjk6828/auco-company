@@ -23,6 +23,9 @@ export interface FieldGuide {
   example: string;
 }
 
+/** 📋 결과물 모양: how the 결과물 card offers to copy it (그냥 글 / 📝 블로그 글 / 📺 유튜브 영상). */
+export type ResultFormat = "plain" | "blog" | "youtube";
+
 /** 📋 how a finished run's 결과물 was used (null: not rated). */
 export type RunRating = "used" | "edited" | "unused";
 
@@ -55,6 +58,8 @@ export interface Workflow {
   auto_off_reason: string;
   /** 📤 when 🤖 was turned on: only runs started after it go up by themselves */
   auto_since?: string | null;
+  /** 📋 결과물 모양 (missing on older backends: "plain"). */
+  result_format?: ResultFormat;
 }
 
 /** 📤 발행 단계 (docs/specs/2026-12-20-publish.md). */
@@ -184,6 +189,8 @@ export interface WorkflowDraft {
   publish_stage?: PublishStage;
   /** 📤 left out: unchanged, null: no target. */
   publish_to?: PublishTarget | null;
+  /** 📋 결과물 모양 (left out: unchanged, "plain" for a new recipe). ✨/💬 answers never change it. */
+  result_format?: ResultFormat;
 }
 
 /** ✨ 말로 짜기 / 💬 말로 고치기's answer (backend work/application/workflow_draft.py): never saved; agent output,
@@ -212,6 +219,12 @@ export interface RecipeNow {
   edges: WorkflowEdge[];
   fields: Record<string, FieldGuide> | null;
   deliverable: string | null;
+}
+
+/** 💬 결과로 고치기: the finished run of a saved recipe the AI looks at while changing that recipe. */
+export interface RunLook {
+  workflowId: number;
+  runId: number;
 }
 
 /** Live messages owned by workflow (see backend work/infrastructure/live.py). */

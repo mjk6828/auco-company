@@ -1,4 +1,5 @@
 import type { Workflow, WorkflowDraft, WorkflowEdge, WorkflowNode } from "../types";
+import { formatOf } from "./exportResult";
 
 /** Limits checked again by the backend (work/domain/workflow.py). */
 export const MAX_NODES = 8;
@@ -26,6 +27,7 @@ export function draftOf(w: Workflow): WorkflowDraft {
     deliverable: w.deliverable ?? null,
     publish_stage: w.publish_stage ?? "ready",
     publish_to: w.publish_to ?? null,
+    result_format: formatOf(w.result_format),
   };
 }
 

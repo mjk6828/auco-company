@@ -1,10 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Avatar, type Employee } from "@/features/staff";
 import { workflowApi } from "../api";
 import { useWorkflowDraft } from "../hooks/useWorkflowDraft";
 import { type LookPart, type RecipeDiff, currentOf, diffRecipe, revised, touchLook, touchStep } from "../model/aiDraft";
+import { RESULT_FORMATS, formatOf } from "../model/exportResult";
 import { freeSpot } from "../model/geometry";
 import {
   MAX_NODES,
@@ -23,7 +24,7 @@ import {
 import { publishProblem } from "../model/publish";
 import { MAX_ABOUT, MAX_EXAMPLE, MAX_HINT, guideOf, recipeBody } from "../model/recipe";
 import { chainOf, orderOf } from "../model/steps";
-import type { Schedule, Workflow, WorkflowDraft, WorkflowRun } from "../types";
+import type { RunLook, Schedule, Workflow, WorkflowDraft, WorkflowRun } from "../types";
 import { NodeInspector } from "./NodeInspector";
 import { PublishSettings } from "./Publish";
 import { RunDialog } from "./RunDialog";
@@ -38,9 +39,9 @@ type Edits = { draft: WorkflowDraft; base: number | null };
 /** 📋 step cards (the default) or the 🧩 picture (고급: branches and joins). */
 type Mode = "list" | "picture";
 
-/** 💬 what the AI said about its last change (agent output: text only). */
-type Said = { changes: string[]; advice: string };
-const SAID_NOTHING: Said = { changes: [], advice: "" };
+/** 💬 what the AI said about its last change (agent output: text only), and the run it looked at (null: none). */
+type Said = { changes: string[]; advice: string; run: number | null };
+const SAID_NOTHING: Said = { changes: [], advice: "", run: null };
 
 /** 💬 the editor just before one 말로 고치기 (↩ goes back to it). */
 type Before = { edits: Edits | null; marks: RecipeDiff | null; said: Said };
@@ -64,6 +65,7 @@ export function WorkflowEditor({
   showSchedules = false,
   initial,
   advice = "",
+  fix,
 }: {
   officeId: number;
   /** null: a new one. */
@@ -85,6 +87,8 @@ export function WorkflowEditor({
   initial?: WorkflowDraft;
   /** The draft's advice (agent output: text only). */
   advice?: string;
+  /** 💬 결과로 고치기 (a saved recipe only): ask right away with the owner's words, looking at that finished run. */
+  fix?: { runId: number; words: string };
 }) {
   // what is on screen: the saved picture, or the owner's changes on top of it
   const [edits, setEdits] = useState<Edits | null>(null);
@@ -104,6 +108,10 @@ export function WorkflowEditor({
   const [marks, setMarks] = useState<RecipeDiff | null>(null);
   const [said, setSaid] = useState<Said>(SAID_NOTHING);
   const [befores, setBefores] = useState<Before[]>([]);
+  // 💬 결과로 고치기: the run every ask also looks at until the owner takes it off; the words wait in the bar until the
+  // first ask is answered (they stay there if it couldn't go or failed)
+  const [look, setLook] = useState<RunLook | null>(() => (fix && workflow ? { workflowId: workflow.id, runId: fix.runId } : null));
+  const [prefill, setPrefill] = useState(fix?.words ?? "");
 
   const latest = useRef<Edits | null>(null); // the newest edits, set in event handlers (read after awaits)
   const draft = edits?.draft ?? (workflow ? draftOf(workflow) : (initial ?? emptyDraft()));
@@ -139,12 +147,13 @@ export function WorkflowEditor({
   async function ask(words: string): Promise<boolean> {
     const before = draft;
     const back: Before = { edits, marks, said };
-    const answer = await talk.revise(words, currentOf(before));
+    const from = look ?? undefined;
+    const answer = await talk.revise(words, currentOf(before), from);
     if (!answer) return false;
     const after = revised(before, answer);
     put(after);
     setMarks(diffRecipe(before, after));
-    setSaid({ changes: answer.changes ?? [], advice: answer.advice ?? "" });
+    setSaid({ changes: answer.changes ?? [], advice: answer.advice ?? "", run: from?.runId ?? null });
     setBefores((list) => [...list, back]);
     return true;
   }
@@ -246,6 +255,19 @@ export function WorkflowEditor({
             ? `먼저 고쳐 주세요: ${issues.save[0]}`
             : null;
 
+  /** 💬 결과로 고치기 asks once, as the editor opens (unless asking can't start: the words then wait in the bar). */
+  const askOnOpen = useEffectEvent(() => {
+    if (!fix || !look || talkBlocked) return;
+    ask(fix.words).then((ok) => {
+      if (ok) setPrefill("");
+    });
+  });
+  useEffect(() => {
+    // a tick later: a remount right away (React's dev double mount) clears it, so only one ask goes
+    const t = setTimeout(askOnOpen, 0);
+    return () => clearTimeout(t);
+  }, []);
+
   const nameOf = (id: number | null) => employees.find((e) => e.id === id)?.name ?? "직원 없음";
   const order = orderOf(draft.nodes, draft.edges);
 
@@ -280,6 +302,11 @@ export function WorkflowEditor({
         </div>
       )}
       <TalkBar
+        key={prefill ? "prefill" : "talk"}
+        initialWords={prefill}
+        fromRun={look?.runId ?? null}
+        onDropRun={() => setLook(null)}
+        lookedAt={said.run}
         busy={talk.busy}
         error={talk.error}
         blocked={talkBlocked}
@@ -374,7 +401,7 @@ export function WorkflowEditor({
 
         <details className="rounded-2xl bg-white px-3 py-2 shadow-sm">
           <summary className="cursor-pointer font-display text-sm">
-            📋 레시피 카드 <span className="text-xs text-ink-soft">— 한 줄 설명 · 칸 안내 · 결과물 · 📤 발행</span>
+            📋 레시피 카드 <span className="text-xs text-ink-soft">— 한 줄 설명 · 칸 안내 · 결과물 · 결과물 모양 · 📤 발행</span>
             {marks?.look.some((p) => p !== "title") && <span className="ml-2 text-xs text-[#6b4fd8]">✏️ 바뀐 칸이 있어요</span>}
           </summary>
           <div className="mt-2 grid gap-3 md:grid-cols-2">
@@ -443,6 +470,28 @@ export function WorkflowEditor({
                 );
               })
             )}
+            <label className="flex flex-col gap-1">
+              <span className="label">결과물 모양</span>
+              <select
+                className="input !py-1 text-sm"
+                value={formatOf(draft.result_format)}
+                title="실행이 끝나면 🎁 결과물 카드에 이 모양에 맞는 복사 버튼이 생겨요"
+                onChange={(e) => change({ ...draft, result_format: formatOf(e.target.value) })}
+              >
+                {RESULT_FORMATS.map((f) => (
+                  <option key={f.key} value={f.key}>
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+              <span className="text-xs text-ink-soft">
+                {formatOf(draft.result_format) === "blog"
+                  ? "📝 블로그용 복사: 제목·굵게·목록을 살려 붙여넣어요."
+                  : formatOf(draft.result_format) === "youtube"
+                    ? "📺 제목·설명·태그를 칸별로 복사해요. 결과물 단계 지시에 \"## 제목\" 같은 칸 제목으로 쓰라고 적어 두세요."
+                    : "📋 복사와 ⬇️ 파일로 저장만 있어요."}
+              </span>
+            </label>
             <PublishSettings
               draft={draft}
               blanks={blanks}

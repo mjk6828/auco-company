@@ -62,6 +62,14 @@ describe("✨ AI draft as the editor's recipe", () => {
     expect(after.title).toBe("소개 글");
   });
 
+  it("💬/✨ never change the 결과물 모양, even if the answer has one", () => {
+    const before: WorkflowDraft = { title: "t", nodes: [], edges: [], result_format: "blog" };
+    const sneaky = { ...answer, result_format: "youtube" } as typeof answer;
+    expect(revised(before, sneaky).result_format).toBe("blog");
+    expect("result_format" in recipeOf(sneaky)).toBe(false);
+    expect("result_format" in currentOf({ ...before, nodes: [node("n1", 1, "x")] })).toBe(false);
+  });
+
   it("sends the editor's recipe without publish settings, guides only for blanks it has", () => {
     const d: WorkflowDraft = {
       title: " 글 ",

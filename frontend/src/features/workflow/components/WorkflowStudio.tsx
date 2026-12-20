@@ -17,14 +17,19 @@ import { RecipeCard } from "./RecipeCard";
 import { RunView } from "./RunView";
 import { WorkflowEditor } from "./WorkflowEditor";
 
+/** 💬 결과로 고치기: the editor opens and asks right away with the owner's words, looking at this run (`n`: a fresh
+ * editor for each ask). */
+type Fix = { runId: number; words: string; n: number };
+
 type View =
-  | { kind: "workflow"; id: number; schedules?: boolean }
+  | { kind: "workflow"; id: number; schedules?: boolean; fix?: Fix }
   // `start`: a ✨ AI draft to begin from (each new recipe opens a fresh editor: `n`)
   | { kind: "new"; start?: WorkflowDraft; advice?: string; n?: number }
   | { kind: "run"; id: number }
   | null;
 
 let drafts = 0;
+let fixes = 0;
 
 /** Where the screen opens: `?w=<id>` a workflow (`&schedule=1` with its ⏰ window), `?run=<id>` a run. */
 function viewFrom(params: URLSearchParams): View {
@@ -158,9 +163,10 @@ export function WorkflowStudio({
         )}
         {shown?.kind === "workflow" && open && (
           <WorkflowEditor
-            key={open.id}
+            key={`${open.id}-${shown.fix?.n ?? 0}`}
             officeId={officeId}
             workflow={open}
+            fix={shown.fix}
             employees={employees}
             onDirty={markDirty}
             onSaved={saved}
@@ -189,6 +195,7 @@ export function WorkflowStudio({
             onOpenWorkflow={(id) => setView({ kind: "workflow", id })}
             approvals={approvals}
             workflows={workflows}
+            onFixRecipe={(id, runId, words) => go({ kind: "workflow", id, fix: { runId, words, n: ++fixes } })}
           />
         )}
         {!shown && loaded && workflows.length === 0 && (

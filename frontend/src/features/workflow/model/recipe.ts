@@ -1,5 +1,6 @@
 import type { Task } from "@/features/work";
 import type { FieldGuide, NodeState, RunRating, Workflow, WorkflowDraft, WorkflowEdge, WorkflowNode, WorkflowRun } from "../types";
+import { formatOf } from "./exportResult";
 import { blanksOf } from "./graph";
 import { publishBody } from "./publish";
 
@@ -96,6 +97,7 @@ export function recipeBody(d: WorkflowDraft): WorkflowDraft {
     );
   }
   if (d.deliverable !== undefined) body.deliverable = d.nodes.some((n) => n.id === d.deliverable) ? d.deliverable : null;
+  if (d.result_format !== undefined) body.result_format = formatOf(d.result_format);
   delete body.publish_stage;
   delete body.publish_to;
   return { ...body, ...publishBody(d, blanksOf(d)) };

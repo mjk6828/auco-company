@@ -6,14 +6,17 @@ import { Avatar, type Employee } from "@/features/staff";
 import { type Approval, TASK_STATUS, type Task } from "@/features/work";
 import { workflowApi } from "../api";
 import { useRunDetail } from "../hooks/useRunDetail";
+import { MAX_ASK, askProblem } from "../model/aiDraft";
+import { formatOf } from "../model/exportResult";
 import { RATINGS, STEP_STATE, type StepRow, deliverableText, nextRating, stepRows } from "../model/recipe";
 import { RUN_STATUS, askingNodes, canCancel, canHandOff, finalReport, newer, nodeTasks } from "../model/run";
 import type { RunDetail, Workflow, WorkflowRun } from "../types";
 import { RunPublishing } from "./Publish";
+import { ResultTools, copyText } from "./ResultTools";
 import { STATE_LOOK, type Selection, WorkflowCanvas } from "./WorkflowCanvas";
 
 /** One run: its steps in order (the canvas under 자세히), the picked step's result, ▶ 넘기기 · 🔁 다시 · ■ 그만하기,
- * and once done the 결과물 card (📋 복사, 👍/✏️/👎). */
+ * and once done the 결과물 card (📋 복사, 👍/✏️/👎, 💬 이 결과로 레시피 고치기). */
 export function RunView({
   runId,
   listed,
@@ -22,6 +25,7 @@ export function RunView({
   onOpenWorkflow,
   approvals = [],
   workflows = [],
+  onFixRecipe,
 }: {
   runId: number;
   /** The run as the list knows it (live): whichever copy is newer wins. */
@@ -33,6 +37,8 @@ export function RunView({
   approvals?: Approval[];
   /** The office's recipes: the run's own one says where 📤 올리기 goes. */
   workflows?: Workflow[];
+  /** 💬 이 결과로 레시피 고치기: open the run's recipe and change it with these words, looking at this run. */
+  onFixRecipe?: (workflowId: number, runId: number, words: string) => void;
 }) {
   const { detail, error } = useRunDetail(runId);
   const run = newer(listed, detail?.run);
@@ -132,6 +138,7 @@ export function RunView({
           detail={detail}
           onChanged={onChanged}
           workflow={workflows.find((w) => w.id === run.workflow_id) ?? null}
+          onFix={onFixRecipe}
         />
       )}
       {run.status === "done" && detail && (
@@ -253,30 +260,36 @@ function StepList({
   );
 }
 
-/** 🎁 결과물: the 결과물 step's result (agent output: plain text, markdown left as it is), 📋 복사, how it was used,
- * and 📤 올리기 when its recipe goes somewhere. */
+/** 🎁 결과물: the 결과물 step's result (agent output: plain text, markdown left as it is), 📋 복사, the 결과물 모양's
+ * ways out (📝 블로그용 복사 · 📺 칸별 복사 · ⬇️ 파일), how it was used, 💬 이 결과로 레시피 고치기 (only while the
+ * recipe is still there), and 📤 올리기 when its recipe goes somewhere. */
 function DeliverableCard({
   run,
   detail,
   onChanged,
   workflow,
+  onFix,
 }: {
   run: WorkflowRun;
   detail: RunDetail;
   onChanged: (r: WorkflowRun) => void;
   workflow: Workflow | null;
+  onFix?: (workflowId: number, runId: number, words: string) => void;
 }) {
   const text = deliverableText(run, detail.tasks);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fixing, setFixing] = useState(false);
+  // the recipe must still be there (a deleted one's runs have workflow_id null)
+  const canFix = onFix !== undefined && run.workflow_id !== null && workflow !== null && workflow.id === run.workflow_id;
+  const missed = run.rating === "edited" || run.rating === "unused";
 
   function copy() {
     if (!text) return;
     const failed = () => setError("복사하지 못했어요. 글을 직접 골라 복사해 주세요.");
     // No clipboard API outside a secure context (e.g. http://<LAN-IP>): say so instead of throwing.
-    Promise.resolve()
-      .then(() => navigator.clipboard.writeText(text))
+    copyText(text)
       .then(() => {
         setCopied(true);
         setTimeout(() => setCopied(false), 2000);
@@ -311,6 +324,14 @@ function DeliverableCard({
       ) : (
         <p className="rounded-xl bg-cream px-3 py-2 text-sm text-ink-soft">결과물 단계의 글이 비어 있어요. 단계를 눌러 각자의 결과를 볼 수 있어요.</p>
       )}
+      {text && (
+        <ResultTools
+          text={text}
+          format={formatOf(workflow?.result_format)}
+          title={run.title}
+          date={new Date(run.created_at)}
+        />
+      )}
       <div className="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label="결과물 평가">
         <span className="text-sm text-ink-soft">이 결과물, 어땠어요?</span>
         {RATINGS.map((r) => (
@@ -328,9 +349,71 @@ function DeliverableCard({
           </button>
         ))}
       </div>
+      {canFix &&
+        (fixing ? (
+          <FixForm
+            runId={run.id}
+            onCancel={() => setFixing(false)}
+            onGo={(words) => onFix(run.workflow_id!, run.id, words)}
+          />
+        ) : (
+          <div
+            className={`mt-2 flex flex-wrap items-center gap-2 ${missed ? "rounded-xl bg-[#f6f2ff] px-3 py-2" : ""}`}
+          >
+            {missed && <span className="text-sm">💬 무엇이 아쉬웠는지 말해 주면 레시피를 고쳐 드려요.</span>}
+            <button
+              type="button"
+              className={`btn !py-1 text-sm ${missed ? "btn-primary" : "btn-ghost"}`}
+              title="이 실행의 결과를 AI에게 보여 주고 레시피 지시를 고쳐요. 💾 저장해야 반영돼요."
+              onClick={() => setFixing(true)}
+            >
+              💬 이 결과로 레시피 고치기
+            </button>
+          </div>
+        ))}
       {error && <p className="mt-2 text-sm text-[#d14b4b]">{error}</p>}
       <RunPublishing run={run} workflow={workflow} />
     </section>
+  );
+}
+
+/** 💬 "무엇이 아쉬웠어요?" in one line, then the recipe's editor opens and 💬 고치기 starts with it. */
+function FixForm({ runId, onGo, onCancel }: { runId: number; onGo: (words: string) => void; onCancel: () => void }) {
+  const [words, setWords] = useState("");
+  const why = askProblem(words);
+
+  function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (why) return;
+    onGo(words.trim());
+  }
+
+  return (
+    <form className="mt-2 flex flex-col gap-2 rounded-xl border-2 border-[#c9b8ff] bg-[#f6f2ff] p-3" onSubmit={submit}>
+      <label className="flex flex-col gap-1">
+        <span className="font-display text-sm">💬 무엇이 아쉬웠어요?</span>
+        <input
+          className="input !py-1 text-sm"
+          autoFocus
+          maxLength={MAX_ASK}
+          placeholder="예: 글이 너무 길고, 사진 넣을 자리를 안 알려 줬어요"
+          value={words}
+          onChange={(e) => setWords(e.target.value)}
+        />
+      </label>
+      <p className="text-xs text-ink-soft">
+        레시피 편집기가 열리고, AI가 #{runId} 실행 결과와 이 말을 보고 지시를 고쳐요. 바뀐 단계를 읽어 보고 💾 저장해야
+        반영돼요. claude 사용량이 조금 들어요. ({words.trim().length}/{MAX_ASK})
+      </p>
+      <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" className="btn btn-ghost !py-1 text-sm" onClick={onCancel}>
+          취소
+        </button>
+        <button type="submit" className="btn btn-primary !py-1 text-sm" disabled={why !== null} title={why ?? undefined}>
+          💬 레시피 고치러 가기
+        </button>
+      </div>
+    </form>
   );
 }
 

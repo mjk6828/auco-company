@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { WorkflowDraft } from "../types";
+import type { Workflow, WorkflowDraft } from "../types";
 import {
   MAX_NODES,
   addNode,
@@ -8,6 +8,7 @@ import {
   cannotConnect,
   connect,
   disconnect,
+  draftOf,
   looseNodes,
   mergeSnapshot,
   moveNode,
@@ -95,5 +96,31 @@ describe("removeNode and the 결과물", () => {
     const d = { ...picture(), deliverable: "n1" };
     expect(removeNode(d, "n1").deliverable).toBeNull();
     expect(removeNode({ ...d, deliverable: "n2" }, "n1").deliverable).toBe("n2");
+  });
+});
+
+describe("draftOf and the 결과물 모양", () => {
+  const saved = (extra: Partial<Workflow>): Workflow => ({
+    id: 1,
+    office_id: 1,
+    title: "t",
+    nodes: [],
+    edges: [],
+    blanks: [],
+    version: 1,
+    created_at: "",
+    updated_at: "",
+    about: "",
+    fields: {},
+    deliverable: null,
+    result_node: null,
+    publish_stage: "ready",
+    publish_to: null,
+    auto_off_reason: "",
+    ...extra,
+  });
+  it("reads the saved 결과물 모양, missing (older backend) as plain", () => {
+    expect(draftOf(saved({ result_format: "youtube" })).result_format).toBe("youtube");
+    expect(draftOf(saved({})).result_format).toBe("plain");
   });
 });

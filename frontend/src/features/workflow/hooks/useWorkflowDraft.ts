@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "@/shared/api";
 import { workflowApi } from "../api";
-import type { AiWorkflowDraft, RecipeNow } from "../types";
+import type { AiWorkflowDraft, RecipeNow, RunLook } from "../types";
 
 // When a draft was stopped last: the server needs a moment to end that claude run.
 let lastStop = 0;
@@ -27,9 +27,9 @@ export function useWorkflowDraft(officeId: number) {
 
   /** ✨ a new recipe from one line. */
   const draw = (goal: string) => ask((signal) => workflowApi.draft(officeId, goal.trim(), signal));
-  /** 💬 the editor's recipe changed as asked. */
-  const revise = (words: string, current: RecipeNow) =>
-    ask((signal) => workflowApi.revise(officeId, words.trim(), current, signal));
+  /** 💬 the editor's recipe changed as asked (`from`: also looking at that finished run). */
+  const revise = (words: string, current: RecipeNow, from?: RunLook) =>
+    ask((signal) => workflowApi.revise(officeId, words.trim(), current, signal, from));
 
   async function ask(call: (signal: AbortSignal) => Promise<AiWorkflowDraft>): Promise<AiWorkflowDraft | null> {
     running.current?.abort();
