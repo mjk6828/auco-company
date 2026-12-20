@@ -19,18 +19,23 @@ import {
   removeNode,
 } from "../model/graph";
 import { publishProblem } from "../model/publish";
-import { MAX_ABOUT, MAX_EXAMPLE, MAX_HINT, guideOf, nodeOrder, recipeBody } from "../model/recipe";
+import { MAX_ABOUT, MAX_EXAMPLE, MAX_HINT, guideOf, recipeBody } from "../model/recipe";
+import { chainOf, orderOf } from "../model/steps";
 import type { Schedule, Workflow, WorkflowDraft, WorkflowRun } from "../types";
 import { NodeInspector } from "./NodeInspector";
 import { PublishSettings } from "./Publish";
 import { RunDialog } from "./RunDialog";
 import { ScheduleDialog } from "./ScheduleDialog";
+import { StepList } from "./StepList";
 import { EMPLOYEE_DRAG, type Selection, WorkflowCanvas } from "./WorkflowCanvas";
 
 /** Unsaved changes, and the version they were made on (null: a new workflow). */
 type Edits = { draft: WorkflowDraft; base: number | null };
 
-/** Draw one workflow: employees in, arrows between, 💾 save, ▶ run, 🗑️ delete. */
+/** 📋 step cards (the default) or the 🧩 picture (고급: branches and joins). */
+type Mode = "list" | "picture";
+
+/** Edit one recipe: 📋 step cards or the 🧩 picture, the recipe card's look, 💾 save, ▶ run, 🗑️ delete. */
 export function WorkflowEditor({
   officeId,
   workflow,
@@ -76,6 +81,10 @@ export function WorkflowEditor({
   const [deleting, setDeleting] = useState(false);
   const [running, setRunning] = useState(false);
   const [scheduling, setScheduling] = useState(showSchedules && workflow !== null);
+  // new recipes and ✨ drafts open as a list; a saved one too unless it has branches
+  const [mode, setMode] = useState<Mode>(() =>
+    workflow === null || chainOf(workflow.nodes, workflow.edges) !== null ? "list" : "picture",
+  );
   const sending = useRef(false);
 
   const latest = useRef<Edits | null>(null); // the newest edits, set in event handlers (read after awaits)
@@ -168,11 +177,32 @@ export function WorkflowEditor({
   const cannotRun = dirty ? "먼저 💾 저장해 주세요." : issues.run[0] ?? null;
 
   const nameOf = (id: number | null) => employees.find((e) => e.id === id)?.name ?? "직원 없음";
-  const order = nodeOrder(draft.nodes, draft.edges);
+  const order = orderOf(draft.nodes, draft.edges);
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
-      <p className="font-display text-sm text-ink-soft">🛠 고급: 워크플로우 편집</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="font-display text-sm text-ink-soft">📋 레시피 고치기</p>
+        <div className="ml-auto flex gap-1 rounded-full bg-white p-1 shadow-sm" role="group" aria-label="보기">
+          {(
+            [
+              ["list", "📋 목록", "단계를 위에서 아래로 놓고 고쳐요"],
+              ["picture", "🧩 그림(고급)", "갈래·합치기를 화살표로 그려요"],
+            ] as const
+          ).map(([m, label, hint]) => (
+            <button
+              key={m}
+              type="button"
+              aria-pressed={mode === m}
+              title={hint}
+              className={`rounded-full px-3 py-1 text-sm ${mode === m ? "bg-brand font-display text-white" : "text-ink-soft hover:bg-[#fff4ea]"}`}
+              onClick={() => setMode(m)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
       {initial && workflow === null && (
         <div className="rounded-2xl border-2 border-dashed border-[#c9b8ff] bg-[#f6f2ff] px-3 py-2 text-sm" role="note">
           <p>✨ AI 초안이에요. 노드마다 지시를 읽어 보고 고친 뒤 💾 저장해 주세요. 저장하기 전에는 아무것도 실행되지 않아요.</p>
@@ -336,71 +366,81 @@ export function WorkflowEditor({
         </div>
       </details>
 
-      <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-white px-3 py-2 shadow-sm">
-        <span className="text-xs text-ink-soft">직원을 캔버스로 끌어다 놓거나 ＋</span>
-        {employees.map((e) => (
-          <span
-            key={e.id}
-            draggable
-            onDragStart={(ev) => {
-              ev.dataTransfer.setData(EMPLOYEE_DRAG, String(e.id));
-              ev.dataTransfer.effectAllowed = "copy";
-            }}
-            className="flex cursor-grab items-center gap-1 rounded-full border-2 border-line bg-[#fffaf3] py-0.5 pl-1 pr-1 text-sm active:cursor-grabbing"
-          >
-            <Avatar {...e} size={20} />
-            {e.name}
-            <button
-              type="button"
-              className="rounded-full px-1.5 text-brand hover:bg-[#ffeee6]"
-              aria-label={`${e.name} 노드 더하기`}
-              disabled={draft.nodes.length >= MAX_NODES}
-              onClick={() => place(e.id)}
-            >
-              ＋
-            </button>
-          </span>
-        ))}
-        {employees.length === 0 && <span className="text-sm text-ink-soft">사무실에 직원이 없어요. 먼저 채용해 주세요.</span>}
-        <span className="ml-auto text-xs text-ink-soft">
-          노드 {draft.nodes.length}/{MAX_NODES}
-        </span>
-      </div>
-
-      <div className={`grid min-h-0 flex-1 gap-3 ${node ? "lg:grid-cols-[1fr_320px]" : ""}`}>
-        <div className="min-h-[420px] min-w-0">
-          <WorkflowCanvas
-            nodes={draft.nodes}
-            edges={draft.edges}
-            employees={employees}
-            selected={selected}
-            onSelect={setSelected}
-            editable
-            onMove={(id, x, y) => change(moveNode(draft, id, x, y))}
-            onConnect={link}
-            onDisconnect={(s, t) => change(disconnect(draft, s, t))}
-            onRemove={(id) => {
-              change(removeNode(draft, id));
-              setSelected(null);
-            }}
-            onDropEmployee={place}
-            problems={issues.nodes}
-          />
+      {mode === "list" && (
+        <div className="min-h-0 flex-1 overflow-y-auto pb-2">
+          <StepList draft={draft} employees={employees} problems={issues.nodes} onChange={(next) => change(next)} />
         </div>
-        {node && (
-          <aside className="card overflow-y-auto p-4">
-            <NodeInspector
-              key={node}
-              draft={draft}
-              nodeId={node}
-              employees={employees}
-              problems={issues.nodes[node] ?? []}
-              onChange={change}
-              onDone={() => setSelected(null)}
-            />
-          </aside>
-        )}
-      </div>
+      )}
+
+      {mode === "picture" && (
+        <>
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-white px-3 py-2 shadow-sm">
+            <span className="text-xs text-ink-soft">직원을 캔버스로 끌어다 놓거나 ＋</span>
+            {employees.map((e) => (
+              <span
+                key={e.id}
+                draggable
+                onDragStart={(ev) => {
+                  ev.dataTransfer.setData(EMPLOYEE_DRAG, String(e.id));
+                  ev.dataTransfer.effectAllowed = "copy";
+                }}
+                className="flex cursor-grab items-center gap-1 rounded-full border-2 border-line bg-[#fffaf3] py-0.5 pl-1 pr-1 text-sm active:cursor-grabbing"
+              >
+                <Avatar {...e} size={20} />
+                {e.name}
+                <button
+                  type="button"
+                  className="rounded-full px-1.5 text-brand hover:bg-[#ffeee6]"
+                  aria-label={`${e.name} 노드 더하기`}
+                  disabled={draft.nodes.length >= MAX_NODES}
+                  onClick={() => place(e.id)}
+                >
+                  ＋
+                </button>
+              </span>
+            ))}
+            {employees.length === 0 && <span className="text-sm text-ink-soft">사무실에 직원이 없어요. 먼저 채용해 주세요.</span>}
+            <span className="ml-auto text-xs text-ink-soft">
+              노드 {draft.nodes.length}/{MAX_NODES}
+            </span>
+          </div>
+
+          <div className={`grid min-h-0 flex-1 gap-3 ${node ? "lg:grid-cols-[1fr_320px]" : ""}`}>
+            <div className="min-h-[420px] min-w-0">
+              <WorkflowCanvas
+                nodes={draft.nodes}
+                edges={draft.edges}
+                employees={employees}
+                selected={selected}
+                onSelect={setSelected}
+                editable
+                onMove={(id, x, y) => change(moveNode(draft, id, x, y))}
+                onConnect={link}
+                onDisconnect={(s, t) => change(disconnect(draft, s, t))}
+                onRemove={(id) => {
+                  change(removeNode(draft, id));
+                  setSelected(null);
+                }}
+                onDropEmployee={place}
+                problems={issues.nodes}
+              />
+            </div>
+            {node && (
+              <aside className="card overflow-y-auto p-4">
+                <NodeInspector
+                  key={node}
+                  draft={draft}
+                  nodeId={node}
+                  employees={employees}
+                  problems={issues.nodes[node] ?? []}
+                  onChange={change}
+                  onDone={() => setSelected(null)}
+                />
+              </aside>
+            )}
+          </div>
+        </>
+      )}
 
       {scheduling && workflow && (
         <ScheduleDialog
