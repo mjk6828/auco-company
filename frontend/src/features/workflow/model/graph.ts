@@ -24,6 +24,8 @@ export function draftOf(w: Workflow): WorkflowDraft {
     about: w.about ?? "",
     fields: w.fields ?? {},
     deliverable: w.deliverable ?? null,
+    publish_stage: w.publish_stage ?? "ready",
+    publish_to: w.publish_to ?? null,
   };
 }
 

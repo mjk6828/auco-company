@@ -1,6 +1,7 @@
 import type { Task } from "@/features/work";
 import type { FieldGuide, NodeState, RunRating, Workflow, WorkflowDraft, WorkflowEdge, WorkflowNode, WorkflowRun } from "../types";
 import { blanksOf } from "./graph";
+import { publishBody } from "./publish";
 
 /** Limits checked again by the backend (work/domain/workflow.py). */
 export const MAX_ABOUT = 80;
@@ -81,7 +82,8 @@ export function stepRows(run: WorkflowRun, asking: Set<string> = new Set()): Ste
   });
 }
 
-/** What the editor sends: guides only for blanks it has, and a 결과물 node that is still there (else the last). */
+/** What the editor sends: guides only for blanks it has, a 결과물 node that is still there (else the last), and the 📤
+ * target only while its blank is still in the orders. */
 export function recipeBody(d: WorkflowDraft): WorkflowDraft {
   const body: WorkflowDraft = { ...d, title: d.title.trim() };
   if (d.about !== undefined) body.about = d.about.trim();
@@ -94,7 +96,9 @@ export function recipeBody(d: WorkflowDraft): WorkflowDraft {
     );
   }
   if (d.deliverable !== undefined) body.deliverable = d.nodes.some((n) => n.id === d.deliverable) ? d.deliverable : null;
-  return body;
+  delete body.publish_stage;
+  delete body.publish_to;
+  return { ...body, ...publishBody(d, blanksOf(d)) };
 }
 
 /** A blank's guide (empty strings when none). */

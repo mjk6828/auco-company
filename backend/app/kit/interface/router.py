@@ -49,7 +49,14 @@ def kit_json(p: KitPreview, with_doc: bool = False) -> dict[str, Any]:
             for r in k.roles
         ],
         "recipes": [
-            {"title": r.title, "about": r.about, "steps": len(r.nodes), "fields": list(r.fields)} for r in k.recipes
+            {
+                "title": r.title,
+                "about": r.about,
+                "steps": len(r.nodes),
+                "fields": list(r.fields),
+                "publish": r.publish_stage if r.publish_to else "ready",  # 📤
+            }
+            for r in k.recipes
         ],
         **({"doc": kit_doc(k)} if with_doc else {}),
     }

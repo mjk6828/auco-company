@@ -9,6 +9,7 @@ import { ratingEmoji } from "../model/recipe";
 import { RUN_STATUS } from "../model/run";
 import { daysLabel, missingBlanks, nextOf, whenLabel } from "../model/schedule";
 import type { Schedule, Workflow, WorkflowRun } from "../types";
+import { RecipePublishing } from "./Publish";
 import { RunDialog } from "./RunDialog";
 
 const MAX_FACES = 4;
@@ -28,7 +29,7 @@ function Go({ to, className, title, children }: { to: CardAction; className: str
   );
 }
 
-/** 📋 One recipe as a card: what it does, how it last went, ▶ 돌리기, ⏰ 예약, ⋯ 고급: 순서 고치기. */
+/** 📋 One recipe as a card: what it does, how it last went, 📤 발행 (record, 🤖 suggestion), ▶ 돌리기, ⏰ 예약, ⋯ 고급. */
 export function RecipeCard({
   workflow: w,
   employees,
@@ -38,6 +39,7 @@ export function RecipeCard({
   schedule,
   openRun,
   onStarted,
+  onSaved,
 }: {
   workflow: Workflow;
   employees: Employee[];
@@ -48,6 +50,8 @@ export function RecipeCard({
   schedule: CardAction;
   openRun: (runId: number) => CardAction;
   onStarted: (r: WorkflowRun) => void;
+  /** The recipe changed here (🤖 켜기): show it right away (the live message confirms it). */
+  onSaved?: (w: Workflow) => void;
 }) {
   const [filling, setFilling] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -131,6 +135,7 @@ export function RecipeCard({
         </p>
       )}
       {short && <p className="text-[11px] text-[#c24a4a]">예약에 채울 칸 값이 모자라요. ⏰ 예약에서 채워 주세요.</p>}
+      <RecipePublishing workflow={w} onSaved={onSaved} />
 
       <div className="flex flex-wrap gap-1.5">
         <button

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from datetime import timedelta
-from typing import Optional
+from typing import Optional, cast
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -53,13 +53,14 @@ from .staff.interface.router import build_router as staff_router
 from .work.application import divisions as division_cases
 from .work.application import github as github_cases
 from .work.application import issues as issue_cases
+from .work.application import publish as publish_cases
 from .work.application import schedules as schedule_cases
 from .work.application import use_cases as work
 from .work.application import workflows as workflow_cases
 from .work.application.ask_once import AskOnce
 from .work.application.workflow_draft import DraftWorkflow
-from .work.domain.events import AgentSessionSeen, IssueChanged, TaskChanged, TaskFinished, TaskStarted
-from .work.domain.ports import AgentRunner, IssueTracker
+from .work.domain.events import AgentSessionSeen, IssueChanged, RunChanged, TaskChanged, TaskFinished, TaskStarted
+from .work.domain.ports import AgentRunner, IssueTracker, PullRequests
 from .work.domain.task import TaskStatus
 from .work.infrastructure.approvals import AsyncioApprovalWaiter, SqlApprovalRepository
 from .work.infrastructure.claude_cli import ClaudeCliRunner
@@ -73,6 +74,7 @@ from .work.infrastructure.division_issues import SqlDivisionIssueRepository
 from .work.infrastructure.github_cli import GitHubCliTracker
 from .work.infrastructure.issues import SqlIssueRepository
 from .work.infrastructure.live import publish_work_to_live
+from .work.infrastructure.publications import SqlPublicationRepository
 from .work.infrastructure.queue import AsyncioTaskQueue
 from .work.infrastructure.repository import SqlTaskRepository
 from .work.infrastructure.scheduler import Ticker
@@ -85,6 +87,7 @@ from .work.interface.github import build_router as github_router
 from .work.interface.issues import build_router as issues_router
 from .work.interface.mcp import PATH as MCP_PATH
 from .work.interface.mcp import build_mcp
+from .work.interface.publish import build_router as publish_router
 from .work.interface.router import build_router as work_router
 from .work.interface.schedules import build_router as schedules_router
 from .work.interface.workflows import build_router as workflows_router
@@ -258,6 +261,22 @@ def create_app(
     rate_run = workflow_cases.RateRun(run_repo, bus)
     list_runs, get_run = workflow_cases.ListRuns(run_repo), workflow_cases.GetRun(run_repo, task_repo)
     clear_office_workflows = workflow_cases.ClearOfficeWorkflows(workflow_repo, run_repo, task_repo, schedule_repo)
+    # ---------- 📤 발행 ----------
+    publication_repo = SqlPublicationRepository(db)
+    publish_deps = (
+        run_repo,
+        workflow_repo,
+        task_repo,
+        workplaces,
+        tracker,
+        cast(PullRequests, tracker),
+        publication_repo,
+    )
+    preview_publish = publish_cases.PreviewPublish(*publish_deps)
+    publish_run = publish_cases.PublishRun(*publish_deps, bus=bus)
+    list_publications = publish_cases.ListPublications(workflow_repo, run_repo, publication_repo)
+    turn_auto = publish_cases.TurnAutoPublishing(workflow_repo, run_repo, publication_repo, bus)
+    react_to_runs = publish_cases.ReactToRuns(publish_run, preview_publish, workflow_repo, bus)
     schedule_deps = (schedule_repo, workflow_repo, bus, utcnow)
     create_schedule, update_schedule = (
         schedule_cases.CreateSchedule(*schedule_deps),
@@ -276,6 +295,7 @@ def create_app(
     async def _office_closed(ev: OfficeClosed) -> None:
         clear_office_issues(ev.office_id)  # first: cancellations while the staff leaves must not move issues on
         clear_office_workflows(ev.office_id)  # (nor workflow runs)
+        publication_repo.delete_by_office(ev.office_id)
         await dismiss_office_staff(ev.office_id)
         await advance_division.offices_changed()  # 🏢 a team issue of a running division issue may be gone
 
@@ -320,6 +340,7 @@ def create_app(
     bus.subscribe(TaskFinished, _task_finished)
     bus.subscribe(AgentSessionSeen, _session_seen)
     bus.subscribe(SkillRemoved, _skill_removed)
+    bus.subscribe(RunChanged, react_to_runs)  # 📤 🤖 automatic publishing, and 👎 turning it off
     publish_staff_to_live(bus, hub, skill_library)
     publish_work_to_live(bus, hub)
     publish_skills_to_live(bus, hub)
@@ -441,10 +462,12 @@ def create_app(
         )
     )
     app.include_router(schedules_router(create_schedule, update_schedule, delete_schedule, list_schedules))
+    app.include_router(publish_router(preview_publish, publish_run, list_publications, turn_auto))
     app.include_router(live_router(hub))
     app.router.add_route(MCP_PATH, mcp_app, methods=["GET", "POST", "DELETE"], include_in_schema=False)
     app.state.request_approval = request_approval  # tests ask approvals directly through this
     app.state.fire_schedules = fire_schedules  # and tick the schedules at a time of their choosing
+    app.state.auto_publish = react_to_runs  # and wait for 🤖 automatic publishing (`idle()`)
     return app
 
 

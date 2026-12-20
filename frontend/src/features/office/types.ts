@@ -79,6 +79,8 @@ export interface KitRecipe {
   steps: number;
   /** 채울 칸 names. */
   fields: string[];
+  /** 📤 발행 단계 it is made with: "confirm" = a GitHub PR after the owner checks it. */
+  publish?: "ready" | "confirm";
 }
 
 export interface KitInstall {

@@ -148,6 +148,16 @@ describe("recipeBody", () => {
   it("leaves out what the draft doesn't have (the saved look stays)", () => {
     const body = recipeBody({ title: "t", nodes: [], edges: [] });
     expect("about" in body || "fields" in body || "deliverable" in body).toBe(false);
+    expect("publish_stage" in body || "publish_to" in body).toBe(false);
+  });
+  it("sends the 📤 target while its blank is there, and drops it (back to ready) when it is gone", () => {
+    const target = { kind: "github_pr" as const, branch_blank: "주제" };
+    const kept = recipeBody({ ...draft, publish_stage: "confirm", publish_to: target });
+    expect(kept.publish_stage).toBe("confirm");
+    expect(kept.publish_to).toEqual(target);
+    const gone = recipeBody({ ...draft, publish_stage: "confirm", publish_to: { ...target, branch_blank: "브랜치" } });
+    expect(gone.publish_stage).toBe("ready");
+    expect(gone.publish_to).toBeNull();
   });
 });
 

@@ -10,9 +10,9 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
 
-from ...shared.domain import Invalid, utcnow
+from ...shared.domain import Conflict, Invalid, utcnow
 from ...shared.prompt_blocks import visible_text
 
 MAX_NODES = 8
@@ -27,7 +27,11 @@ MAX_FILLED_PROMPT = 8000  # an order with its blanks filled in
 MAX_ABOUT = 80  # 📋 the recipe card's one line
 MAX_HINT = 60  # 채울 칸: what to write
 MAX_EXAMPLE = 100  # 채울 칸: an example value
-PUBLISH_STAGES = ("ready",)  # 발행 단계: only "발행 직전까지" for now (later: "confirm", "auto")
+PUBLISH_STAGES = ("ready", "confirm", "auto")  # 📤 발행 단계: 발행 직전까지 / 확인 후 올리기 / 자동으로 올리기
+PUBLISH_KINDS = ("github_pr",)  # 📤 where a recipe's result goes (one platform at a time)
+AUTO_OFF_EDITED = "레시피의 단계·지시를 고쳐서 확인 후 올리기로 바꿨어요."
+AUTO_OFF_TARGET = "올릴 곳을 바꿔서 확인 후 올리기로 바꿨어요."
+KEEP: Any = object()  # "leave it as it is" for a value where None means "none"
 
 _NODE_ID = re.compile(r"[A-Za-z0-9]{1,12}")
 BLANK = re.compile(r"\{([\w ]{1," + str(MAX_BLANK_NAME) + r"})\}")
@@ -60,6 +64,24 @@ class Node:
 class Edge:
     source: str
     target: str
+
+
+@dataclass(frozen=True)
+class PublishTarget:
+    """📤 where a finished run's result is put by the app (never chosen by an agent). `github_pr`: a pull request
+    of the branch `auco/<the value of blank branch_blank>` in the office folder's GitHub origin."""
+
+    kind: str
+    branch_blank: str
+
+    @classmethod
+    def of(cls, kind: Any, branch_blank: Any) -> PublishTarget:
+        if kind not in PUBLISH_KINDS:
+            raise Invalid("올릴 곳은 GitHub PR만 고를 수 있어요.")
+        name = _line(branch_blank) if isinstance(branch_blank, str) else ""
+        if not name or not BLANK.fullmatch("{" + name + "}"):
+            raise Invalid("브랜치 이름을 받을 빈칸을 골라 주세요.")
+        return cls(kind, name)
 
 
 @dataclass(frozen=True)
@@ -187,6 +209,9 @@ class Workflow:
     fields: dict[str, FieldHint] = field(default_factory=dict)  # blank name → guide (only blanks it has)
     deliverable: Optional[str] = None  # the node whose result is the 결과물 (None: the last node)
     publish_stage: str = "ready"
+    publish_to: Optional[PublishTarget] = None  # 📤 needed for confirm / auto
+    auto_off_reason: str = ""  # 📤 why 자동으로 올리기 was turned off by the app (shown until the owner changes it)
+    auto_since: Optional[datetime] = None  # 📤 when 🤖 was turned on: only runs started after it go up by themselves
 
     @classmethod
     def create(cls, office_id: int, title: str, nodes: Iterable[Node], edges: Iterable[Edge]) -> Workflow:
@@ -207,7 +232,11 @@ class Workflow:
         except Invalid:
             self.nodes = old
             raise
+        picture = lambda ns: [(n.id, n.employee_id, n.prompt, n.confirm) for n in ns]  # noqa: E731 — not x, y
+        moved = picture(old) != picture(nodes) or set(self.edges) != set(edges)
         self.title, self.edges = title, edges
+        if moved:  # 🤖 trust was earned by the old steps
+            self.turn_auto_off(AUTO_OFF_EDITED)
         self._tidy()
         self._touch()
 
@@ -217,8 +246,10 @@ class Workflow:
         fields: Optional[Mapping[str, FieldHint]] = None,
         deliverable: Optional[str] = "",
         publish_stage: Optional[str] = None,
+        publish_to: Any = KEEP,
     ) -> None:
-        """📋 how the recipe shows itself. None (or "" for `deliverable`) leaves that part as it is."""
+        """📋 how the recipe shows itself. None (or "" for `deliverable`, KEEP for `publish_to`) leaves that part
+        as it is. 🤖 auto can't be picked here: only `turn_auto_on`, after the app suggested it."""
         if about is not None:
             text = _line(about)
             if len(text) > MAX_ABOUT:
@@ -230,11 +261,42 @@ class Workflow:
             if deliverable is not None and deliverable not in {n.id for n in self.nodes}:
                 raise Invalid("결과물로 고른 노드가 없어요.")
             self.deliverable = deliverable
-        if publish_stage is not None:
+        if publish_to is not KEEP:
+            if publish_to is not None and not isinstance(publish_to, PublishTarget):
+                raise Invalid("올릴 곳이 올바르지 않아요.")
+            if publish_to != self.publish_to:  # 🤖 trust was earned on the old target
+                self.turn_auto_off(AUTO_OFF_TARGET)
+            self.publish_to = publish_to
+        if publish_stage is not None and publish_stage != self.publish_stage:
             if publish_stage not in PUBLISH_STAGES:
-                raise Invalid("지금은 '발행 직전까지'만 고를 수 있어요.")
+                raise Invalid("발행 단계는 ready, confirm, auto 중 하나예요.")
+            if publish_stage == "auto":
+                raise Invalid("자동으로 올리기는 앱이 제안한 뒤에 켤 수 있어요.")
             self.publish_stage = publish_stage
+            self.auto_off_reason, self.auto_since = "", None
         self._tidy()
+        if isinstance(publish_to, PublishTarget) and self.publish_to is None:
+            raise Invalid(f"브랜치 이름을 받을 빈칸 {{{publish_to.branch_blank}}}이 지시에 없어요.")
+        if self.publish_stage != "ready" and self.publish_to is None:
+            raise Invalid("확인 후 올리기·자동으로 올리기는 올릴 곳을 먼저 정해 주세요.")
+
+    def turn_auto_on(self, suggested: bool) -> None:
+        """🤖 the owner took the app's suggestion (recent runs were all 👍 and published)."""
+        if self.publish_to is None or self.publish_stage != "confirm":
+            raise Invalid("확인 후 올리기인 레시피만 자동으로 바꿀 수 있어요.")
+        if not suggested:
+            raise Conflict("아직 자동으로 올릴 만큼 확인이 쌓이지 않았어요.")
+        self.publish_stage, self.auto_off_reason = "auto", ""
+        self.auto_since = utcnow()
+        self._touch()
+
+    def turn_auto_off(self, reason: str) -> bool:
+        """🤖 → 📤 confirm (an automatic publish failed, or a run got 👎). False if it was not automatic."""
+        if self.publish_stage != "auto":
+            return False
+        self.publish_stage, self.auto_off_reason, self.auto_since = "confirm", reason, None
+        self._touch()
+        return True
 
     def _tidy(self) -> None:
         """Guides only for blanks it still has; a result node that is gone means the last node again."""
@@ -243,6 +305,8 @@ class Workflow:
         except Invalid:
             names = set()
         self.fields = {k: v for k, v in self.fields.items() if k in names}
+        if self.publish_to is not None and self.publish_to.branch_blank not in names:
+            self.publish_to, self.publish_stage = None, "ready"  # the blank it named is gone
         if self.deliverable is not None and self.deliverable not in {n.id for n in self.nodes}:
             self.deliverable = None
 

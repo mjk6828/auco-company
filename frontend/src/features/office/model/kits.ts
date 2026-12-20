@@ -1,4 +1,4 @@
-import type { Kit } from "../types";
+import type { Kit, KitRecipe } from "../types";
 
 /** Limits checked again by the backend (office/domain/office.py). */
 export const MAX_BRIEF = 1000;
@@ -10,6 +10,13 @@ const NOT_IN_FOLDER_NAMES = /[\\/:*?"<>|]/g;
 /** "직원 2명 · 레시피 1개" */
 export function kitSummary(kit: Pick<Kit, "roles" | "recipes">): string {
   return `직원 ${kit.roles.length}명 · 레시피 ${kit.recipes.length}개`;
+}
+
+/** 📤 the small chip a kit recipe gets when it is made to publish (null: 발행 직전까지). */
+export function publishChip(recipe: Pick<KitRecipe, "publish">): { label: string; title: string } | null {
+  return recipe.publish === "confirm"
+    ? { label: "📤 확인 후 PR", title: "끝나면 결과를 미리 보고, 눌러야 GitHub PR로 올라가요" }
+    : null;
 }
 
 /** What the folder name becomes for an office name, like the backend: path characters → "-", no dots/spaces at the ends. */

@@ -8,7 +8,8 @@ import { workflowApi } from "../api";
 import { useRunDetail } from "../hooks/useRunDetail";
 import { RATINGS, STEP_STATE, type StepRow, deliverableText, nextRating, stepRows } from "../model/recipe";
 import { RUN_STATUS, askingNodes, canCancel, canHandOff, finalReport, newer, nodeTasks } from "../model/run";
-import type { RunDetail, WorkflowRun } from "../types";
+import type { RunDetail, Workflow, WorkflowRun } from "../types";
+import { RunPublishing } from "./Publish";
 import { STATE_LOOK, type Selection, WorkflowCanvas } from "./WorkflowCanvas";
 
 /** One run: its steps in order (the canvas under 자세히), the picked step's result, ▶ 넘기기 · 🔁 다시 · ■ 그만하기,
@@ -20,6 +21,7 @@ export function RunView({
   onChanged,
   onOpenWorkflow,
   approvals = [],
+  workflows = [],
 }: {
   runId: number;
   /** The run as the list knows it (live): whichever copy is newer wins. */
@@ -29,6 +31,8 @@ export function RunView({
   onOpenWorkflow?: (workflowId: number) => void;
   /** The office's waiting 🙋 approvals: nodes asking for one say so. */
   approvals?: Approval[];
+  /** The office's recipes: the run's own one says where 📤 올리기 goes. */
+  workflows?: Workflow[];
 }) {
   const { detail, error } = useRunDetail(runId);
   const run = newer(listed, detail?.run);
@@ -122,7 +126,14 @@ export function RunView({
           <Link href={`/office/${run.office_id}`} className="underline">사무실에서 답하기</Link>
         </p>
       )}
-      {run.status === "done" && detail && <DeliverableCard run={run} detail={detail} onChanged={onChanged} />}
+      {run.status === "done" && detail && (
+        <DeliverableCard
+          run={run}
+          detail={detail}
+          onChanged={onChanged}
+          workflow={workflows.find((w) => w.id === run.workflow_id) ?? null}
+        />
+      )}
       {run.status === "done" && detail && (
         <FinalReport
           report={finalReport(detail.tasks)}
@@ -242,8 +253,19 @@ function StepList({
   );
 }
 
-/** 🎁 결과물: the 결과물 step's result (agent output: plain text, markdown left as it is), 📋 복사, and how it was used. */
-function DeliverableCard({ run, detail, onChanged }: { run: WorkflowRun; detail: RunDetail; onChanged: (r: WorkflowRun) => void }) {
+/** 🎁 결과물: the 결과물 step's result (agent output: plain text, markdown left as it is), 📋 복사, how it was used,
+ * and 📤 올리기 when its recipe goes somewhere. */
+function DeliverableCard({
+  run,
+  detail,
+  onChanged,
+  workflow,
+}: {
+  run: WorkflowRun;
+  detail: RunDetail;
+  onChanged: (r: WorkflowRun) => void;
+  workflow: Workflow | null;
+}) {
   const text = deliverableText(run, detail.tasks);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -307,6 +329,7 @@ function DeliverableCard({ run, detail, onChanged }: { run: WorkflowRun; detail:
         ))}
       </div>
       {error && <p className="mt-2 text-sm text-[#d14b4b]">{error}</p>}
+      <RunPublishing run={run} workflow={workflow} />
     </section>
   );
 }

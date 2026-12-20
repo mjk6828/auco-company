@@ -171,3 +171,26 @@ class FakeTracker:
         self.calls.append(("close", repo, number))
         self._check()
         self.closed.append((repo, number))
+
+    # 📤 pull requests: `branches` exist in every folder; `pr_fail` / `pr_unsure` make opening one fail
+    branches: set[str] = field(default_factory=set)
+    pulls: list[tuple[str, str, str, str, str]] = field(default_factory=list)  # (workdir, repo, branch, title, body)
+    pr_fail: Optional[str] = None
+    pr_unsure: bool = False
+
+    async def has_branch(self, workdir: str, branch: str) -> bool:
+        return branch in self.branches
+
+    async def default_branch(self, repo: str) -> str:
+        return "main"
+
+    async def open_pull_request(self, workdir: str, repo: str, branch: str, title: str, body: str) -> str:
+        self.calls.append(("pull_request", repo, branch))
+        if self.pr_unsure:
+            from app.work.domain.publication import PublishUnsure
+
+            raise PublishUnsure("GitHub이 제때 답하지 않았어요.")
+        if self.pr_fail:
+            raise Unavailable(self.pr_fail)
+        self.pulls.append((workdir, repo, branch, title, body))
+        return f"https://github.com/{repo}/pull/{len(self.pulls)}"

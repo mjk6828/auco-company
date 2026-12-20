@@ -222,6 +222,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
               runs={runs}
               screen={`/office/${officeId}/workflows`}
               onRunChanged={runChanged}
+              onWorkflowSaved={flows.saved}
               onClose={() => setPanel(null)}
             />
           </div>

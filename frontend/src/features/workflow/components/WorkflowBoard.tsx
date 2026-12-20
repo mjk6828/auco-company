@@ -24,6 +24,7 @@ export function WorkflowBoard({
   runs,
   screen,
   onRunChanged,
+  onWorkflowSaved,
   onClose,
 }: {
   officeId: number;
@@ -37,6 +38,8 @@ export function WorkflowBoard({
   /** The wide screen's path, e.g. /office/3/workflows. */
   screen: string;
   onRunChanged: (run: WorkflowRun) => void;
+  /** A recipe changed from a card (🤖 켜기). */
+  onWorkflowSaved?: (w: Workflow) => void;
   onClose: () => void;
 }) {
   const { schedules, error: scheduleError } = useSchedules(officeId);
@@ -95,6 +98,7 @@ export function WorkflowBoard({
             edit={`${screen}?w=${w.id}`}
             schedule={`${screen}?w=${w.id}&schedule=1`}
             openRun={(id) => `${screen}?run=${id}`}
+            onSaved={onWorkflowSaved}
             onStarted={(r) => {
               onRunChanged(r);
               setStarted(r);

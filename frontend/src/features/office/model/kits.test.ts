@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { folderName, kitSummary, suggestedFolder } from "./kits";
+import { folderName, kitSummary, publishChip, suggestedFolder } from "./kits";
 
 const kit = { name: "유튜브 영상 기획", folder: "/Users/me/auco-company/유튜브 영상 기획" };
 
@@ -29,5 +29,13 @@ describe("suggestedFolder", () => {
   });
   it("is null for kits that use the owner's own folder", () => {
     expect(suggestedFolder({ name: "개발", folder: null }, "x")).toBeNull();
+  });
+});
+
+describe("publishChip", () => {
+  it("marks a recipe made to publish after the owner checks it", () => {
+    expect(publishChip({ publish: "confirm" })?.label).toBe("📤 확인 후 PR");
+    expect(publishChip({ publish: "ready" })).toBeNull();
+    expect(publishChip({})).toBeNull();
   });
 });

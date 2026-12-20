@@ -63,6 +63,8 @@ class KitRecipe:
     nodes: tuple[KitNode, ...]
     edges: tuple[tuple[str, str], ...]
     deliverable: Optional[str]
+    publish_to: Optional[tuple[str, str]] = None  # 📤 (kind, branch blank)
+    publish_stage: str = "ready"  # ready / confirm (🤖 auto only from the app's suggestion, never from a kit)
 
 
 @dataclass(frozen=True)
@@ -168,7 +170,18 @@ def _recipe(d: Any, roles: set[str]) -> KitRecipe:
     deliverable = d.get("deliverable")
     if deliverable is not None and (not isinstance(deliverable, str) or deliverable not in {n.id for n in nodes}):
         raise Invalid("꾸러미의 결과물 노드가 없어요.")
-    return KitRecipe(_str(d, "title"), _str(d, "about", "", 200), fields, tuple(nodes), tuple(edges), deliverable)
+    publish = d.get("publish")
+    target, stage = None, "ready"
+    if publish is not None:
+        if not isinstance(publish, dict) or not isinstance(publish.get("to"), dict):
+            raise Invalid("꾸러미의 발행 설정 모양이 이상해요.")
+        target = (_str(publish["to"], "kind"), _str(publish["to"], "branch_blank"))
+        stage = _str(publish, "stage", "confirm")
+        if stage not in ("ready", "confirm"):
+            raise Invalid("꾸러미의 발행 단계는 ready나 confirm이에요.")
+    return KitRecipe(
+        _str(d, "title"), _str(d, "about", "", 200), fields, tuple(nodes), tuple(edges), deliverable, target, stage
+    )
 
 
 def read_kit(d: Any) -> Kit:
@@ -232,6 +245,16 @@ def kit_doc(kit: Kit) -> dict[str, Any]:
                 ],
                 "edges": [{"source": a, "target": b} for a, b in r.edges],
                 "deliverable": r.deliverable,
+                **(
+                    {
+                        "publish": {
+                            "to": {"kind": r.publish_to[0], "branch_blank": r.publish_to[1]},
+                            "stage": r.publish_stage,
+                        }
+                    }
+                    if r.publish_to
+                    else {}
+                ),
             }
             for r in kit.recipes
         ],

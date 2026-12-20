@@ -18,9 +18,11 @@ import {
   problems as problemsOf,
   removeNode,
 } from "../model/graph";
+import { publishProblem } from "../model/publish";
 import { MAX_ABOUT, MAX_EXAMPLE, MAX_HINT, guideOf, nodeOrder, recipeBody } from "../model/recipe";
 import type { Schedule, Workflow, WorkflowDraft, WorkflowRun } from "../types";
 import { NodeInspector } from "./NodeInspector";
+import { PublishSettings } from "./Publish";
 import { RunDialog } from "./RunDialog";
 import { ScheduleDialog } from "./ScheduleDialog";
 import { EMPLOYEE_DRAG, type Selection, WorkflowCanvas } from "./WorkflowCanvas";
@@ -83,6 +85,7 @@ export function WorkflowEditor({
   const memberIds = employees.map((e) => e.id);
   const issues = problemsOf(draft, memberIds);
   const blanks = blanksOf(draft);
+  const cannotSave = issues.save[0] ?? publishProblem(draft) ?? undefined;
 
   function change(next: WorkflowDraft) {
     const e = { draft: next, base: edits?.base ?? workflow?.version ?? null };
@@ -137,6 +140,16 @@ export function WorkflowEditor({
       setNote("💾 저장했어요.");
     });
 
+  /** 🤖 자동 끄기: right away when nothing is unsaved, else as part of the next 💾 저장. */
+  const autoOff = () => {
+    if (!workflow) return;
+    if (edits !== null) return change({ ...draft, publish_stage: "confirm" });
+    act(async () => {
+      onSaved(await workflowApi.autoPublish(workflow.id, false));
+      setNote("🤖 자동 올리기를 껐어요. 이제 확인 후 올려요.");
+    });
+  };
+
   const remove = () =>
     act(async () => {
       if (!workflow) return;
@@ -178,8 +191,8 @@ export function WorkflowEditor({
         <button
           type="button"
           className="btn btn-ghost"
-          disabled={busy || !dirty || issues.save.length > 0}
-          title={issues.save[0]}
+          disabled={busy || !dirty || cannotSave !== undefined}
+          title={cannotSave}
           onClick={save}
         >
           💾 저장
@@ -239,15 +252,15 @@ export function WorkflowEditor({
           </button>
         </p>
       )}
-      {(note || issues.save.length > 0 || (!dirty && issues.run.length > 0)) && (
+      {(note || cannotSave || (!dirty && issues.run.length > 0)) && (
         <p className="text-sm text-ink-soft" role="status">
-          {note ?? issues.save[0] ?? `실행하려면: ${issues.run.join(" ")}`}
+          {note ?? cannotSave ?? `실행하려면: ${issues.run.join(" ")}`}
         </p>
       )}
 
       <details className="rounded-2xl bg-white px-3 py-2 shadow-sm">
         <summary className="cursor-pointer font-display text-sm">
-          📋 레시피 카드 <span className="text-xs text-ink-soft">— 한 줄 설명 · 칸 안내 · 결과물</span>
+          📋 레시피 카드 <span className="text-xs text-ink-soft">— 한 줄 설명 · 칸 안내 · 결과물 · 📤 발행</span>
         </summary>
         <div className="mt-2 grid gap-3 md:grid-cols-2">
           <label className="flex flex-col gap-1">
@@ -312,6 +325,14 @@ export function WorkflowEditor({
               );
             })
           )}
+          <PublishSettings
+            draft={draft}
+            blanks={blanks}
+            onChange={change}
+            onAutoOff={autoOff}
+            busy={busy}
+            offReason={workflow?.auto_off_reason ?? ""}
+          />
         </div>
       </details>
 
