@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NODE_H, NODE_W, canvasSize, curve, freeSpot, inPort, middle, outPort, snap } from "./geometry";
+import { NODE_H, NODE_W, backCurve, backMiddle, canvasSize, curve, freeSpot, inPort, middle, outPort, snap } from "./geometry";
 
 describe("geometry", () => {
   it("puts ports on the card's sides", () => {
@@ -22,5 +22,16 @@ describe("geometry", () => {
     expect(snap(23)).toBe(16);
     expect(freeSpot([])).toEqual({ x: 48, y: 160 });
     expect(freeSpot([{ x: 48, y: 160 }, { x: 48, y: 300 }])).toEqual({ x: 48 + NODE_W + 64, y: 160 });
+  });
+
+  it("↩ dips under the steps back to an earlier one", () => {
+    const a = { x: 560, y: 40 };
+    const b = { x: 40, y: 40 };
+    const d = backCurve(a, b);
+    expect(d.startsWith(`M ${560 + NODE_W / 2 - 16} ${40 + NODE_H} C`)).toBe(true);
+    expect(d.endsWith(`${40 + NODE_W / 2 + 16} ${40 + NODE_H}`)).toBe(true);
+    const m = backMiddle(a, b);
+    expect(m.y).toBeGreaterThan(40 + NODE_H + 40);
+    expect(m.x).toBeCloseTo((560 + 40 + NODE_W) / 2);
   });
 });

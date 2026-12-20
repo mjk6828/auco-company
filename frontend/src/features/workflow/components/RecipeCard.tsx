@@ -6,7 +6,7 @@ import { Avatar, type Employee } from "@/features/staff";
 import { workflowApi } from "../api";
 import { draftOf, problems } from "../model/graph";
 import { ratingEmoji } from "../model/recipe";
-import { RUN_STATUS } from "../model/run";
+import { statusLook } from "../model/run";
 import { daysLabel, missingBlanks, nextOf, whenLabel } from "../model/schedule";
 import type { Schedule, Workflow, WorkflowRun } from "../types";
 import { RecipePublishing } from "./Publish";
@@ -110,8 +110,8 @@ export function RecipeCard({
 
       <div className="flex flex-wrap items-center gap-1.5 text-xs">
         {last ? (
-          <Go to={openRun(last.id)} className={`rounded-full px-2 py-0.5 ${RUN_STATUS[last.status].cls}`} title="마지막 실행 보기">
-            마지막: {whenLabel(last.created_at)} · {RUN_STATUS[last.status].label}
+          <Go to={openRun(last.id)} className={`rounded-full px-2 py-0.5 ${statusLook(last).cls}`} title="마지막 실행 보기">
+            마지막: {whenLabel(last.created_at)} · {statusLook(last).label}
             {last.schedule_id !== null && " ⏰"}
             {last.rating && ` ${ratingEmoji(last.rating)}`}
           </Go>

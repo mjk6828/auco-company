@@ -33,7 +33,10 @@ src/
 │  │                           📤 발행(components/Publish: 결과물 카드의 📤 올리기 미리 보기 — sticky Modal, 본문은 textarea 글만, PR 링크는 github.com PR 주소만 href —,
 │  │                           레시피 카드의 발행 기록·🤖 제안·"자동 올리기를 껐어요", 편집 화면의 발행 단계·브랜치 칸; model/publish, usePublications·usePublishPreview),
 │  │                           포인터 이벤트로 끌기·잇기), model/graph·geometry·run·schedule·aiDraft·publish·steps·recipe(단계 순서·결과물 노드·칸 안내·평가)·exportResult(블로그용 HTML·꾸밈 뺀 글·유튜브 칸·파일 이름), useWorkflows·useRuns·useRunDetail·useSchedules·useWorkflowDraft,
-│  │                           편집기(WorkflowEditor: 📋 목록 StepList가 기본·🧩 그림(고급) 전환, model/steps — 한 줄 레시피만 ↑↓·＋·🗑, 배치는 백엔드 초안과 같은 가로 한 줄),
+│  │                           편집기(WorkflowEditor: 📋 목록 StepList가 기본·🧩 그림(고급) 전환, model/steps — 한 줄 레시피만 ↑↓·＋·🗑·↩ 다시 하기 줄, 배치는 백엔드 초안과 같은 가로 한 줄),
+│  │                           🔀 갈림길(model/branch: 조건·그 밖에·↩ 다시 화살표, 백엔드와 같은 규칙 branchProblems·edgeProblems, tidyBranch, 결과물이 안 갈 수 있는지 mayBeSkipped;
+│  │                           ↩ 화살표는 순서·한 줄·조상 계산에서 빠짐(forward). 🧩 화살표 누르면 EdgeInspector, 앞 노드로 끈 화살표는 조건을 적어야 생김,
+│  │                           조건 말풍선은 글자로만; 실행 보기의 🔀 기록·직접 고르기 model/run의 pathLabel·choiceLine — 앱이 적은 이유는 에이전트 출력이라 글자로만),
 │  │                           DraftDialog(＋ 새 레시피 = ✨ 말로 짜기 / 빈 레시피로 직접), TalkBar(💬 말로 고치기: 편집기의 지금 레시피를 보내고 답은 편집기에만,
 │  │                           바뀐 표시는 model/aiDraft의 diffRecipe로 앱이 비교, ↩ 고치기 전으로는 저장하면 비움, 📤 발행 설정·결과물 모양은 그대로,
 │  │                           결과로 고치기면 "🎁 #N 실행 결과도 함께 보고" — workflow_id·run_id를 같이 보냄),

@@ -1,5 +1,6 @@
 import type { Task } from "@/features/work";
 import type { FieldGuide, NodeState, RunRating, Workflow, WorkflowDraft, WorkflowEdge, WorkflowNode, WorkflowRun } from "../types";
+import { forward, fullEdge } from "./branch";
 import { formatOf } from "./exportResult";
 import { blanksOf } from "./graph";
 import { publishBody } from "./publish";
@@ -9,8 +10,10 @@ export const MAX_ABOUT = 80;
 export const MAX_HINT = 60;
 export const MAX_EXAMPLE = 100;
 
-/** Node ids with every arrow pointing forward, like the backend's `topological` (picture order on a loop). */
-export function nodeOrder(nodes: Pick<WorkflowNode, "id">[], edges: WorkflowEdge[]): string[] {
+/** Node ids with every arrow pointing forward, like the backend's `topological` (picture order on a loop; ↩ 다시
+ * arrows point back and don't count). */
+export function nodeOrder(nodes: Pick<WorkflowNode, "id">[], all: WorkflowEdge[]): string[] {
+  const edges = forward(all);
   const ids = nodes.map((n) => n.id);
   const before = new Map(ids.map((id) => [id, edges.filter((e) => e.target === id).length]));
   const ready = ids.filter((id) => before.get(id) === 0);
@@ -54,6 +57,9 @@ export const STEP_STATE: Record<NodeState | "asking", { label: string; cls: stri
   done: { label: "✅ 끝", cls: "text-[#2f9461]" },
   failed: { label: "😵 멈춤", cls: "text-[#d14b4b]" },
   skipped: { label: "⏭️ 안 함", cls: "text-ink-soft" },
+  choosing: { label: "🤔 길을 고르는 중…", cls: "text-[#6b4fd8]" },
+  pick: { label: "🙋 길을 골라 주세요", cls: "text-[#d0603a]" },
+  passed: { label: "➖ 안 감", cls: "text-ink-soft" },
   asking: { label: "🙋 승인 기다림", cls: "text-[#b58300]" },
 };
 
@@ -86,7 +92,7 @@ export function stepRows(run: WorkflowRun, asking: Set<string> = new Set()): Ste
 /** What the editor sends: guides only for blanks it has, a 결과물 node that is still there (else the last), and the 📤
  * target only while its blank is still in the orders. */
 export function recipeBody(d: WorkflowDraft): WorkflowDraft {
-  const body: WorkflowDraft = { ...d, title: d.title.trim() };
+  const body: WorkflowDraft = { ...d, title: d.title.trim(), edges: d.edges.map(fullEdge) };
   if (d.about !== undefined) body.about = d.about.trim();
   if (d.fields !== undefined) {
     const blanks = blanksOf(d);

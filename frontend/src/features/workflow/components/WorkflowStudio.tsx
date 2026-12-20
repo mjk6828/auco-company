@@ -9,7 +9,7 @@ import { useSchedules } from "../hooks/useSchedules";
 import { useWorkflows } from "../hooks/useWorkflows";
 import { recipeOf } from "../model/aiDraft";
 import { lastRunOf, ratingEmoji } from "../model/recipe";
-import { RUN_STATUS } from "../model/run";
+import { statusLook } from "../model/run";
 import { schedulesOf } from "../model/schedule";
 import type { WorkflowDraft } from "../types";
 import { DraftDialog } from "./DraftDialog";
@@ -113,8 +113,8 @@ export function WorkflowStudio({
                 onClick={() => go({ kind: "run", id: r.id })}
               >
                 <span className="block truncate">{r.title}</span>
-                <span className={`mt-0.5 inline-block rounded-full px-2 text-[11px] ${RUN_STATUS[r.status].cls}`}>
-                  {RUN_STATUS[r.status].label}
+                <span className={`mt-0.5 inline-block rounded-full px-2 text-[11px] ${statusLook(r).cls}`}>
+                  {statusLook(r).label}
                 </span>
                 <span className="ml-1 text-[11px] text-ink-soft">
                   #{r.id}

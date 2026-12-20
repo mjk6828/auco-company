@@ -8,8 +8,22 @@ import { workflowApi } from "../api";
 import { useRunDetail } from "../hooks/useRunDetail";
 import { MAX_ASK, askProblem } from "../model/aiDraft";
 import { formatOf } from "../model/exportResult";
-import { RATINGS, STEP_STATE, type StepRow, deliverableText, nextRating, stepRows } from "../model/recipe";
-import { RUN_STATUS, askingNodes, canCancel, canHandOff, finalReport, newer, nodeTasks } from "../model/run";
+import { RATINGS, STEP_STATE, type StepRow, deliverableText, nextRating, runDeliverable, stepRows } from "../model/recipe";
+import {
+  askingNodes,
+  canCancel,
+  canHandOff,
+  choiceLine,
+  choicesAt,
+  finalReport,
+  newer,
+  nodeTasks,
+  ownerPicks,
+  pathLabel,
+  roundsOf,
+  statusLook,
+  stepNames,
+} from "../model/run";
 import type { RunDetail, Workflow, WorkflowRun } from "../types";
 import { RunPublishing } from "./Publish";
 import { ResultTools, copyText } from "./ResultTools";
@@ -51,12 +65,14 @@ export function RunView({
 
   if (!run) return <div className="card flex flex-1 items-center justify-center text-ink-soft">{error ?? "불러오는 중…"}</div>;
 
-  const status = RUN_STATUS[run.status];
+  const status = statusLook(run);
   const node = selected?.kind === "node" ? run.nodes.find((n) => n.id === selected.id) : undefined;
   const tries = node && detail ? nodeTasks(detail.tasks, node.id) : [];
   const last = tries[tries.length - 1];
   const nameOf = (id: number | null) => employees.find((e) => e.id === id)?.name ?? "떠난 직원";
   const waiting = run.nodes.filter((n) => canHandOff(run, n.id));
+  const picks = ownerPicks(run);
+  const names = stepNames(run, nameOf);
   const asking = detail ? askingNodes(detail.tasks, approvals) : new Set<string>();
 
   async function act(work: () => Promise<WorkflowRun>) {
@@ -120,6 +136,12 @@ export function RunView({
           ✋ {waiting.map((n) => nameOf(n.employee_id)).join(", ")}의 결과를 확인하고 넘겨 주세요. 단계를 누르면 결과가 보여요.
         </p>
       )}
+      {picks.length > 0 && (
+        <p className="rounded-2xl bg-[#ffe6ee] px-3 py-2 text-sm" role="status">
+          🙋 앱이 {picks.map((c) => names.get(c.node) ?? "단계").join(", ")} 다음 길을 고르지 못했어요. 아래 단계 목록에서 직접
+          골라 주세요.
+        </p>
+      )}
       {Object.keys(run.inputs).length > 0 && (
         <p className="truncate text-xs text-ink-soft">
           채운 칸: {Object.entries(run.inputs).map(([k, v]) => `${k} = ${v}`).join(" · ")}
@@ -156,6 +178,10 @@ export function RunView({
             employees={employees}
             selected={node?.id ?? null}
             onPick={(id) => setSelected(node?.id === id ? null : { kind: "node", id })}
+            run={run}
+            names={names}
+            busy={busy}
+            onPath={(nodeId, target) => act(() => workflowApi.pickPath(run.id, nodeId, { source: nodeId, target }))}
           />
           <button type="button" className="self-start text-sm text-ink-soft underline" onClick={() => setGraph((v) => !v)} aria-expanded={graph}>
             {graph ? "▾ 그림 접기" : "▸ 자세히: 그림으로 보기"}
@@ -220,25 +246,36 @@ export function RunView({
   );
 }
 
-/** The run's steps in arrow order: "1. 도토리 — 🏃 하는 중". Picking one shows its result. */
+/** The run's steps in arrow order: "1. 도토리 — 🏃 하는 중". Picking one shows its result. Under a 갈림길 step: its
+ * 🔀 기록 (the app's reason is agent output: text only) and, when the owner must pick, its path buttons. */
 function StepList({
   rows,
   employees,
   selected,
   onPick,
+  run,
+  names,
+  busy,
+  onPath,
 }: {
   rows: StepRow[];
   employees: Employee[];
   selected: string | null;
   onPick: (nodeId: string) => void;
+  run: WorkflowRun;
+  names: Map<string, string>;
+  busy: boolean;
+  onPath: (nodeId: string, target: string | null) => void;
 }) {
   return (
     <ol className="flex flex-col gap-1.5" aria-label="단계">
       {rows.map((r) => {
         const who = employees.find((e) => e.id === r.employeeId);
         const look = STEP_STATE[r.state];
+        const picked = choicesAt(run, r.nodeId);
+        const choosing = (run.choosing ?? []).find((c) => c.node === r.nodeId && c.by === "owner" && r.state === "pick");
         return (
-          <li key={r.nodeId}>
+          <li key={r.nodeId} className="flex flex-col gap-1">
             <button
               type="button"
               onClick={() => onPick(r.nodeId)}
@@ -253,6 +290,43 @@ function StepList({
               {r.deliverable && <span className="rounded-full bg-[#fff1d6] px-2 text-[11px]" title="이 단계의 결과가 결과물이에요">🎁 결과물</span>}
               <span className={`shrink-0 text-xs ${look.cls}`}>{look.label}</span>
             </button>
+            {picked.length > 0 && (
+              <ul className="ml-7 flex flex-col gap-0.5 text-xs text-ink-soft" aria-label={`${r.n}번째 단계에서 고른 길`}>
+                {picked.map((c, i) => (
+                  <li key={`${c.at}-${i}`} className="break-words">
+                    {choiceLine(c, names)}
+                    {c.by === "app" && c.reason && <span>: {c.reason}</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {choosing && (
+              <div
+                className="ml-7 flex flex-col gap-1.5 rounded-2xl border-2 border-[#ff8fb1] bg-[#fff5f8] p-2"
+                role="group"
+                aria-label={`${r.n}번째 단계 다음 길 고르기`}
+              >
+                <p className="text-sm">🙋 앱이 길을 고르지 못했어요. 결과를 보고 직접 골라 주세요.</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {choosing.paths.map((p) => (
+                    <button
+                      key={`${p.source}>${p.target}`}
+                      type="button"
+                      className="btn btn-ghost !py-1 text-sm"
+                      disabled={busy}
+                      onClick={() => onPath(r.nodeId, p.target)}
+                    >
+                      {pathLabel(p, names, roundsOf(run, p))}
+                    </button>
+                  ))}
+                  {choosing.can_go_on && (
+                    <button type="button" className="btn btn-ghost !py-1 text-sm" disabled={busy} onClick={() => onPath(r.nodeId, null)}>
+                      다시 하지 않고 넘어가기
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
           </li>
         );
       })}
@@ -322,7 +396,11 @@ function DeliverableCard({
           {text}
         </pre>
       ) : (
-        <p className="rounded-xl bg-cream px-3 py-2 text-sm text-ink-soft">결과물 단계의 글이 비어 있어요. 단계를 눌러 각자의 결과를 볼 수 있어요.</p>
+        <p className="rounded-xl bg-cream px-3 py-2 text-sm text-ink-soft">
+          {run.states[runDeliverable(run) ?? ""] === "passed"
+            ? "➖ 결과물 단계는 이번에 고른 길에 없어서 안 갔어요. 단계를 눌러 각자의 결과를 볼 수 있어요."
+            : "결과물 단계의 글이 비어 있어요. 단계를 눌러 각자의 결과를 볼 수 있어요."}
+        </p>
       )}
       {text && (
         <ResultTools

@@ -6,7 +6,9 @@ import {
   blanksIn,
   blanksOf,
   cannotConnect,
+  cannotGoBack,
   connect,
+  connectBack,
   disconnect,
   draftOf,
   looseNodes,
@@ -37,12 +39,41 @@ describe("graph", () => {
 
   it("refuses arrows that loop, repeat or point at themselves", () => {
     const d = picture();
-    expect(cannotConnect(d, "n4", "n1")).toContain("고리");
+    expect(cannotConnect(d, "n4", "n1")).toContain("↩ 다시로만");
     expect(cannotConnect(d, "n1", "n1")).toContain("자기 자신");
     expect(cannotConnect(d, "n1", "n2")).toContain("이미");
     expect(cannotConnect(d, "n2", "n3")).toBeNull();
     expect(connect(d, "n4", "n1")).toBe(d);
     expect(disconnect(d, "n1", "n2").edges).toHaveLength(3);
+  });
+
+  it("↩ draws an arrow back to an earlier step only, waiting for its condition", () => {
+    const d = picture();
+    expect(cannotGoBack(d, "n4", "n1")).toBeNull();
+    expect(cannotGoBack(d, "n2", "n3")).toContain("앞 단계로만");
+    expect(cannotGoBack(d, "n1", "n4")).toContain("앞 단계로만");
+    const back = connectBack(d, "n4", "n1");
+    expect(back.edges.at(-1)).toEqual({ source: "n4", target: "n1", when: "", otherwise: false, again: true });
+    expect(problems(back, [1, 2, 3, 4]).save).toContain("↩ 다시 화살표에는 조건을 적어 주세요.");
+    expect(cannotGoBack(back, "n4", "n1")).toContain("이미");
+    // forward arrows still see no loop: n4 → n1 is not "before"
+    expect(cannotConnect(back, "n2", "n3")).toBeNull();
+    expect(looseNodes(back).size).toBe(0);
+  });
+
+  it("taking an arrow off a 갈림길 keeps its paths consistent", () => {
+    const d: WorkflowDraft = {
+      ...picture(),
+      edges: [
+        { source: "n1", target: "n2", when: "짧으면" },
+        { source: "n1", target: "n3", otherwise: true },
+        { source: "n2", target: "n4" },
+        { source: "n3", target: "n4" },
+      ],
+    };
+    // no condition left: 그 밖에 is a plain arrow again
+    expect(disconnect(d, "n1", "n2").edges[0]).toEqual({ source: "n1", target: "n3", otherwise: false });
+    expect(removeNode(d, "n2").edges[0]).toEqual({ source: "n1", target: "n3", otherwise: false });
   });
 
   it("removing a node takes its arrows along", () => {

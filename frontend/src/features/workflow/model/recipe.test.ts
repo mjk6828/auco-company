@@ -151,6 +151,25 @@ describe("recipeBody", () => {
     expect("publish_stage" in body || "publish_to" in body).toBe(false);
     expect("result_format" in body).toBe(false);
   });
+  it("🔀 sends every arrow key, conditions on one line", () => {
+    const edges = [
+      { source: "n1", target: "n2", otherwise: true },
+      { source: "n2", target: "n1", when: " 고칠 점이\n있으면 ", again: true },
+    ];
+    expect(recipeBody({ ...draft, edges }).edges).toEqual([
+      { source: "n1", target: "n2", when: "", otherwise: true, again: false },
+      { source: "n2", target: "n1", when: "고칠 점이 있으면", otherwise: false, again: true },
+    ]);
+  });
+  it("↩ arrows don't change the step order", () => {
+    const nodes = [node("n1", 1), node("n2", 2), node("n3", 3)];
+    const edges = [
+      { source: "n1", target: "n2" },
+      { source: "n2", target: "n3" },
+      { source: "n3", target: "n1", when: "다시", again: true },
+    ];
+    expect(nodeOrder(nodes, edges)).toEqual(["n1", "n2", "n3"]);
+  });
   it("sends the 결과물 모양, an unknown one as plain", () => {
     expect(recipeBody({ ...draft, result_format: "blog" }).result_format).toBe("blog");
     expect(recipeBody({ ...draft, result_format: "html" as never }).result_format).toBe("plain");

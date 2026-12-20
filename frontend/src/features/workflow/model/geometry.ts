@@ -56,3 +56,24 @@ export function freeSpot(nodes: Pick<WorkflowNode, "x" | "y">[]): Point {
   const column = nodes.filter((n) => n.x === right);
   return { x: right + NODE_W + 64, y: Math.min(...column.map((n) => n.y)) };
 }
+
+/** ↩ 다시 arrows leave the bottom of a step and come up onto the bottom of an earlier one, dipping under the steps
+ * between (deeper the further they go; under, as a list-made recipe sits at the canvas's top edge). */
+function arch(a: Pick<WorkflowNode, "x" | "y">, b: Pick<WorkflowNode, "x" | "y">): [Point, Point, Point, Point] {
+  const s = { x: a.x + NODE_W / 2 - 16, y: a.y + NODE_H };
+  const e = { x: b.x + NODE_W / 2 + 16, y: b.y + NODE_H };
+  const low = Math.max(s.y, e.y) + 56 + Math.abs(s.x - e.x) * 0.12;
+  return [s, { x: s.x, y: low }, { x: e.x, y: low }, e];
+}
+
+/** A dip under the steps from `a` back to `b` (an SVG path). */
+export function backCurve(a: Pick<WorkflowNode, "x" | "y">, b: Pick<WorkflowNode, "x" | "y">): string {
+  const [s, c1, c2, e] = arch(a, b);
+  return `M ${s.x} ${s.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${e.x} ${e.y}`;
+}
+
+/** The dip's lowest middle: where its label goes. */
+export function backMiddle(a: Pick<WorkflowNode, "x" | "y">, b: Pick<WorkflowNode, "x" | "y">): Point {
+  const [s, c1, c2, e] = arch(a, b);
+  return { x: (s.x + 3 * c1.x + 3 * c2.x + e.x) / 8, y: (s.y + 3 * c1.y + 3 * c2.y + e.y) / 8 };
+}

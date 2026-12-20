@@ -5,6 +5,7 @@ import { Avatar, type Employee } from "@/features/staff";
 import { workflowApi } from "../api";
 import { useWorkflowDraft } from "../hooks/useWorkflowDraft";
 import { type LookPart, type RecipeDiff, currentOf, diffRecipe, revised, touchLook, touchStep } from "../model/aiDraft";
+import { SKIPPABLE_RESULT, edgeKey, edgeProblems, mayBeSkipped, sameEdge } from "../model/branch";
 import { RESULT_FORMATS, formatOf } from "../model/exportResult";
 import { freeSpot } from "../model/geometry";
 import {
@@ -13,6 +14,7 @@ import {
   addNode,
   blanksOf,
   cannotConnect,
+  cannotGoBack,
   connect,
   disconnect,
   draftOf,
@@ -24,7 +26,8 @@ import {
 import { publishProblem } from "../model/publish";
 import { MAX_ABOUT, MAX_EXAMPLE, MAX_HINT, guideOf, recipeBody } from "../model/recipe";
 import { chainOf, orderOf } from "../model/steps";
-import type { RunLook, Schedule, Workflow, WorkflowDraft, WorkflowRun } from "../types";
+import type { RunLook, Schedule, Workflow, WorkflowDraft, WorkflowEdge, WorkflowRun } from "../types";
+import { EdgeInspector } from "./EdgeInspector";
 import { NodeInspector } from "./NodeInspector";
 import { PublishSettings } from "./Publish";
 import { RunDialog } from "./RunDialog";
@@ -93,6 +96,8 @@ export function WorkflowEditor({
   // what is on screen: the saved picture, or the owner's changes on top of it
   const [edits, setEdits] = useState<Edits | null>(null);
   const [selected, setSelected] = useState<Selection>(null);
+  // ↩ an arrow drawn back to an earlier step: on the canvas (in red) until its condition is written, then it is made
+  const [pending, setPending] = useState<{ source: string; target: string } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -181,8 +186,17 @@ export function WorkflowEditor({
 
   function link(source: string, target: string) {
     const why = cannotConnect(draft, source, target);
-    if (why) return setNote(why);
-    change(connect(draft, source, target));
+    if (!why) return change(connect(draft, source, target));
+    if (cannotGoBack(draft, source, target) !== null) return setNote(why);
+    setPending({ source, target });
+    setSelected({ kind: "edge", source, target });
+    setNote("↩ 앞 단계로 돌아가는 화살표예요. 오른쪽에 언제 다시 할지 조건을 적어 주세요.");
+  }
+
+  /** Picking something else forgets a ↩ arrow still waiting for its condition. */
+  function select(s: Selection) {
+    setSelected(s);
+    if (pending && !(s?.kind === "edge" && s.source === pending.source && s.target === pending.target)) setPending(null);
   }
 
   async function act(work: () => Promise<void>) {
@@ -242,6 +256,14 @@ export function WorkflowEditor({
   }
 
   const node = selected?.kind === "node" && draft.nodes.some((n) => n.id === selected.id) ? selected.id : null;
+  const pendingEdge: WorkflowEdge | null =
+    pending && !draft.edges.some((e) => sameEdge(e, pending.source, pending.target))
+      ? { ...pending, when: "", otherwise: false, again: true }
+      : null;
+  const shown = pendingEdge ? [...draft.edges, pendingEdge] : draft.edges;
+  const arrowProblems = edgeProblems({ edges: shown });
+  const edge =
+    selected?.kind === "edge" ? (shown.find((e) => sameEdge(e, selected.source, selected.target)) ?? null) : null;
   const cannotRun = dirty ? "먼저 💾 저장해 주세요." : issues.run[0] ?? null;
 
   const talkBlocked =
@@ -270,6 +292,8 @@ export function WorkflowEditor({
 
   const nameOf = (id: number | null) => employees.find((e) => e.id === id)?.name ?? "직원 없음";
   const order = orderOf(draft.nodes, draft.edges);
+  const resultStep = draft.deliverable && draft.nodes.some((n) => n.id === draft.deliverable) ? draft.deliverable : (order.at(-1) ?? null);
+  const skippable = mayBeSkipped(draft.nodes, draft.edges, resultStep);
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
@@ -396,6 +420,11 @@ export function WorkflowEditor({
         {(note || cannotSave || (!dirty && issues.run.length > 0)) && (
           <p className="text-sm text-ink-soft" role="status">
             {note ?? cannotSave ?? `실행하려면: ${issues.run.join(" ")}`}
+          </p>
+        )}
+        {skippable && (
+          <p className="rounded-2xl bg-[#fff3d6] px-3 py-2 text-sm" role="note">
+            🔀 {SKIPPABLE_RESULT} 📋 레시피 카드에서 결과물 단계를 갈림길 앞이나 길이 다시 합쳐진 뒤 단계로 골라 주세요.
           </p>
         )}
 
@@ -548,24 +577,27 @@ export function WorkflowEditor({
               </span>
             </div>
 
-            <div className={`grid min-h-0 flex-1 gap-3 ${node ? "lg:grid-cols-[1fr_320px]" : ""}`}>
+            <div className={`grid min-h-0 flex-1 gap-3 ${node || edge ? "lg:grid-cols-[1fr_320px]" : ""}`}>
               <div className={`min-h-[420px] min-w-0 ${talk.busy ? "pointer-events-none" : ""}`}>
                 <WorkflowCanvas
                   nodes={draft.nodes}
-                  edges={draft.edges}
+                  edges={shown}
                   employees={employees}
                   selected={selected}
-                  onSelect={setSelected}
+                  onSelect={select}
                   editable
                   onMove={(id, x, y) => change(moveNode(draft, id, x, y))}
                   onConnect={link}
-                  onDisconnect={(s, t) => change(disconnect(draft, s, t))}
+                  onDisconnect={(s, t) =>
+                    pendingEdge && sameEdge(pendingEdge, s, t) ? setPending(null) : change(disconnect(draft, s, t), { step: s })
+                  }
                   onRemove={(id) => {
                     change(removeNode(draft, id));
-                    setSelected(null);
+                    select(null);
                   }}
                   onDropEmployee={place}
                   problems={issues.nodes}
+                  edgeProblems={arrowProblems}
                 />
               </div>
               {node && (
@@ -577,7 +609,24 @@ export function WorkflowEditor({
                     employees={employees}
                     problems={issues.nodes[node] ?? []}
                     onChange={(d) => change(d, { step: node })}
-                    onDone={() => setSelected(null)}
+                    onDone={() => select(null)}
+                  />
+                </aside>
+              )}
+              {edge && (
+                <aside className="card overflow-y-auto p-4">
+                  <EdgeInspector
+                    key={edgeKey(edge)}
+                    draft={draft}
+                    edge={edge}
+                    pending={edge === pendingEdge}
+                    employees={employees}
+                    problems={arrowProblems[edgeKey(edge)] ?? []}
+                    onChange={(d) => {
+                      change(d, { step: edge.source });
+                      if (edge === pendingEdge) setPending(null);
+                    }}
+                    onDone={() => select(null)}
                   />
                 </aside>
               )}
