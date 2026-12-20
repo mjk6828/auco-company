@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ...shared.domain import Invalid, Unavailable
-from ...shared.prompt_blocks import block, visible_text
+from ...shared.prompt_blocks import block, data, visible_text
 from .ports import Member
 from .workflow import (
     MAX_ABOUT,
@@ -170,9 +170,17 @@ def ask_text(text: str) -> str:
     return ask
 
 
+def shown(members: Sequence[Member], current: Workflow | None = None) -> list[Member]:
+    """The employees put in the prompt (and the only ones an answer may use). 💬 the ones the recipe in the
+    editor already uses come first, so a big office never loses a step's employee to the cut."""
+    used = {n.employee_id for n in current.nodes} if current else set()
+    ordered = [m for m in members if m.id in used] + [m for m in members if m.id not in used]
+    return ordered[:MAX_MEMBERS_SHOWN]
+
+
 def _team(members: Sequence[Member]) -> list[str]:
     parts = []
-    for m in members[:MAX_MEMBERS_SHOWN]:
+    for m in members:
         persona = " ".join(m.persona.split())[:MAX_PERSONA_SHOWN]
         about = f"name: {m.name}\nrole: {m.role}\nstyle: {persona or '-'}"
         parts.append(block("employee", about, MAX_PERSONA_SHOWN + 160, id=str(m.id), lead="yes" if m.is_lead else "no"))
@@ -181,7 +189,7 @@ def _team(members: Sequence[Member]) -> list[str]:
 
 def prompt(goal: str, members: Sequence[Member]) -> str:
     """`goal` is a checked line; names, roles and personas are data (a persona may be an earlier AI draft)."""
-    parts = [block("goal", goal, MAX_GOAL + 50), *_team(members)]
+    parts = [block("goal", goal, MAX_GOAL + 50), *_team(shown(members))]
     parts.append("Write the recipe for this goal.")
     return "\n\n".join(parts)
 
@@ -207,7 +215,8 @@ MAX_RECIPE_SHOWN = MAX_NODES * (MAX_PROMPT + 120) + 2000
 
 def revise_prompt(ask: str, wf: Workflow, members: Sequence[Member]) -> str:
     """💬 `ask` is a checked line; `wf` is the recipe in the editor (already checked like a saved one)."""
-    parts = [block("ask", ask, MAX_ASK + 50), block("recipe", recipe_text(wf), MAX_RECIPE_SHOWN), *_team(members)]
+    team = _team(shown(members, wf))
+    parts = [block("ask", ask, MAX_ASK + 50), block("recipe", recipe_text(wf), MAX_RECIPE_SHOWN), *team]
     parts.append("Change the recipe as asked, and keep everything else.")
     return "\n\n".join(parts)
 
@@ -282,8 +291,14 @@ def _fields(answer: dict[str, Any], blanks: list[str], current: Workflow | None)
         old = out.get(name, FieldHint())
         hint = " ".join(_text(item.get("hint"), MAX_HINT * 2, required=False).split())[:MAX_HINT].strip()
         example = " ".join(_text(item.get("example"), MAX_EXAMPLE * 2, required=False).split())[:MAX_EXAMPLE].strip()
-        out[name] = FieldHint.of(hint or old.hint, example or old.example)
+        out[name] = FieldHint.of(_echo(old.hint, hint) or old.hint, _echo(old.example, example) or old.example)
     return {b: out[b] for b in blanks if b in out}
+
+
+def _echo(old: str, new: str) -> str:
+    """💬 claude saw the old text as a data block (NFKC, ‹ › for < >): an answer that only gives that back is the
+    old text unchanged, never a rewrite the owner didn't ask for."""
+    return old if " ".join(data(old).split()) == " ".join(new.split()) else new
 
 
 def _lines(value: Any, count: int, limit: int) -> list[str]:
@@ -304,7 +319,8 @@ def read(raw: str, members: Sequence[Member], current: Workflow | None = None) -
         raise Unavailable(FAILED) from None
     if not isinstance(answer, dict) or not isinstance(answer.get("nodes"), list):
         raise Unavailable(FAILED)
-    present = {m.id for m in members[:MAX_MEMBERS_SHOWN]}
+    present = {m.id for m in shown(members, current)}
+    before = {n.id: n for n in current.nodes} if current else {}
 
     seen: set[str] = set()  # every key, kept or not: a repeated key is left out, never takes another's arrows
     kept: dict[str, tuple[int, str, bool]] = {}  # the answer's key → employee, order, ✋
@@ -360,6 +376,8 @@ def read(raw: str, members: Sequence[Member], current: Workflow | None = None) -
         row = rows.get(col, 0)
         rows[col] = row + 1
         who, order, confirm = kept[k]
+        if ids[k] in before:
+            order = _echo(before[ids[k]].prompt, order)
         x, y = where[ids[k]] if same_shape else (LEFT + col * COLUMN, TOP + row * ROW)
         nodes.append(Node.of(ids[k], who, order, confirm, x, y))
 
@@ -376,6 +394,10 @@ def read(raw: str, members: Sequence[Member], current: Workflow | None = None) -
     about = " ".join(_text(answer.get("about"), MAX_ABOUT * 2, required=False).split())[:MAX_ABOUT].strip()
     chosen = answer.get("deliverable")
     deliverable = ids.get(chosen) if isinstance(chosen, str) and chosen in kept else None
+    if deliverable is None and current is not None and current.deliverable in ids.values():
+        deliverable = current.deliverable  # an unusable answer never drops the owner's own choice
+    if current is not None:
+        title, about = _echo(current.title, title), _echo(current.about, about)
     return Draft(
         title=title or (current.title if current else "✨ 새 레시피"),
         nodes=tuple(nodes),

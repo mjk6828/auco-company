@@ -311,3 +311,35 @@ def test_revise_prompt_puts_the_ask_and_recipe_in_data_blocks():
 def test_a_step_without_an_employee_is_shown_as_not_picked():
     wf = Workflow.create(1, "글", [Node.of("n1", None, "써")], [])
     assert "employee_id: none (not picked yet)" in wd.recipe_text(wf)
+
+
+def test_an_echo_of_the_data_block_keeps_the_owners_own_text():
+    wf = Workflow.create(1, "A<B> 글", [Node.of("n1", 1, "A -> B 로 <div> 바꿔 ①\n둘째 줄")], [])
+    wf.present(about="＜중요＞ 한 줄")
+    seen = wd.revise_prompt("그대로", wf, TEAM)
+    echoed = seen[seen.index("prompt: ") + len("prompt: ") : seen.index("\narrows:")]
+    assert "‹div›" in echoed  # what claude saw
+    raw = full([("n1", 1, echoed, False)], title="A‹B› 글", about="‹중요› 한 줄")
+    d = wd.read(raw, TEAM, wf)
+    assert (
+        d.nodes[0].prompt == "A -> B 로 <div> 바꿔 ①\n둘째 줄" and d.title == "A<B> 글" and d.about == "＜중요＞ 한 줄"
+    )
+    changed = wd.read(full([("n1", 1, "A -› C 로 바꿔", False)]), TEAM, wf)
+    assert changed.nodes[0].prompt == "A -› C 로 바꿔"  # a real change stays as written
+
+
+def test_a_big_office_never_loses_the_recipes_own_employee_to_the_cut():
+    team = [member(i) for i in range(1, 41)]
+    wf = Workflow.create(1, "글", [Node.of("n1", 40, "써")], [])
+    assert 40 in {m.id for m in wd.shown(team, wf)} and len(wd.shown(team, wf)) == wd.MAX_MEMBERS_SHOWN
+    assert '<employee id="40"' in wd.revise_prompt("고쳐", wf, team)
+    assert wd.read(full([("n1", 40, "더 써", False)]), team, wf).nodes[0].employee_id == 40
+
+
+def test_an_unusable_deliverable_keeps_the_owners_choice():
+    wf = Workflow.create(1, "글", [Node.of("n1", 1, "써"), Node.of("n2", 2, "봐")], [Edge("n1", "n2")])
+    wf.present(deliverable="n1")
+    d = wd.read(full([("n1", 1, "써", False), ("n2", 2, "봐", False)], [("n1", "n2")], deliverable="zz"), TEAM, wf)
+    assert d.deliverable == "n1"
+    gone = wd.read(full([("n2", 2, "봐", False)]), TEAM, wf)
+    assert gone.deliverable is None

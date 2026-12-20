@@ -186,6 +186,10 @@ def test_revise_input_rules(api: Api, runner: FakeRunner):
     url = f"/api/offices/{office['id']}/workflows/draft"
     cur = current(people)
     assert api.call("POST", url, 400, json={"ask": "고쳐"})["detail"] == "고칠 말과 지금 레시피를 함께 보내 주세요."
+    assert api.call("POST", url, 400, json={"current": cur})["detail"] == "고칠 말과 지금 레시피를 함께 보내 주세요."
+    both = api.call("POST", url, json={"goal": "새로", "ask": "고쳐", "current": cur})  # ask wins: it is a 고치기
+    assert "<ask>" in runner.requests[-1].prompt and both["changes"]
+    runner.requests.clear()
     assert api.call("POST", url, 400, json={"ask": " ", "current": cur})["detail"].startswith("어떻게 고칠지")
     stranger = {**cur, "nodes": [{**cur["nodes"][0], "employee_id": 99999}, cur["nodes"][1]]}
     assert "없는 직원" in api.call("POST", url, 400, json={"ask": "고쳐", "current": stranger})["detail"]
