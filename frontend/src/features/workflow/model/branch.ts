@@ -202,4 +202,6 @@ export function mayBeSkipped(nodes: Pick<WorkflowNode, "id">[], edges: Edges, id
   return false;
 }
 
-export const SKIPPABLE_RESULT = "결과물 단계가 갈림길 뒤에 있어서 안 갈 수도 있어요. 그러면 결과물이 비어요.";
+/** The backend then shows the last step that was done instead (`WorkflowRun.result_node`). */
+export const SKIPPABLE_RESULT =
+  "결과물 단계가 갈림길 뒤에 있어서 안 갈 수도 있어요. 그러면 마지막으로 끝난 단계의 결과가 결과물이 돼요.";
