@@ -58,6 +58,7 @@ from .work.application import schedules as schedule_cases
 from .work.application import use_cases as work
 from .work.application import workflows as workflow_cases
 from .work.application.ask_once import AskOnce
+from .work.application.workflow_draft import DRAFT_TIMEOUT_S as WORKFLOW_DRAFT_TIMEOUT_S
 from .work.application.workflow_draft import DraftWorkflow
 from .work.domain.events import AgentSessionSeen, IssueChanged, RunChanged, TaskChanged, TaskFinished, TaskStarted
 from .work.domain.ports import AgentRunner, IssueTracker, PullRequests
@@ -246,7 +247,10 @@ def create_app(
     workflow_repo, run_repo, schedule_repo = SqlWorkflowRepository(db), SqlRunRepository(db), SqlScheduleRepository(db)
     create_workflow = workflow_cases.CreateWorkflow(workflow_repo, members, bus, workplaces)
     # its own AskOnce and lock: a role draft and a workflow draft may run at once (two talk-only claude runs at most)
-    draft_workflow = DraftWorkflow(AskOnce(runner, settings.draft_model), members, workplaces)
+    # 💬 고치기 sends the whole recipe: a bit more time than a role draft
+    draft_workflow = DraftWorkflow(
+        AskOnce(runner, settings.draft_model, timeout_s=WORKFLOW_DRAFT_TIMEOUT_S), members, workplaces
+    )
     update_workflow = workflow_cases.UpdateWorkflow(workflow_repo, members, bus)
     delete_workflow = workflow_cases.DeleteWorkflow(workflow_repo, run_repo, schedule_repo, bus)
     list_workflows, get_workflow = (

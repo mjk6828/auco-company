@@ -8,8 +8,9 @@ from typing import Any, Optional
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field
 
+from ...shared.domain import Invalid
 from ...shared.interface.http import unless_disconnected
-from ..application.workflow_draft import DraftWorkflow
+from ..application.workflow_draft import CurrentIn, DraftWorkflow
 from ..application.workflows import (
     CancelRun,
     CreateWorkflow,
@@ -99,8 +100,23 @@ def _picture(body: WorkflowBody) -> tuple[list[NodeIn], list[EdgeIn]]:
     )
 
 
+class CurrentBody(BaseModel):
+    """💬 the recipe in the editor (sizes as a save; the domain checks it the same way)."""
+
+    title: str = Field(default="", max_length=200)
+    nodes: list[NodeBody] = Field(max_length=MAX_NODES_IN)
+    edges: list[EdgeBody] = Field(default_factory=list, max_length=MAX_EDGES_IN)
+    about: str = Field(default="", max_length=1000)
+    fields: Optional[dict[str, FieldBody]] = Field(default=None, max_length=MAX_INPUTS_IN)
+    deliverable: Optional[str] = Field(default=None, max_length=40)
+
+
 class DraftBody(BaseModel):
-    goal: str = Field(max_length=1000)  # above the domain's limit: the domain gives the friendly message
+    """✨ `goal`: a new recipe. 💬 `ask` + `current`: the recipe in the editor changed as asked."""
+
+    goal: str = Field(default="", max_length=1000)  # above the domain's limits: the domain gives the friendly message
+    ask: Optional[str] = Field(default=None, max_length=1000)
+    current: Optional[CurrentBody] = None
 
 
 def build_router(
@@ -126,8 +142,22 @@ def build_router(
 
     @r.post("/offices/{office_id}/workflows/draft")
     async def draft_(office_id: int, body: DraftBody, request: Request) -> dict[str, Any]:
-        """✨ AI로 그리기: a draft for the editor. Nothing is saved."""
-        return asdict(await unless_disconnected(request, draft(office_id, body.goal), "초안 그리기를 멈췄어요."))
+        """✨ 말로 짜기 (`goal`) / 💬 말로 고치기 (`ask` + `current`): a draft for the editor. Nothing is saved."""
+        if body.ask is not None or body.current is not None:
+            if body.ask is None or body.current is None:
+                raise Invalid("고칠 말과 지금 레시피를 함께 보내 주세요.")
+            c = body.current
+            current = CurrentIn(
+                c.title,
+                [NodeIn(n.id, n.employee_id, n.prompt, n.confirm, n.x, n.y) for n in c.nodes],
+                [EdgeIn(e.source, e.target) for e in c.edges],
+                c.about,
+                None if c.fields is None else {k: (v.hint, v.example) for k, v in c.fields.items()},
+                c.deliverable or None,
+            )
+            job = draft.revise(office_id, body.ask, current)
+            return asdict(await unless_disconnected(request, job, "고치기를 멈췄어요."))
+        return asdict(await unless_disconnected(request, draft(office_id, body.goal), "초안 짜기를 멈췄어요."))
 
     @r.post("/offices/{office_id}/workflows", status_code=201)
     async def create_(office_id: int, body: WorkflowBody) -> dict[str, Any]:
