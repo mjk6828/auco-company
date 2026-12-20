@@ -186,6 +186,14 @@ class WorkflowRun:
         self._take(node_id, edge, by, reason)
         self._settle()
 
+    def result_node(self) -> Optional[str]:
+        """The node whose result is the 결과물: the one fixed at start, unless 🔀 it was not taken (안 감) — then
+        the last step that was done."""
+        if self.deliverable is not None and self.states.get(self.deliverable) is not NodeState.PASSED:
+            return self.deliverable
+        done = [i for i in self.order() if self.states.get(i) is NodeState.DONE]
+        return done[-1] if done else (self.deliverable or (self.order()[-1] if self.nodes else None))
+
     def to_owner(self, node_id: str) -> None:
         """🔀 the app could not pick: the owner picks."""
         self._expect(node_id, NodeState.CHOOSING)

@@ -201,3 +201,25 @@ def test_the_owner_can_pick_the_otherwise_path_of_a_review(api: Api, runner: Fak
     done = api.call("POST", f"/api/runs/{r['id']}/paths/b", json={"target": "c"})
     assert done["states"]["b"] == "done"
     wait_run(api, r["id"], "done")
+
+
+def test_a_join_hears_only_the_side_that_was_taken(api: Api, runner: FakeRunner):
+    office, people = setup(api, 4)
+    t, h, m, d = people
+    body = {
+        "title": "갈래",
+        "nodes": [node("a", t, "길이 재기"), node("b", h, "짧은 글"), node("c", m, "긴 글"), node("d", d, "모으기")],
+        "edges": [
+            {"source": "a", "target": "b", "when": "짧으면"},
+            {"source": "a", "target": "c", "otherwise": True},
+            {"source": "b", "target": "d"},
+            {"source": "c", "target": "d"},
+        ],
+        "deliverable": "c",
+    }
+    wf = save(api, office, body)
+    runner.outcome = answers([pick(1, "짧아요")])
+    rv = wait_run(api, run(api, wf)["id"], "done")["run"]
+    assert rv["deliverable"] == "d"  # c was not taken: the last done step is the 결과물
+    join = [x for x in runner.requests if not x.json_schema][-1].prompt
+    assert "짧은 글 했어요" in join and "(결과 없음)" not in join and m["name"] not in join

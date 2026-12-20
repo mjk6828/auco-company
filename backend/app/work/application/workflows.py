@@ -170,7 +170,7 @@ def run_view(r: WorkflowRun) -> RunView:
         version=r.version,
         created_at=iso(r.created_at),
         updated_at=iso(r.updated_at),
-        deliverable=r.deliverable,
+        deliverable=r.result_node(),  # 🔀 never a step that was not taken
         rating=r.rating.value if r.rating else None,
         rounds=dict(r.rounds),
         choices=[dict(c) for c in r.choices],
@@ -397,7 +397,8 @@ class _Runs:
     def _handovers(self, run: WorkflowRun, node_id: str) -> list[brief.Handover]:
         """What every node before this one reported: its latest finished task."""
         tasks = self.tasks.list_by_run(run.id)  # type: ignore[arg-type]
-        return [self._handover(run, p, tasks) for p in run.parents(node_id)]
+        # 🔀 a step that was not taken (안 감) handed nothing over
+        return [self._handover(run, p, tasks) for p in run.parents(node_id) if run.states[p] is not NodeState.PASSED]
 
     def _prompt(self, run: WorkflowRun, node_id: str) -> str:
         """↩ a step sent back by a 갈림길 step also gets that step's latest result as feedback."""
@@ -558,6 +559,9 @@ class AdvanceRun(_Runs):
                     run.node_failed(node_id, RESTARTED)
                 elif not tries[-1].is_active:
                     self._ended(run, node_id, tries[-1])
+            for node_id, state in list(run.states.items()):
+                if state is NodeState.CHOOSING:  # 🔀 a 갈림길 step that ended just now: nobody announces it yet
+                    run.to_owner(node_id)
             if run.version != version:
                 started += self._commit_and_advance(run, version).tasks
             else:

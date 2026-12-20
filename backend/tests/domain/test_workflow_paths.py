@@ -334,3 +334,15 @@ def test_path_choice_refuses_bad_answers(raw: str):
 def test_path_choice_reads_a_number_and_a_one_line_reason():
     assert path_choice.read('{"choice": 2, "reason": " 좋아\\n보여요\u202e "}', 2) == (2, "좋아 보여요")
     assert path_choice.read('{"choice": 0, "reason": 5}', 2) == (0, "")
+
+
+def test_the_result_is_never_a_step_that_was_not_taken():
+    run = forked()
+    run.deliverable = "e"  # the owner's 결과물 sits on the c side
+    finish(run, "a")
+    run.choose("a", run.edge("a", "b"), "app", "")
+    finish(run, "b", "d")
+    assert run.states["e"] is NodeState.PASSED and run.result_node() == "d"
+    run2 = forked()
+    run2.deliverable = "d"
+    assert run2.result_node() == "d"

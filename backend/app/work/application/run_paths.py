@@ -26,6 +26,7 @@ log = logging.getLogger(__name__)
 # AskOnce: (system, prompt, json schema) → the answer's JSON text; talk-only, no tools, an empty temporary folder
 Ask = Callable[[str, str, str], Awaitable[str]]
 
+MAX_ASKING = 2  # 🔀 path picks asked at once
 SAVE_TRIES = 5  # another node may move the run meanwhile: read it again and apply the pick again
 NO_MATCH = "앱이 고를 만한 길이 없다고 했어요."
 GO_ON = "다시 할 필요가 없다고 봤어요."
@@ -65,11 +66,15 @@ class ChoosePaths(_Runs):
         super().__init__(runs, tasks, members, queue, bus)
         self.ask = ask
         self._started: set[tuple[int, str, int]] = set()  # (run, node, picks so far): one try per round
+        self._asking = asyncio.Semaphore(MAX_ASKING)  # a few talk-only claude runs at once, never one per step
         self._jobs: set[asyncio.Task[None]] = set()
 
     async def __call__(self, event: RunChanged) -> None:
         run = event.run
-        if run.id is None or not run.status.is_active:
+        if run.id is None:
+            return
+        if not run.status.is_active:  # it ended: its keys are no longer needed
+            self._started = {k for k in self._started if k[0] != run.id}
             return
         for node_id in run.choosing():
             key = (run.id, node_id, run.picks(node_id))
@@ -90,14 +95,31 @@ class ChoosePaths(_Runs):
             lines = [path_choice.PathLine(e.when, self._name(run.node(e.target).employee_id), e.again) for e in paths]
             said = self._handover(run, node_id)
             text = path_choice.prompt(said.result, said.name, lines)
-            raw = await self.ask(path_choice.SYSTEM, text, path_choice.schema(len(lines)))
+            async with self._asking:
+                if not self._current(self.runs.get(run_id) or run, key):  # the owner picked while it waited
+                    return
+                raw = await self.ask(path_choice.SYSTEM, text, path_choice.schema(len(lines)))
             number, reason = path_choice.read(raw, len(lines))
             picked = (paths[number - 1].source, paths[number - 1].target) if number else None
         except Exception as e:  # a timeout, no claude, a bad answer: the owner picks
             log.info("path pick for run %s node %s failed: %s", run_id, node_id, e)
-            await self._apply(key, None, "", ask_owner=True)
+            await self._safely(key, None, "", ask_owner=True)
             return
-        await self._apply(key, picked, reason)
+        await self._safely(key, picked, reason)
+
+    async def _safely(
+        self, key: tuple[int, str, int], picked: Optional[tuple[str, str]], reason: str, ask_owner: bool = False
+    ) -> None:
+        """Apply the pick; if storing it breaks, leave the pick to the owner rather than a step stuck choosing."""
+        try:
+            await self._apply(key, picked, reason, ask_owner)
+        except Exception:
+            log.exception("path pick for run %s node %s could not be applied", key[0], key[1])
+            if not ask_owner:
+                try:
+                    await self._apply(key, None, "", ask_owner=True)
+                except Exception:
+                    log.exception("path pick for run %s node %s: could not hand it to the owner", key[0], key[1])
 
     def _current(self, run: WorkflowRun, key: tuple[int, str, int]) -> bool:
         _, node_id, round_ = key

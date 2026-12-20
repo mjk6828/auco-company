@@ -127,7 +127,7 @@ class DraftWorkflow:
         ):
             raise Invalid(NO_RUN)
         tasks = self.tasks.list_by_run(run_id)
-        final = run.deliverable or run.order()[-1]
+        final = run.result_node()
         steps = []
         for nid in run.order():
             done = [t for t in tasks if t.node_id == nid and t.status is TaskStatus.DONE]
