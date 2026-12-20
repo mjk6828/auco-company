@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -53,6 +53,19 @@ class NodeView:
 class EdgeView:
     source: str
     target: str
+    when: str = ""  # 🔀 the condition (owner's words)
+    otherwise: bool = False  # 🔀 그 밖에
+    again: bool = False  # ↩ 다시 (back to an earlier step)
+
+
+@dataclass(frozen=True)
+class ChoosingView:
+    """🔀 a 갈림길 node waiting for its path: the app is picking ("app") or the owner must ("owner")."""
+
+    node: str
+    by: str
+    paths: list[EdgeView]
+    can_go_on: bool  # no forward arrow: "none of these" (target null) is a pick too
 
 
 @dataclass(frozen=True)
@@ -74,6 +87,7 @@ class WorkflowView:
     publish_to: Optional[dict[str, str]] = None  # 📤 {"kind", "branch_blank"}
     auto_off_reason: str = ""  # 📤 why 🤖 was turned off by the app
     auto_since: Optional[str] = None  # 📤 🤖 on since (runs started after it go up by themselves)
+    result_format: str = "plain"  # 🎁 plain / blog / youtube
 
 
 @dataclass(frozen=True)
@@ -94,6 +108,9 @@ class RunView:
     updated_at: Optional[str]
     deliverable: Optional[str] = None  # 📋 the node whose result is the 결과물
     rating: Optional[str] = None  # used / edited / unused
+    rounds: dict[str, int] = field(default_factory=dict)  # ↩ "source>target" → times taken
+    choices: list[dict[str, Any]] = field(default_factory=list)  # 🔀 every pick, oldest first
+    choosing: list[ChoosingView] = field(default_factory=list)  # 🔀 nodes waiting for a path
 
 
 @dataclass(frozen=True)
@@ -106,8 +123,8 @@ def _node_views(nodes: tuple[Node, ...]) -> list[NodeView]:
     return [NodeView(n.id, n.employee_id, n.prompt, n.confirm, n.x, n.y) for n in nodes]
 
 
-def _edge_views(edges: tuple[Edge, ...]) -> list[EdgeView]:
-    return [EdgeView(e.source, e.target) for e in edges]
+def _edge_views(edges: Iterable[Edge]) -> list[EdgeView]:
+    return [EdgeView(e.source, e.target, e.when, e.otherwise, e.again) for e in edges]
 
 
 def workflow_view(w: Workflow) -> WorkflowView:
@@ -133,6 +150,7 @@ def workflow_view(w: Workflow) -> WorkflowView:
         publish_to={"kind": w.publish_to.kind, "branch_blank": w.publish_to.branch_blank} if w.publish_to else None,
         auto_off_reason=w.auto_off_reason,
         auto_since=iso(w.auto_since) if w.auto_since else None,
+        result_format=w.result_format,
     )
 
 
@@ -154,6 +172,17 @@ def run_view(r: WorkflowRun) -> RunView:
         updated_at=iso(r.updated_at),
         deliverable=r.deliverable,
         rating=r.rating.value if r.rating else None,
+        rounds=dict(r.rounds),
+        choices=[dict(c) for c in r.choices],
+        choosing=[
+            ChoosingView(
+                i,
+                "app" if r.states[i] is NodeState.CHOOSING else "owner",
+                _edge_views(r.paths(i)),
+                r.ends_here(i),
+            )
+            for i in r.choosing()
+        ],
     )
 
 
@@ -171,6 +200,9 @@ class NodeIn:
 class EdgeIn:
     source: str
     target: str
+    when: str = ""
+    otherwise: bool = False
+    again: bool = False
 
 
 @dataclass(frozen=True)
@@ -182,6 +214,7 @@ class LookIn:
     deliverable: Optional[str] = ""  # "": unchanged, None: the last node
     publish_stage: Optional[str] = None
     publish_to: Any = KEEP  # 📤 (kind, branch blank), None: no target, KEEP: unchanged
+    result_format: Optional[str] = None  # 🎁 plain / blog / youtube, None: unchanged
 
 
 def _present(wf: Workflow, look: Optional[LookIn]) -> None:
@@ -191,7 +224,7 @@ def _present(wf: Workflow, look: Optional[LookIn]) -> None:
     target = look.publish_to
     if target is not KEEP and target is not None:
         target = PublishTarget.of(*target)
-    wf.present(look.about, fields, look.deliverable, look.publish_stage, target)
+    wf.present(look.about, fields, look.deliverable, look.publish_stage, target, look.result_format)
 
 
 def _picture(nodes: list[NodeIn], edges: list[EdgeIn], members: set[int]) -> tuple[list[Node], list[Edge]]:
@@ -199,7 +232,7 @@ def _picture(nodes: list[NodeIn], edges: list[EdgeIn], members: set[int]) -> tup
         raise Invalid("이 사무실에 없는 직원이 노드에 있어요.")
     return (
         [Node.of(n.id, n.employee_id, n.prompt, n.confirm, n.x, n.y) for n in nodes],
-        [Edge(e.source, e.target) for e in edges],
+        [Edge.of(e.source, e.target, e.when, e.otherwise, e.again) for e in edges],
     )
 
 
@@ -352,17 +385,25 @@ class _Runs:
         who = self.members.find(employee_id) if employee_id is not None else None
         return who.name if who else "직원"
 
+    def _handover(self, run: WorkflowRun, node_id: str, tasks: Optional[list[Task]] = None) -> brief.Handover:
+        """What a node reported: its latest finished task."""
+        tasks = tasks if tasks is not None else self.tasks.list_by_run(run.id)  # type: ignore[arg-type]
+        done = [t for t in tasks if t.node_id == node_id and t.status is TaskStatus.DONE]
+        employee = run.node(node_id).employee_id
+        who = self.members.find(employee) if employee is not None else None
+        last = (done[-1].result or "") if done else ""
+        return brief.Handover(who.name if who else "?", who.role if who else "?", last)
+
     def _handovers(self, run: WorkflowRun, node_id: str) -> list[brief.Handover]:
         """What every node before this one reported: its latest finished task."""
         tasks = self.tasks.list_by_run(run.id)  # type: ignore[arg-type]
-        out = []
-        for p in run.parents(node_id):
-            done = [t for t in tasks if t.node_id == p and t.status is TaskStatus.DONE]
-            employee = run.node(p).employee_id
-            who = self.members.find(employee) if employee is not None else None
-            last = (done[-1].result or "") if done else ""
-            out.append(brief.Handover(who.name if who else "?", who.role if who else "?", last))
-        return out
+        return [self._handover(run, p, tasks) for p in run.parents(node_id)]
+
+    def _prompt(self, run: WorkflowRun, node_id: str) -> str:
+        """↩ a step sent back by a 갈림길 step also gets that step's latest result as feedback."""
+        back = run.feedback_from(node_id)
+        feedback = self._handover(run, back) if back is not None else None
+        return brief.workflow_prompt(run, node_id, self._handovers(run, node_id), feedback)
 
     def _advance(self, run: WorkflowRun) -> _Changes:
         """Start every node that can start now (the run is stored). If one of them belongs to someone who is no
@@ -385,7 +426,7 @@ class _Runs:
                 Task.assign(
                     run.office_id,
                     run.node(i).employee_id,  # type: ignore[arg-type]
-                    brief.workflow_prompt(run, i, self._handovers(run, i)),
+                    self._prompt(run, i),
                     TaskKind.WORKFLOW,
                     run_id=run.id,
                     node_id=i,
@@ -421,12 +462,12 @@ class _Runs:
         if writer is None:
             return []
         done = [t for t in self.tasks.list_by_run(run.id) if t.status is TaskStatus.DONE]  # type: ignore[arg-type]
-        order = run.order()
+        order = [i for i in run.order() if run.states[i] is not NodeState.PASSED]  # 🔀 안 감 steps did no work
         steps = []
         for node_id in order:
             last = [t for t in done if t.node_id == node_id][-1:]
             who = self.members.find(last[0].employee_id) if last else None
-            after = tuple(order.index(p) + 1 for p in run.parents(node_id))
+            after = tuple(order.index(p) + 1 for p in run.parents(node_id) if p in order)
             result = (last[0].result or "") if last else ""
             steps.append(brief.StepReport(who.name if who else "?", run.node(node_id).prompt, result, after))
         prompt = brief.workflow_report_prompt(run, steps)
@@ -501,12 +542,15 @@ class AdvanceRun(_Runs):
     def after_restart(self) -> list[Task]:
         """At startup, after RecoverWork failed what was running (no browser yet: nothing to announce). A node
         whose task ended before the run heard of it moves the run on now (the cut-off one counts as failed); one
-        still queued goes on by itself; no task at all → that node fails. Returns the tasks to queue."""
+        still queued goes on by itself; no task at all → that node fails. 🔀 a path the app was picking is left to
+        the owner. Returns the tasks to queue."""
         started: list[Task] = []
         for run in self.runs.list_by_status(RunStatus.RUNNING):
             version = run.version
             tasks = self.tasks.list_by_run(run.id)  # type: ignore[arg-type]
             for node_id, state in list(run.states.items()):
+                if state is NodeState.CHOOSING:  # 🔀 the app's pick was cut off: the owner picks
+                    run.to_owner(node_id)
                 if state is not NodeState.RUNNING:
                     continue
                 tries = [t for t in tasks if t.node_id == node_id]

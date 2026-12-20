@@ -13,7 +13,7 @@ from sqlmodel import Field, SQLModel, col, delete, select, update
 from ...shared.domain import Invalid, utcnow
 from ...shared.infrastructure.db import Database
 from ..domain.schedule import Schedule, checked
-from ..domain.workflow import PUBLISH_STAGES, Edge, FieldHint, Node, PublishTarget, Workflow
+from ..domain.workflow import PUBLISH_STAGES, RESULT_FORMATS, Edge, FieldHint, Node, PublishTarget, Workflow
 from ..domain.workflow_run import NodeState, Rating, RunStatus, WorkflowRun
 
 log = logging.getLogger(__name__)
@@ -26,7 +26,7 @@ class WorkflowRow(SQLModel, table=True):
     office_id: int = Field(index=True)
     title: str
     nodes: str = "[]"  # JSON list of {"id", "employee_id", "prompt", "confirm", "x", "y"}
-    edges: str = "[]"  # JSON list of {"source", "target"}
+    edges: str = "[]"  # JSON list of {"source", "target"} (+ "when", "otherwise", "again" on a 🔀 arrow)
     version: int = 1
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
@@ -37,6 +37,7 @@ class WorkflowRow(SQLModel, table=True):
     publish_to: Optional[str] = None  # 📤 JSON {"kind", "branch_blank"}
     auto_off_reason: str = Field(default="", sa_column_kwargs={"server_default": ""})
     auto_since: Optional[datetime] = None
+    result_format: str = Field(default="plain", sa_column_kwargs={"server_default": "plain"})
 
 
 class WorkflowRunRow(SQLModel, table=True):
@@ -58,6 +59,8 @@ class WorkflowRunRow(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utcnow)
     deliverable: Optional[str] = None
     rating: Optional[str] = None
+    rounds: str = Field(default="{}", sa_column_kwargs={"server_default": "{}"})  # JSON {"a>b": times ↩ taken}
+    choices: str = Field(default="[]", sa_column_kwargs={"server_default": "[]"})  # JSON list of 🔀 picks
 
 
 class ScheduleRow(SQLModel, table=True):
@@ -93,7 +96,17 @@ def _nodes_json(nodes: tuple[Node, ...]) -> str:
 
 
 def _edges_json(edges: tuple[Edge, ...]) -> str:
-    return json.dumps([{"source": e.source, "target": e.target} for e in edges])
+    out = []
+    for e in edges:
+        d: dict[str, Any] = {"source": e.source, "target": e.target}
+        if e.when:
+            d["when"] = e.when
+        if e.otherwise:
+            d["otherwise"] = True
+        if e.again:
+            d["again"] = True
+        out.append(d)
+    return json.dumps(out, ensure_ascii=False)
 
 
 def _nodes(raw: str) -> tuple[Node, ...]:
@@ -116,7 +129,16 @@ def _nodes(raw: str) -> tuple[Node, ...]:
 
 def _edges(raw: str, nodes: tuple[Node, ...]) -> tuple[Edge, ...]:
     ids = {n.id for n in nodes}
-    edges = tuple(Edge(str(e["source"]), str(e["target"])) for e in json.loads(raw))
+    edges = tuple(
+        Edge(
+            str(e["source"]),
+            str(e["target"]),
+            str(e.get("when") or ""),
+            e.get("otherwise") is True,
+            e.get("again") is True,
+        )
+        for e in json.loads(raw)
+    )
     if any(e.source not in ids or e.target not in ids for e in edges):
         raise ValueError("an arrow to a missing node")
     return edges
@@ -142,6 +164,23 @@ def _rating(raw: Optional[str]) -> Optional[Rating]:
         return Rating(raw) if raw else None
     except ValueError:  # from a newer version: the run still shows, without its rating
         return None
+
+
+def _rounds(raw: Optional[str]) -> dict[str, int]:
+    try:
+        data = json.loads(raw or "{}")
+    except ValueError:
+        return {}
+    return {str(k): v for k, v in data.items() if type(v) is int} if isinstance(data, dict) else {}
+
+
+def _choices(raw: Optional[str]) -> list[dict[str, Any]]:
+    """🔀 a record only: one we can't read is left out, the run still opens."""
+    try:
+        data = json.loads(raw or "[]")
+    except ValueError:
+        return []
+    return [c for c in data if isinstance(c, dict) and isinstance(c.get("node"), str)] if isinstance(data, list) else []
 
 
 def _fields_json(fields: dict[str, FieldHint]) -> str:
@@ -172,6 +211,7 @@ def _workflow(r: WorkflowRow) -> Workflow:
         publish_to=target,
         auto_off_reason=r.auto_off_reason or "",
         auto_since=r.auto_since if stage == "auto" else None,
+        result_format=r.result_format if r.result_format in RESULT_FORMATS else "plain",
         id=r.id,
         office_id=r.office_id,
         title=r.title,
@@ -205,6 +245,8 @@ def _run(r: WorkflowRunRow) -> WorkflowRun:
         schedule_id=r.schedule_id,
         deliverable=r.deliverable,
         rating=_rating(r.rating),
+        rounds=_rounds(r.rounds),
+        choices=_choices(r.choices),
         version=r.version,
         created_at=r.created_at,
         updated_at=r.updated_at,
@@ -260,6 +302,7 @@ def _write_workflow(r: WorkflowRow, w: Workflow) -> None:
     t = w.publish_to
     r.publish_to = json.dumps({"kind": t.kind, "branch_blank": t.branch_blank}, ensure_ascii=False) if t else None
     r.auto_off_reason, r.auto_since = w.auto_off_reason, w.auto_since
+    r.result_format = w.result_format
 
 
 def _write_run(r: WorkflowRunRow, x: WorkflowRun) -> None:
@@ -269,6 +312,7 @@ def _write_run(r: WorkflowRunRow, x: WorkflowRun) -> None:
     r.states = json.dumps({k: v.value for k, v in x.states.items()})
     r.status, r.failure, r.schedule_id = x.status.value, x.failure, x.schedule_id
     r.deliverable, r.rating = x.deliverable, x.rating.value if x.rating else None
+    r.rounds, r.choices = json.dumps(x.rounds), json.dumps(x.choices, ensure_ascii=False)
     r.created_at, r.updated_at = x.created_at, x.updated_at
 
 

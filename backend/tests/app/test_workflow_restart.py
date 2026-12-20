@@ -58,3 +58,20 @@ def test_after_restart(tmp_path: Path):
     assert runs.get(fresh.id).states["a"] is NodeState.RUNNING
     assert sorted((t.run_id, t.node_id, t.employee_id) for t in out) == [(done.id, "b", 2), (fresh.id, "a", 1)]
     assert "a 했어요" in next(t for t in out if t.run_id == done.id).prompt
+
+
+def test_a_path_pick_cut_off_by_a_restart_is_left_to_the_owner(tmp_path: Path):
+    db = Database(tmp_path)
+    upgrade_db(db.engine)
+    runs, tasks = SqlRunRepository(db), SqlTaskRepository(db)
+    advance = AdvanceRun(runs, tasks, Staff(LEAD, TORI), Queue(), EventBus())
+    nodes = [Node.of("a", 1, "a 일"), Node.of("b", 2, "b 일"), Node.of("c", 2, "c 일")]
+    edges = [Edge.of("a", "b", "길면"), Edge.of("a", "c", otherwise=True)]
+    r = WorkflowRun.start(Workflow.create(1, "갈림길", nodes, edges), {}, {1, 2})
+    r.begin("a")
+    r.node_done("a")
+    runs.add(r)
+    assert runs.get(r.id).states["a"] is NodeState.CHOOSING  # the app was picking when the server stopped
+    assert advance.after_restart() == []
+    got = runs.get(r.id)
+    assert (got.states["a"], got.status) == (NodeState.PICK, RunStatus.WAITING)

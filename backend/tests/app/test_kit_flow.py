@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from app.kit.domain.kit import folder_name, read_kit
+from app.kit.domain.kit import folder_name, kit_doc, read_kit
 from app.kit.infrastructure.catalog import KITS_DIR, FileKitCatalog
 from app.shared.domain import Invalid
 
@@ -40,6 +40,10 @@ def test_making_a_kit_opens_the_office_hires_and_saves_runnable_recipes(api: Api
     assert wf["id"] in made["workflow_ids"] and wf["about"] and wf["result_node"] == wf["deliverable"]
     assert set(wf["fields"]) == set(wf["blanks"])  # every blank has a guide
     assert all(n["employee_id"] in made["employee_ids"] for n in wf["nodes"])
+    assert wf["result_format"] == {"youtube-plan": "youtube", "blog-post": "blog"}[kit_id]  # 🎁 결과물 모양
+    if kit_id == "youtube-plan":  # the 결과물 step writes the sections the result card copies one by one
+        final = next(n for n in wf["nodes"] if n["id"] == wf["deliverable"])["prompt"]
+        assert all(f"## {h}\n" in final for h in ["제목", "설명", "태그", "썸네일 문구", "대본"])
 
 
 def test_the_owners_changes_on_the_preview_win_and_a_second_copy_gets_its_own_folder(api: Api):
@@ -86,6 +90,22 @@ def test_folder_names_are_safe():
     assert folder_name("  .숨김  ") == "숨김"
     assert folder_name("\u202e") == "내 일"
     assert len(folder_name("가" * 100)) == 40
+
+
+def test_a_kit_recipe_result_format_is_one_of_three_and_round_trips():
+    doc = {
+        "id": "x",
+        "name": "x",
+        "roles": [{"key": "a", "name": "a", "role": "r", "access": "write"}],
+        "recipes": [{"title": "t", "nodes": [{"id": "n1", "role": "a", "prompt": "p"}], "result_format": "blog"}],
+    }
+    kit = read_kit(doc)
+    assert kit.recipes[0].result_format == "blog" and read_kit(kit_doc(kit)) == kit
+    doc["recipes"][0].pop("result_format")
+    assert read_kit(doc).recipes[0].result_format == "plain"
+    doc["recipes"][0]["result_format"] = "tiktok"
+    with pytest.raises(Invalid):
+        read_kit(doc)
 
 
 def test_a_kit_pointing_at_a_missing_employee_is_refused():

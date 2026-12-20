@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from ...shared.domain import Invalid
 from ...shared.interface.http import unless_disconnected
+from ..application.run_paths import PickPath
 from ..application.workflow_draft import CurrentIn, DraftWorkflow
 from ..application.workflows import (
     CancelRun,
@@ -49,6 +50,16 @@ class NodeBody(BaseModel):
 class EdgeBody(BaseModel):
     source: str = Field(max_length=40)
     target: str = Field(max_length=40)
+    when: str = Field(default="", max_length=200)  # 🔀 the condition (the domain allows 60)
+    otherwise: bool = False  # 🔀 그 밖에
+    again: bool = False  # ↩ 다시
+
+
+class PathBody(BaseModel):
+    """🔀 the owner's pick: the arrow out of the step (`target` null: none, the run goes on)."""
+
+    source: Optional[str] = Field(default=None, max_length=40)  # the step (as in the path); must be the URL's
+    target: Optional[str] = Field(max_length=40)
 
 
 class PublishToBody(BaseModel):
@@ -71,6 +82,7 @@ class WorkflowBody(BaseModel):
     deliverable: Optional[str] = Field(default="", max_length=40)  # "": unchanged, null: the last node
     publish_stage: Optional[str] = Field(default=None, max_length=20)
     publish_to: Optional[PublishToBody] = None  # 📤 left out: unchanged, null: no target
+    result_format: Optional[str] = Field(default=None, max_length=20)  # 🎁 plain / blog / youtube, left out: unchanged
 
 
 class WorkflowEditBody(WorkflowBody):
@@ -90,14 +102,18 @@ def _look(body: WorkflowBody) -> LookIn:
     target: Any = KEEP
     if "publish_to" in body.model_fields_set:
         target = None if body.publish_to is None else (body.publish_to.kind, body.publish_to.branch_blank)
-    return LookIn(body.about, fields, body.deliverable, body.publish_stage, target)
+    return LookIn(body.about, fields, body.deliverable, body.publish_stage, target, body.result_format)
 
 
 def _picture(body: WorkflowBody) -> tuple[list[NodeIn], list[EdgeIn]]:
     return (
         [NodeIn(n.id, n.employee_id, n.prompt, n.confirm, n.x, n.y) for n in body.nodes],
-        [EdgeIn(e.source, e.target) for e in body.edges],
+        [_edge(e) for e in body.edges],
     )
+
+
+def _edge(e: EdgeBody) -> EdgeIn:
+    return EdgeIn(e.source, e.target, e.when, e.otherwise, e.again)
 
 
 class CurrentBody(BaseModel):
@@ -135,6 +151,7 @@ def build_router(
     retry: RetryRun,
     cancel: CancelRun,
     rate: RateRun,
+    pick: PickPath,
 ) -> APIRouter:
     r = APIRouter(prefix="/api", tags=["workflows"])
 
@@ -152,7 +169,7 @@ def build_router(
             current = CurrentIn(
                 c.title,
                 [NodeIn(n.id, n.employee_id, n.prompt, n.confirm, n.x, n.y) for n in c.nodes],
-                [EdgeIn(e.source, e.target) for e in c.edges],
+                [_edge(e) for e in c.edges],
                 c.about,
                 None if c.fields is None else {k: (v.hint, v.example) for k, v in c.fields.items()},
                 c.deliverable or None,
@@ -197,6 +214,13 @@ def build_router(
     async def hand_off_(run_id: int, node_id: str) -> dict[str, Any]:
         """▶ 넘기기: the owner saw the node's result; the nodes after it may start."""
         return asdict(await hand_off(run_id, node_id))
+
+    @r.post("/runs/{run_id}/paths/{node_id}")
+    async def pick_(run_id: int, node_id: str, body: PathBody) -> dict[str, Any]:
+        """🔀 직접 고르기: the owner picks the path of a 갈림길 step (409 when it isn't waiting for one)."""
+        if body.source is not None and body.source != node_id:
+            raise Invalid("고를 수 있는 길이 아니에요.")
+        return asdict(await pick(run_id, node_id, body.target))
 
     @r.put("/runs/{run_id}/rating")
     async def rate_(run_id: int, body: RatingBody) -> dict[str, Any]:
