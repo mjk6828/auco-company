@@ -14,8 +14,10 @@ from typing import Any, Optional
 
 from ...shared.domain import Conflict, Invalid, NotFound
 from ..domain import workflow_draft
-from ..domain.ports import MemberDirectory, WorkplaceDirectory
+from ..domain.ports import MemberDirectory, RunRepository, TaskRepository, WorkplaceDirectory
+from ..domain.task import TaskStatus
 from ..domain.workflow import Workflow
+from ..domain.workflow_run import RunStatus
 from .workflows import EdgeIn, LookIn, NodeIn, _picture, _present
 
 # AskOnce: (system, prompt, json schema) → the answer's JSON text; talk-only, no tools, an empty temporary folder
@@ -24,6 +26,7 @@ Ask = Callable[[str, str, str], Awaitable[str]]
 BUSY = "이미 초안을 그리고 있어요. 끝나면 다시 눌러 주세요."
 NOBODY = "먼저 직원을 채용해 주세요. 초안은 이 사무실 직원으로만 그려요."
 STRANGER = "지금 레시피에 이 사무실에 없는 직원이 있어요. 담당을 다시 골라 주세요."
+NO_RUN = "이 레시피의 끝난 실행만 보고 고칠 수 있어요."
 UNTITLED = "새 레시피"
 DRAFT_TIMEOUT_S = 120.0  # 💬 고치기 sends the whole recipe
 
@@ -80,8 +83,16 @@ def _view(d: workflow_draft.Draft) -> WorkflowDraftView:
 class DraftWorkflow:
     """One draft at a time for the whole app (a draft is a claude run the owner waits for)."""
 
-    def __init__(self, ask: Ask, members: MemberDirectory, workplaces: WorkplaceDirectory) -> None:
+    def __init__(
+        self,
+        ask: Ask,
+        members: MemberDirectory,
+        workplaces: WorkplaceDirectory,
+        runs: Optional[RunRepository] = None,
+        tasks: Optional[TaskRepository] = None,
+    ) -> None:
         self.ask, self.members, self.workplaces = ask, members, workplaces
+        self.runs, self.tasks = runs, tasks
         self._busy = asyncio.Lock()
 
     async def __call__(self, office_id: int, goal: str) -> WorkflowDraftView:
@@ -97,8 +108,42 @@ class DraftWorkflow:
             raw = await self.ask(workflow_draft.SYSTEM, workflow_draft.prompt(checked, team), workflow_draft.SCHEMA)
             return _view(workflow_draft.read(raw, team))
 
-    async def revise(self, office_id: int, ask: str, current: CurrentIn) -> WorkflowDraftView:
-        """💬 the recipe in the editor changed as asked. It is checked like a save first (a bad one is 400)."""
+    def _look(self, office_id: int, workflow_id: Optional[int], run_id: int) -> workflow_draft.RunLook:
+        """💬 결과로 고치기: a finished run of this recipe, with every step's latest result."""
+        run = self.runs.get(run_id) if self.runs is not None else None
+        if (
+            run is None
+            or self.tasks is None
+            or run.office_id != office_id
+            or workflow_id is None
+            or run.workflow_id != workflow_id
+            or run.status is not RunStatus.DONE
+        ):
+            raise Invalid(NO_RUN)
+        tasks = self.tasks.list_by_run(run_id)
+        final = run.deliverable or run.order()[-1]
+        steps = []
+        for nid in run.order():
+            done = [t for t in tasks if t.node_id == nid and t.status is TaskStatus.DONE]
+            who = run.node(nid).employee_id
+            m = self.members.find(who) if who is not None else None
+            steps.append(
+                workflow_draft.StepResult(
+                    nid, m.name if m else "?", (done[-1].result or "") if done else "", nid == final
+                )
+            )
+        return workflow_draft.RunLook(steps, run.rating.value if run.rating else None)
+
+    async def revise(
+        self,
+        office_id: int,
+        ask: str,
+        current: CurrentIn,
+        workflow_id: Optional[int] = None,
+        run_id: Optional[int] = None,
+    ) -> WorkflowDraftView:
+        """💬 the recipe in the editor changed as asked. It is checked like a save first (a bad one is 400).
+        `run_id`: a finished run of the recipe `workflow_id` whose results the owner is looking at."""
         if self.workplaces.find(office_id) is None:
             raise NotFound("사무실을 찾을 수 없어요.")
         checked = workflow_draft.ask_text(ask)
@@ -111,9 +156,10 @@ class DraftWorkflow:
         nodes, edges = _picture(current.nodes, current.edges, present)
         wf = Workflow.create(office_id, current.title.strip() or UNTITLED, nodes, edges)
         _present(wf, LookIn(current.about, current.fields, current.deliverable))
+        look = self._look(office_id, workflow_id, run_id) if run_id is not None else None
         if self._busy.locked():
             raise Conflict(BUSY)
         async with self._busy:
-            prompt = workflow_draft.revise_prompt(checked, wf, team)
+            prompt = workflow_draft.revise_prompt(checked, wf, team, look)
             raw = await self.ask(workflow_draft.SYSTEM, prompt, workflow_draft.SCHEMA)
             return _view(workflow_draft.read(raw, team, wf))

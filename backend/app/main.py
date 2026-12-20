@@ -249,7 +249,11 @@ def create_app(
     # its own AskOnce and lock: a role draft and a workflow draft may run at once (two talk-only claude runs at most)
     # 💬 고치기 sends the whole recipe: a bit more time than a role draft
     draft_workflow = DraftWorkflow(
-        AskOnce(runner, settings.draft_model, timeout_s=WORKFLOW_DRAFT_TIMEOUT_S), members, workplaces
+        AskOnce(runner, settings.draft_model, timeout_s=WORKFLOW_DRAFT_TIMEOUT_S),
+        members,
+        workplaces,
+        run_repo,
+        task_repo,
     )
     update_workflow = workflow_cases.UpdateWorkflow(workflow_repo, members, bus)
     delete_workflow = workflow_cases.DeleteWorkflow(workflow_repo, run_repo, schedule_repo, bus)

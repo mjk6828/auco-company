@@ -117,6 +117,8 @@ class DraftBody(BaseModel):
     goal: str = Field(default="", max_length=1000)  # above the domain's limits: the domain gives the friendly message
     ask: Optional[str] = Field(default=None, max_length=1000)
     current: Optional[CurrentBody] = None
+    workflow_id: Optional[int] = None  # 💬 결과로 고치기: the saved recipe and …
+    run_id: Optional[int] = None  # … its finished run the owner is looking at
 
 
 def build_router(
@@ -155,7 +157,7 @@ def build_router(
                 None if c.fields is None else {k: (v.hint, v.example) for k, v in c.fields.items()},
                 c.deliverable or None,
             )
-            job = draft.revise(office_id, body.ask, current)
+            job = draft.revise(office_id, body.ask, current, body.workflow_id, body.run_id)
             return asdict(await unless_disconnected(request, job, "고치기를 멈췄어요."))
         return asdict(await unless_disconnected(request, draft(office_id, body.goal), "초안 짜기를 멈췄어요."))
 

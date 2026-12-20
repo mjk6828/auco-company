@@ -208,3 +208,36 @@ def test_revise_answer_that_breaks_fails(api: Api, runner: FakeRunner):
     drawing(runner, "not json")
     url = f"/api/offices/{office['id']}/workflows/draft"
     api.call("POST", url, 503, json={"ask": "고쳐", "current": current(people)})
+
+
+# ---------- 💬 결과로 고치기 ----------
+
+
+def test_revise_with_a_finished_run_puts_its_results_in_data_blocks(api: Api, runner: FakeRunner):
+    from .test_workflow_flow import answer, node, run, save, wait_run
+
+    runner.outcome = answer()
+    office, people = setup(api, 2)
+    body = {
+        "title": "소개 글",
+        "nodes": [node("n1", people[0], "{주제} 초안"), node("n2", people[1], "검토")],
+        "edges": [{"source": "n1", "target": "n2"}],
+    }
+    wf = save(api, office, body)
+    done = wait_run(api, run(api, wf, 주제="홈카페")["id"], "done")["run"]
+    api.call("PUT", f"/api/runs/{done['id']}/rating", json={"rating": "unused"})
+
+    drawing(runner, revised(people))
+    url = f"/api/offices/{office['id']}/workflows/draft"
+    cur = {k: wf[k] for k in ("title", "about", "nodes", "edges", "fields", "deliverable")}
+    ask = {"ask": "글이 너무 길었어", "current": cur, "workflow_id": wf["id"], "run_id": done["id"]}
+    api.call("POST", url, json=ask)
+    p = runner.requests[-1].prompt
+    assert '<result kind="final result" step="n2">' in p and '<result kind="step result" step="n1">' in p
+    assert '<result kind="owner rating">\n👎 못 썼어요\n</result>' in p
+    assert p.index("<recipe>") < p.index("<result") < p.index("<employee")
+
+    # only a finished run of this very recipe
+    other = save(api, office, {**body, "title": "다른 글"})
+    for bad in ({"workflow_id": other["id"]}, {"workflow_id": None}, {"run_id": 99999}):
+        assert "끝난 실행만" in api.call("POST", url, 400, json={**ask, **bad})["detail"]
