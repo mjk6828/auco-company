@@ -1,22 +1,26 @@
 "use client";
 
 import { Avatar, type Employee } from "@/features/staff";
+import { type RecipeDiff, changeLabel, promptStart } from "../model/aiDraft";
 import { MAX_NODES, MAX_PROMPT, setNode } from "../model/graph";
 import { chainOf, insertStep, moveStep, orderOf, removeStep } from "../model/steps";
 import type { WorkflowDraft } from "../types";
 
 /** 📋 단계 목록: the recipe as step cards, top to bottom in running order. A one-line recipe can be reordered here
- * (↑ ↓ ＋ 🗑, the picture is drawn again); with branches only each card's employee, order and ✋ change. */
+ * (↑ ↓ ＋ 🗑, the picture is drawn again); with branches only each card's employee, order and ✋ change.
+ * After 💬 말로 고치기, `marks` (the app's own before/after comparison) show what is new, changed or gone. */
 export function StepList({
   draft,
   employees,
   problems,
+  marks = null,
   onChange,
 }: {
   draft: WorkflowDraft;
   employees: Employee[];
   /** Per-step problems (`problems(...).nodes`). */
   problems: Record<string, string[]>;
+  marks?: RecipeDiff | null;
   /** `step`: the card the owner changed. */
   onChange: (next: WorkflowDraft, step?: string) => void;
 }) {
@@ -57,11 +61,12 @@ export function StepList({
           const n = byId.get(id)!;
           const person = employees.find((e) => e.id === n.employee_id);
           const issues = problems[id] ?? [];
+          const mark = marks?.steps[id];
           return (
             <li key={id} className="flex flex-col gap-2">
               {i > 0 && insert(i)}
               <div
-                className={`card flex flex-col gap-2 p-3 ${issues.length ? "ring-2 ring-[#ffb3b3]" : ""}`}
+                className={`card flex flex-col gap-2 p-3 ${issues.length ? "ring-2 ring-[#ffb3b3]" : mark ? "ring-2 ring-[#c9b8ff]" : ""}`}
                 aria-label={`${i + 1}번째 단계`}
               >
                 <div className="flex flex-wrap items-center gap-2">
@@ -84,6 +89,13 @@ export function StepList({
                       </option>
                     ))}
                   </select>
+                  {mark && (
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-xs ${mark.kind === "new" ? "bg-[#e3f7ea] text-[#2f9461]" : "bg-[#f0ecff] text-[#6b4fd8]"}`}
+                    >
+                      {changeLabel(mark)}
+                    </span>
+                  )}
                   {id === result && (
                     <span className="rounded-full bg-[#fff1c9] px-2 py-0.5 text-xs" title="이 단계의 결과가 결과물이에요">
                       🎁 결과물
@@ -156,6 +168,13 @@ export function StepList({
         >
           {order.length === 0 ? "＋ 첫 단계 넣기" : "＋ 단계 넣기"}
         </button>
+      )}
+      {marks && marks.removed.length > 0 && (
+        <ul className="flex flex-col gap-1 rounded-2xl bg-[#fff0f0] px-3 py-2 text-sm text-[#b04a4a]">
+          {marks.removed.map((r) => (
+            <li key={r.id}>🗑 빠짐: {promptStart(r.prompt)}</li>
+          ))}
+        </ul>
       )}
       {full && <p className="text-center text-xs text-ink-soft">단계는 {MAX_NODES}개까지예요.</p>}
       <p className="text-center text-[11px] text-ink-soft">

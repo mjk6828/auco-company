@@ -7,7 +7,7 @@ import type { Approval } from "@/features/work";
 import { useRuns } from "../hooks/useRuns";
 import { useSchedules } from "../hooks/useSchedules";
 import { useWorkflows } from "../hooks/useWorkflows";
-import { pictureOf } from "../model/aiDraft";
+import { recipeOf } from "../model/aiDraft";
 import { lastRunOf, ratingEmoji } from "../model/recipe";
 import { RUN_STATUS } from "../model/run";
 import { schedulesOf } from "../model/schedule";
@@ -19,7 +19,7 @@ import { WorkflowEditor } from "./WorkflowEditor";
 
 type View =
   | { kind: "workflow"; id: number; schedules?: boolean }
-  // `start`: a ✨ AI draft to begin from (each draft opens a fresh editor: `n`)
+  // `start`: a ✨ AI draft to begin from (each new recipe opens a fresh editor: `n`)
   | { kind: "new"; start?: WorkflowDraft; advice?: string; n?: number }
   | { kind: "run"; id: number }
   | null;
@@ -35,7 +35,8 @@ function viewFrom(params: URLSearchParams): View {
   return null;
 }
 
-/** 📋 레시피 screen: recipe cards first (▶ 돌리기 · ⏰ · ⋯ 고급), a run's steps and 결과물, the canvas editor as 고급. */
+/** 📋 레시피 screen: recipe cards first (▶ 돌리기 · ⏰ · ⋯ 고급), a run's steps and 결과물, the editor (📋 steps or the
+ * 🧩 picture). ＋ 새 레시피 starts by saying what to do (✨ 말로 짜기). */
 export function WorkflowStudio({
   officeId,
   employees,
@@ -84,16 +85,13 @@ export function WorkflowStudio({
         >
           📋 레시피 목록
         </button>
-        <button type="button" className="btn btn-ghost" onClick={() => go({ kind: "new" })} title="고급: 캔버스에 직원을 놓고 화살표로 순서를 그려요">
-          ＋ 새 레시피
-        </button>
         <button
           type="button"
           className="btn btn-ghost"
           onClick={() => setDrawing(true)}
-          title="하고 싶은 일을 한 줄로 적으면 지금 직원들로 초안을 그려요"
+          title="하고 싶은 일을 한 줄로 적으면 지금 직원들로 초안을 짜요"
         >
-          ✨ AI로 그리기
+          ＋ 새 레시피
         </button>
         {error && <p className="text-sm text-[#d14b4b]">{error}</p>}
         <h2 className="mt-2 px-1 font-display text-sm text-ink-soft">최근 실행</h2>
@@ -128,13 +126,13 @@ export function WorkflowStudio({
         {leaving !== undefined && (
           <p className="flex flex-wrap items-center gap-2 rounded-2xl bg-[#fff3d6] px-3 py-2 text-sm" role="alert">
             {arriving
-              ? "✨ 초안이 왔어요. 저장하지 않은 지금 그림을 버리고 초안을 열까요?"
-              : "저장하지 않은 그림이 있어요. 버리고 이동할까요?"}
+              ? "✨ 초안이 왔어요. 저장하지 않은 지금 레시피를 버리고 초안을 열까요?"
+              : "저장하지 않은 레시피가 있어요. 버리고 이동할까요?"}
             <button type="button" className="btn btn-danger !py-1" onClick={() => leave(leaving)}>
               {arriving ? "버리고 초안 열기" : "버리고 이동"}
             </button>
             <button type="button" className="btn btn-ghost !py-1" onClick={() => setLeaving(undefined)}>
-              {arriving ? "초안 버리기" : "계속 그리기"}
+              {arriving ? "초안 버리기" : "계속 고치기"}
             </button>
           </p>
         )}
@@ -197,7 +195,10 @@ export function WorkflowStudio({
           <div className="card flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center text-ink-soft">
             <p className="text-4xl">📋</p>
             <p>아직 레시피가 없어요.</p>
-            <p className="text-sm">✨ AI로 그리기에 하고 싶은 일을 한 줄로 적거나, ＋ 새 레시피로 직원과 순서를 직접 그려요.</p>
+            <p className="text-sm">하고 싶은 일을 한 줄로 말하면 ✨ 지금 직원들로 초안을 짜 드려요. 읽어 보고 조금씩 고쳐 쓰면 돼요.</p>
+            <button type="button" className="btn btn-primary mt-2" onClick={() => setDrawing(true)}>
+              ＋ 새 레시피
+            </button>
           </div>
         )}
         {!shown && workflows.length > 0 && (
@@ -229,7 +230,11 @@ export function WorkflowStudio({
           onClose={() => setDrawing(false)}
           onDrawn={(d) => {
             setDrawing(false);
-            go({ kind: "new", start: pictureOf(d), advice: d.advice, n: ++drafts });
+            go({ kind: "new", start: recipeOf(d), advice: d.advice, n: ++drafts });
+          }}
+          onBlank={() => {
+            setDrawing(false);
+            go({ kind: "new", n: ++drafts });
           }}
         />
       )}

@@ -4,6 +4,7 @@ import type {
   Publication,
   PublishPreview,
   PublishRecord,
+  RecipeNow,
   RunDetail,
   RunRating,
   Schedule,
@@ -15,9 +16,16 @@ import type {
 
 export const workflowApi = {
   list: (officeId: number) => req<Workflow[]>(`/api/offices/${officeId}/workflows`),
-  /** ✨ AI로 그리기. Aborting the signal stops the claude run on the server too. Nothing is saved. */
+  /** ✨ 말로 짜기: a new recipe from one line. Aborting the signal stops the claude run on the server too. Nothing is saved. */
   draft: (officeId: number, goal: string, signal?: AbortSignal) =>
     req<AiWorkflowDraft>(`/api/offices/${officeId}/workflows/draft`, { method: "POST", body: json({ goal }), signal }),
+  /** 💬 말로 고치기: the editor's recipe changed as asked (same endpoint, same stopping). Nothing is saved. */
+  revise: (officeId: number, ask: string, current: RecipeNow, signal?: AbortSignal) =>
+    req<AiWorkflowDraft>(`/api/offices/${officeId}/workflows/draft`, {
+      method: "POST",
+      body: json({ ask, current }),
+      signal,
+    }),
   create: (officeId: number, draft: WorkflowDraft) =>
     req<Workflow>(`/api/offices/${officeId}/workflows`, { method: "POST", body: json(draft) }),
   /** 💾 저장: refused (409) if it changed since `version`. */

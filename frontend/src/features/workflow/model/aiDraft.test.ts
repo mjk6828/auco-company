@@ -1,27 +1,168 @@
 import { describe, expect, it } from "vitest";
-import type { AiWorkflowDraft } from "../types";
-import { MAX_GOAL, goalProblem, pictureOf } from "./aiDraft";
+import type { AiWorkflowDraft, WorkflowDraft, WorkflowNode } from "../types";
+import {
+  MAX_ASK,
+  MAX_GOAL,
+  askProblem,
+  changeLabel,
+  currentOf,
+  diffRecipe,
+  goalProblem,
+  promptStart,
+  recipeOf,
+  revised,
+  touchLook,
+  touchStep,
+} from "./aiDraft";
 
-describe("✨ AI draft", () => {
-  it("becomes the editor's picture with only its own fields", () => {
-    const d = {
+const node = (id: string, employee_id: number | null, prompt: string, confirm = false, x = 40): WorkflowNode => ({
+  id,
+  employee_id,
+  prompt,
+  confirm,
+  x,
+  y: 40,
+});
+
+const answer = {
+  title: "소개 글",
+  nodes: [{ id: "n1", employee_id: 3, prompt: "{주제} 써 줘", confirm: true, x: 40, y: 40, extra: "x" }],
+  edges: [{ source: "n1", target: "n2", more: 1 }],
+  blanks: ["주제"],
+  about: "주제 하나로 소개 글",
+  fields: { 주제: { hint: "무엇에 대해?", example: "캠핑", more: 1 } },
+  deliverable: "n1",
+  advice: "검토자가 있으면 좋아요.",
+  changes: ["검토 단계를 넣었어요."],
+} as unknown as AiWorkflowDraft;
+
+describe("✨ AI draft as the editor's recipe", () => {
+  it("takes the picture and look with only their own fields", () => {
+    expect(recipeOf(answer)).toEqual({
       title: "소개 글",
-      nodes: [{ id: "n1", employee_id: 3, prompt: "써 줘", confirm: true, x: 40, y: 40, extra: "x" }],
-      edges: [{ source: "n1", target: "n2", more: 1 }],
-      blanks: ["주제"],
-      advice: "검토자가 있으면 좋아요.",
-    } as unknown as AiWorkflowDraft;
-    expect(pictureOf(d)).toEqual({
-      title: "소개 글",
-      nodes: [{ id: "n1", employee_id: 3, prompt: "써 줘", confirm: true, x: 40, y: 40 }],
+      nodes: [{ id: "n1", employee_id: 3, prompt: "{주제} 써 줘", confirm: true, x: 40, y: 40 }],
       edges: [{ source: "n1", target: "n2" }],
+      about: "주제 하나로 소개 글",
+      fields: { 주제: { hint: "무엇에 대해?", example: "캠핑" } },
+      deliverable: "n1",
     });
   });
 
+  it("💬 keeps the owner's publish settings", () => {
+    const before: WorkflowDraft = {
+      title: "옛 이름",
+      nodes: [],
+      edges: [],
+      publish_stage: "confirm",
+      publish_to: { kind: "github_pr", branch_blank: "주제" },
+    };
+    const after = revised(before, answer);
+    expect(after.publish_stage).toBe("confirm");
+    expect(after.publish_to).toEqual({ kind: "github_pr", branch_blank: "주제" });
+    expect(after.title).toBe("소개 글");
+  });
+
+  it("sends the editor's recipe without publish settings, guides only for blanks it has", () => {
+    const d: WorkflowDraft = {
+      title: " 글 ",
+      about: " 설명 ",
+      nodes: [node("n1", 1, "{주제} 써 줘")],
+      edges: [],
+      fields: { 주제: { hint: " 안내 ", example: "예" }, 옛칸: { hint: "x", example: "" } },
+      deliverable: "gone",
+      publish_stage: "confirm",
+    };
+    expect(currentOf(d)).toEqual({
+      title: "글",
+      about: "설명",
+      nodes: [node("n1", 1, "{주제} 써 줘")],
+      edges: [],
+      fields: { 주제: { hint: "안내", example: "예" } },
+      deliverable: null,
+    });
+  });
+});
+
+describe("goalProblem / askProblem", () => {
   it("needs employees and a one-line goal", () => {
     expect(goalProblem("글", 0)).toMatch("채용");
     expect(goalProblem("  ", 2)).toMatch("한 줄");
     expect(goalProblem("가".repeat(MAX_GOAL + 1), 2)).toMatch(`${MAX_GOAL}자`);
     expect(goalProblem(" 소개 글 ", 2)).toBeNull();
+  });
+
+  it("needs a one-line ask up to the limit", () => {
+    expect(askProblem("   ")).toMatch("한 줄");
+    expect(askProblem("가".repeat(MAX_ASK + 1))).toMatch(`${MAX_ASK}자`);
+    expect(askProblem(` ${"가".repeat(MAX_ASK)} `)).toBeNull();
+  });
+});
+
+describe("diffRecipe", () => {
+  const before: WorkflowDraft = {
+    title: "글",
+    about: "설명",
+    nodes: [node("n1", 1, "{주제} 조사"), node("n2", 2, "초안 써 줘", false, 300), node("n3", 3, "검토\n자세히", false, 560)],
+    edges: [
+      { source: "n1", target: "n2" },
+      { source: "n2", target: "n3" },
+    ],
+    fields: { 주제: { hint: "무엇?", example: "" } },
+    deliverable: null,
+  };
+
+  it("sees nothing when nothing changed (spaces around and positions don't count)", () => {
+    const same = { ...before, title: " 글 ", nodes: before.nodes.map((n) => ({ ...n, y: n.y + 10 })) };
+    expect(diffRecipe(before, same)).toEqual({ steps: {}, removed: [], look: [] });
+  });
+
+  it("marks new, changed (what) and removed steps", () => {
+    const after: WorkflowDraft = {
+      ...before,
+      nodes: [node("n1", 4, "{주제} 조사", true), node("n2", 2, "짧게 써 줘", false, 300), node("n4", 2, "제목 다듬기", false, 560)],
+      edges: [
+        { source: "n1", target: "n2" },
+        { source: "n2", target: "n4" },
+      ],
+    };
+    const d = diffRecipe(before, after);
+    expect(d.steps).toEqual({
+      n1: { kind: "changed", what: ["담당", "✋"] },
+      n2: { kind: "changed", what: ["지시"] },
+      n4: { kind: "new" },
+    });
+    expect(d.removed).toEqual([{ id: "n3", prompt: "검토\n자세히" }]);
+    // the last step (the 결과물 by default) is another one now
+    expect(d.look).toEqual(["deliverable"]);
+  });
+
+  it("marks the recipe card's boxes", () => {
+    const after: WorkflowDraft = {
+      ...before,
+      title: "새 글",
+      about: "새 설명",
+      fields: { 주제: { hint: "무엇에 대해?", example: "" } },
+      deliverable: "n3",
+    };
+    expect(diffRecipe(before, after).look).toEqual(["title", "about", "fields"]);
+    const noBlank = { ...before, nodes: before.nodes.map((n) => (n.id === "n1" ? { ...n, prompt: "조사" } : n)) };
+    expect(diffRecipe(before, noBlank).look).toEqual(["fields"]);
+    expect(diffRecipe(before, { ...before, deliverable: "n2" }).look).toEqual(["deliverable"]);
+  });
+
+  it("clears marks as the owner touches them", () => {
+    const d = { steps: { n1: { kind: "new" as const } }, removed: [], look: ["title" as const, "about" as const] };
+    expect(touchStep(d, "n1").steps).toEqual({});
+    expect(touchStep(d, "x")).toBe(d);
+    expect(touchLook(d, "title").look).toEqual(["about"]);
+    expect(touchLook(d, "fields")).toBe(d);
+  });
+
+  it("says it in a few words", () => {
+    expect(changeLabel({ kind: "new" })).toBe("🆕 새 단계");
+    expect(changeLabel({ kind: "changed", what: ["담당", "지시"] })).toBe("✏️ 바뀜: 담당·지시");
+    expect(promptStart("  첫 줄\n둘째 줄")).toBe("첫 줄");
+    expect(promptStart("가".repeat(40), 30)).toBe(`${"가".repeat(30)}…`);
+    expect(promptStart("  ")).toBe("(지시 없음)");
   });
 });
