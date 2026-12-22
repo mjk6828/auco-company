@@ -55,6 +55,7 @@ MAX_BECAUSE = 100  # 🙋 one line of what an answer changed
 MAX_PERSONA_SHOWN = 200
 MAX_MEMBERS_SHOWN = 30
 SUGGESTED_NODES = 6
+WRITES_FILES = ("acceptEdits", "bypassPermissions")  # the modes that save files without asking the owner each time
 FAILED = "초안을 만들지 못했어요. 다시 눌러 주세요."
 
 # the editor's grid: columns by depth, rows inside a column
@@ -77,6 +78,8 @@ SYSTEM = (
     "(keys are renamed and the employee never sees them). Never write a "
     "fixed date (say '오늘 날짜'). Unless the employee's role is about changing code, say not to change code. Say not "
     "to make up facts or links that were not checked.\n"
+    '- An employee with files="asks" stops to ask the owner before every file it saves: give that employee no file to '
+    "save, its report carries the result to the next step.\n"
     "- Prefer one straight line of steps. Use a branch only when steps clearly gain from running at the same time, "
     "and a join where their results must be put together.\n"
     "- confirm: true on a node whose result the owner should check before the next step goes on (before "
@@ -273,7 +276,16 @@ def _team(members: Sequence[Member]) -> list[str]:
     for m in members:
         persona = " ".join(m.persona.split())[:MAX_PERSONA_SHOWN]
         about = f"name: {m.name}\nrole: {m.role}\nstyle: {persona or '-'}"
-        parts.append(block("employee", about, MAX_PERSONA_SHOWN + 160, id=str(m.id), lead="yes" if m.is_lead else "no"))
+        parts.append(
+            block(
+                "employee",
+                about,
+                MAX_PERSONA_SHOWN + 160,
+                id=str(m.id),
+                lead="yes" if m.is_lead else "no",
+                files="yes" if m.permission_mode in WRITES_FILES else "asks",
+            )
+        )
     return parts
 
 

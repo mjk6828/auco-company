@@ -342,3 +342,10 @@ def test_questions_without_claude_are_the_apps_own(api: Api, runner: FakeRunner)
     runner.outcome = lambda r: AgentOutcome(AgentEnd.FAILED, error="x")
     got = api.call("POST", f"/api/offices/{office['id']}/workflows/draft/questions", json={"goal": "글"})
     assert got["fallback"] is True
+
+
+def test_questions_with_no_claude_at_all_say_so(api: Api, runner: FakeRunner, monkeypatch):
+    office, _ = setup(api, 1)
+    monkeypatch.setattr(runner, "available", lambda: False)
+    got = api.call("POST", f"/api/offices/{office['id']}/workflows/draft/questions", 503, json={"goal": "글"})
+    assert "claude CLI" in got["detail"]

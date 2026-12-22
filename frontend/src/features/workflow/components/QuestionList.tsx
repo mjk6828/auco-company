@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { MAX_ANSWER, type Pick, type Picks, pastes } from "../model/askFirst";
 import type { AskedQuestion } from "../types";
 
@@ -20,8 +21,12 @@ export function QuestionList({
   onPick: (kind: string, pick: Pick) => void;
   onLong: (on: boolean) => void;
 }) {
+  // the window changed from the goal to the questions: the reader starts here
+  const list = useRef<HTMLOListElement>(null);
+  useEffect(() => list.current?.focus(), []);
+
   return (
-    <ol className="flex flex-col gap-4">
+    <ol ref={list} tabIndex={-1} aria-label="질문" className="flex flex-col gap-4 outline-none">
       {questions.map((q, i) => {
         const pick = picks[q.kind];
         return (
@@ -57,7 +62,6 @@ export function QuestionList({
               {pick?.kind === "own" && (
                 <input
                   className="input"
-                  autoFocus
                   aria-label={`${q.ask} 직접 적기`}
                   maxLength={MAX_ANSWER * 2}
                   value={pick.text}
@@ -91,7 +95,7 @@ function Choice({
 }) {
   return (
     <label
-      className={`max-w-full cursor-pointer break-words rounded-full border-2 px-3 py-1 text-sm focus-within:outline-2 focus-within:outline-offset-2 ${
+      className={`relative max-w-full cursor-pointer break-words rounded-full border-2 px-3 py-1 text-sm focus-within:outline-2 focus-within:outline-offset-2 ${
         checked ? "border-[#8b7bd8] bg-[#efeaff] font-bold" : "border-line bg-white hover:bg-cream"
       }`}
     >

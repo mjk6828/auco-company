@@ -71,9 +71,10 @@ export function ResultTools({
     copyRich(blogHtml(post), plainText(post)).then(
       (rich) =>
         tell(
-          rich
+          (post === text ? "" : "제목·본문·태그만 ") +
+            (rich
             ? "복사했어요! 네이버 블로그 글쓰기 창에 붙여넣으면 제목·굵게·목록이 살아 있어요."
-            : "이 브라우저에서는 꾸밈 없이 글만 복사했어요.",
+            : "복사했어요. 이 브라우저에서는 꾸밈 없이 글자만 복사돼요."),
         ),
       () => tell(FAILED, true),
     );

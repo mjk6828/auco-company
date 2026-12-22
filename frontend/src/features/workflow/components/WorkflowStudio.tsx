@@ -64,11 +64,14 @@ export function WorkflowStudio({
   // the open editor has unsaved changes: leaving it asks first
   const dirty = useRef(false);
   const [leaving, setLeaving] = useState<View | undefined>(undefined);
+  const arriving = leaving?.kind === "new" && leaving.start !== undefined;
   const [drawing, setDrawing] = useState(false);
   const markDirty = (d: boolean) => {
     dirty.current = d;
   };
   function go(next: View) {
+    // a finished ✨ draft waiting for the owner's word is never replaced by going somewhere else
+    if (dirty.current && arriving && !(next?.kind === "new" && next.start)) return;
     if (dirty.current) return setLeaving(next);
     leave(next);
   }
@@ -78,7 +81,6 @@ export function WorkflowStudio({
     setLeaving(undefined);
     setView(next);
   }
-  const arriving = leaving?.kind === "new" && leaving.start !== undefined;
   const open = view?.kind === "workflow" ? (workflows.find((w) => w.id === view.id) ?? null) : null;
   const shown: View = view?.kind === "workflow" && !open && loaded ? null : view;
 
@@ -155,7 +157,7 @@ export function WorkflowStudio({
             onDirty={markDirty}
             onSaved={(w) => {
               saved(w);
-              leave({ kind: "workflow", id: w.id });
+              leave(arriving && leaving ? leaving : { kind: "workflow", id: w.id }); // the ✨ draft that waited opens now
             }}
             onRemoved={removed}
             onStarted={(r) => {

@@ -272,7 +272,17 @@ describe("blogPost", () => {
     expect(blogPost(md)).toBe("# 캠핑\n\n### 준비\n글이에요\n\n캠핑, 초보");
   });
   it("does not repeat a title the body already starts with", () => {
-    expect(blogPost("## 제목\n캠핑\n## 본문\n# 캠핑\n글")).toBe("# 캠핑\n글");
+    for (const first of ["# 캠핑", "**캠핑**", "캠핑"])
+      expect(blogPost(`## 제목\n**캠핑**\n## 본문\n${first}\n글`)).toBe("# 캠핑\n\n글");
+  });
+  it("knows the 칸 with marks around their names, and leaves out what comes after the tags", () => {
+    const post = "# 캠핑\n\n글\n\n태그1";
+    for (const check of ["## ✅ 올리기 전에 볼 것", "## 올리기 전에 볼 것 (3개)", "## **올리기 전에 볼 것**:", "## 고친 것"])
+      expect(blogPost(`## 1. 제목\n캠핑\n## 📝 본문:\n글\n## 태그\n태그1\n${check}\n- 금리 확인 필요\n## 참고\n메모`)).toBe(post);
+  });
+  it("code blocks: a longer fence and one that is never closed hide no 칸", () => {
+    expect(blogPost("## 본문\n````\n```\n## 태그\n````\n글\n## 올리기 전에 볼 것\n- 메모")).toBe("````\n```\n## 태그\n````\n글");
+    expect(blogPost("## 본문\n```\n글\n## 올리기 전에 볼 것\n- 메모")).toBe("```\n글");
   });
   it("keeps other headings and code in the body, and any other result whole", () => {
     expect(blogPost("## 본문\n## 준비물\n글\n```\n## 태그\n```\n끝")).toBe("## 준비물\n글\n```\n## 태그\n```\n끝");

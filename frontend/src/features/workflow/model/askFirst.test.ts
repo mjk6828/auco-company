@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AskedQuestion, WorkflowDraft } from "../types";
-import { MAX_ANSWER, type Picks, answersOf, answersProblem, becauseLines, pastes } from "./askFirst";
+import { MAX_ANSWER, type Picks, answersOf, answersProblem, becauseLines, longNote, pastes } from "./askFirst";
 
 const questions: AskedQuestion[] = [
   {
@@ -43,7 +43,7 @@ it("asks about a long text only when the owner pastes it in", () => {
   expect(pastes(questions, {})).toBe(false);
 });
 
-it("because lines follow the recipe as it is now", () => {
+it("because lines name real steps, and go once the step is changed", () => {
   const node = (id: string, employee_id: number) => ({ id, employee_id, prompt: "일", confirm: false, x: 0, y: 0 });
   const edge = { source: "n1", target: "n2", when: "", otherwise: false, again: false };
   const draft: WorkflowDraft = { title: "글", nodes: [node("n2", 2), node("n1", 1)], edges: [edge] };
@@ -53,7 +53,26 @@ it("because lines follow the recipe as it is now", () => {
     { kind: "use", node_id: "n1", text: "묻지 않은 것" },
   ];
   const answers = answersOf(questions, { source: { kind: "option", index: 0 }, risk: { kind: "option", index: 0 } });
-  expect(becauseLines(because, answers, draft, (id) => (id === 2 ? "보리" : "?"))).toEqual([
+  const name = (id: number | null) => (id === 2 ? "보리" : "?");
+  expect(becauseLines(because, answers, draft, draft, name)).toEqual([
     { kind: "risk", answer: "숫자", step: "2단계 · 보리", text: "숫자를 대조해요" },
   ]);
+  for (const change of [{ prompt: "번역" }, { employee_id: 1 }]) {
+    const now = { ...draft, nodes: draft.nodes.map((n) => (n.id === "n2" ? { ...n, ...change } : n)) };
+    expect(becauseLines(because, answers, draft, now, name)).toEqual([]);
+  }
+});
+
+it("says what to do only when the draft made no long blank", () => {
+  const d = (prompt: string, long: boolean): WorkflowDraft => ({
+    title: "글",
+    nodes: [{ id: "n1", employee_id: 1, prompt, confirm: false, x: 0, y: 0 }],
+    edges: [],
+    fields: { 글: { hint: "", example: "", long } },
+  });
+  expect(longNote(false, d("{글}", false), d("{글}", false))).toBeNull();
+  expect(longNote(true, d("{글}", true), d("{글}", false))).toBeNull(); // the owner turned it off
+  expect(longNote(true, d("{글}", false), d("{글}", true))).toBeNull(); // … or on
+  expect(longNote(true, d("{글}", false), d("{글}", false))).toContain("켜 주세요");
+  expect(longNote(true, d("써", false), d("써", false))).toContain("칸이 없어요");
 });

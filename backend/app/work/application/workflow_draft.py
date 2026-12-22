@@ -25,6 +25,7 @@ from ..domain.task import TaskStatus
 from ..domain.usage import UsageKind, UsageTag
 from ..domain.workflow import Workflow
 from ..domain.workflow_run import RunStatus
+from .ask_once import NO_CLAUDE
 from .workflows import EdgeIn, LookIn, NodeIn, _picture, _present
 
 BUSY = "이미 초안을 그리고 있어요. 끝나면 다시 눌러 주세요."
@@ -134,7 +135,9 @@ class DraftWorkflow:
                     tag=UsageTag(UsageKind.DRAFT, office_id=office_id),
                 )
                 return QuestionsView([asdict(q) for q in recipe_questions.read(raw)], fallback=False)
-            except Unavailable:
+            except Unavailable as e:
+                if str(e) == NO_CLAUDE:  # the draft could not be made either: say so before the owner answers
+                    raise
                 return QuestionsView([asdict(q) for q in recipe_questions.FALLBACK], fallback=True)
 
     async def __call__(

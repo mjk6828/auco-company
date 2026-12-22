@@ -7,7 +7,7 @@ import { useGrantKinds } from "../hooks/useGrantKinds";
 import { useReadiness } from "../hooks/useReadiness";
 import { useWorkflowDraft } from "../hooks/useWorkflowDraft";
 import { type LookPart, type RecipeDiff, currentOf, diffRecipe, revised, touchLook, touchStep } from "../model/aiDraft";
-import { becauseLines } from "../model/askFirst";
+import { becauseLines, longNote } from "../model/askFirst";
 import { SKIPPABLE_RESULT, ancestors, edgeKey, edgeProblems, mayBeSkipped, sameEdge } from "../model/branch";
 import { RESULT_FORMATS, formatOf } from "../model/exportResult";
 import { freeSpot } from "../model/geometry";
@@ -358,7 +358,7 @@ export function WorkflowEditor({
         <div className="rounded-2xl border-2 border-dashed border-[#c9b8ff] bg-[#f6f2ff] px-3 py-2 text-sm" role="note">
           <p>✨ AI 초안이에요. 단계를 읽어 보고 고친 뒤 💾 저장해 주세요. 저장하기 전에는 아무것도 실행되지 않아요.</p>
           {advice && <p className="mt-1 text-ink-soft">💡 {advice}</p>}
-          {asked && <Reflected asked={asked} draft={draft} employees={employees} />}
+          {asked && <Reflected asked={asked} drafted={initial} draft={draft} employees={employees} />}
         </div>
       )}
       <TalkBar
@@ -721,10 +721,22 @@ function Changed() {
 }
 
 /** 🙋 "이렇게 반영했어요": each answer and the step that shows it. */
-function Reflected({ asked, draft, employees }: { asked: AskedFirst; draft: WorkflowDraft; employees: Employee[] }) {
-  const lines = becauseLines(asked.because, asked.answers, draft, (id) => employees.find((e) => e.id === id)?.name ?? "담당 없음");
-  const noLong = asked.longAsked && !Object.values(draft.fields ?? {}).some((f) => f.long);
-  if (lines.length === 0 && !noLong) return null;
+function Reflected({
+  asked,
+  drafted,
+  draft,
+  employees,
+}: {
+  asked: AskedFirst;
+  /** The draft as it came. */
+  drafted: WorkflowDraft;
+  draft: WorkflowDraft;
+  employees: Employee[];
+}) {
+  const nameOf = (id: number | null) => employees.find((e) => e.id === id)?.name ?? "담당 없음";
+  const lines = becauseLines(asked.because, asked.answers, drafted, draft, nameOf);
+  const note = longNote(asked.longAsked, drafted, draft);
+  if (lines.length === 0 && !note) return null;
   return (
     <div className="mt-2 border-t-2 border-dashed border-[#c9b8ff] pt-2">
       {lines.length > 0 && (
@@ -739,11 +751,7 @@ function Reflected({ asked, draft, employees }: { asked: AskedFirst; draft: Work
           </ul>
         </>
       )}
-      {noLong && (
-        <p className="mt-1 text-[#c24a4a]">
-          📄 긴 글을 넣을 칸을 정하지 못했어요. 📋 레시피 카드의 채울 칸에서 긴 칸을 켜 주세요.
-        </p>
-      )}
+      {note && <p className="mt-1 text-[#c24a4a]">{note}</p>}
     </div>
   );
 }

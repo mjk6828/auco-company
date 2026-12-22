@@ -1,4 +1,5 @@
 import type { AskedQuestion, Because, GivenAnswer, WorkflowDraft } from "../types";
+import { blanksOf } from "./graph";
 import { orderOf } from "./steps";
 
 /** 🙋 먼저 물어보고 짜기: the owner's picks as answers. Checked again by the backend (work/domain/recipe_questions.py). */
@@ -47,18 +48,30 @@ export interface BecauseLine {
   text: string;
 }
 
-/** "이렇게 반영했어요": each answer next to the step that shows it, as the recipe is now. A step that is gone: no line. */
+/** "이렇게 반영했어요": each answer next to the step that shows it. Only while that step is as the draft made it: once it
+ * is changed (by hand or 💬) or gone, the line may not be true any more. */
 export function becauseLines(
   because: Because[],
   answers: GivenAnswer[],
+  drafted: WorkflowDraft,
   draft: WorkflowDraft,
   nameOf: (employeeId: number | null) => string,
 ): BecauseLine[] {
   const order = orderOf(draft.nodes, draft.edges);
   return because.flatMap((b) => {
     const node = draft.nodes.find((n) => n.id === b.node_id);
+    const was = drafted.nodes.find((n) => n.id === b.node_id);
     const answer = answers.find((a) => a.kind === b.kind);
-    if (!node || !answer) return [];
+    if (!node || !was || !answer || was.prompt !== node.prompt || was.employee_id !== node.employee_id) return [];
     return [{ kind: b.kind, answer: answer.text, step: `${order.indexOf(node.id) + 1}단계 · ${nameOf(node.employee_id)}`, text: b.text }];
   });
+}
+
+/** 📄 the owner said the pasted text is long, but the draft made no 긴 칸: what to do about it (null: nothing). */
+export function longNote(longAsked: boolean, drafted: WorkflowDraft, draft: WorkflowDraft): string | null {
+  const has = (d: WorkflowDraft) => Object.values(d.fields ?? {}).some((f) => f.long);
+  if (!longAsked || has(drafted) || has(draft)) return null;
+  return blanksOf(draft).length > 0
+    ? "📄 긴 글을 넣을 칸을 정하지 못했어요. 📋 레시피 카드의 채울 칸에서 긴 칸을 켜 주세요."
+    : "📄 긴 글을 넣을 칸이 없어요. 단계 지시에 {자료} 같은 칸을 넣고, 📋 레시피 카드에서 긴 칸을 켜 주세요.";
 }

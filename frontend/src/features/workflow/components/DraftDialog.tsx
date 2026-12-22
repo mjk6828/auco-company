@@ -108,6 +108,9 @@ export function DraftDialog({
             {employees === 0 && <p className="text-sm text-[#c24a4a]">{why}</p>}
           </>
         )}
+        <span className="sr-only" role="status">
+          {busy ? waiting : ""}
+        </span>
         {error && (
           <p className="text-sm text-[#d14b4b]" role="alert">
             {error}
