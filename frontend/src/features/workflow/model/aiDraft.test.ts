@@ -14,6 +14,7 @@ import {
   touchLook,
   touchStep,
 } from "./aiDraft";
+import { recipeBody, withLong } from "./recipe";
 
 const node = (id: string, employee_id: number | null, prompt: string, confirm = false, x = 40): WorkflowNode => ({
   id,
@@ -43,7 +44,7 @@ describe("✨ AI draft as the editor's recipe", () => {
       nodes: [{ id: "n1", employee_id: 3, prompt: "{주제} 써 줘", confirm: true, x: 40, y: 40, grants: [] }],
       edges: [{ source: "n1", target: "n2", when: "", otherwise: false, again: false }],
       about: "주제 하나로 소개 글",
-      fields: { 주제: { hint: "무엇에 대해?", example: "캠핑" } },
+      fields: { 주제: { hint: "무엇에 대해?", example: "캠핑", long: false } },
       deliverable: "n1",
     });
   });
@@ -224,5 +225,19 @@ describe("diffRecipe", () => {
     expect(promptStart("  첫 줄\n둘째 줄")).toBe("첫 줄");
     expect(promptStart("가".repeat(40), 30)).toBe(`${"가".repeat(30)}…`);
     expect(promptStart("  ")).toBe("(지시 없음)");
+  });
+});
+
+describe("📄 긴 칸 through 💬", () => {
+  const n = { id: "n1", employee_id: 1, prompt: "{가} {나}", confirm: false, x: 0, y: 0 };
+  const saved = { title: "t", nodes: [n], edges: [], fields: { 가: { hint: "", example: "", long: true }, 나: { hint: "", example: "" } } };
+  const answer = (d: WorkflowDraft) =>
+    ({ ...d, about: "", deliverable: null, blanks: ["가", "나"], advice: "", changes: [] }) as unknown as AiWorkflowDraft;
+  it("says off out loud, so an unsaved change is not undone by the save", () => {
+    const off = { ...saved, fields: withLong(saved.fields, "가", false) };
+    expect(recipeBody(revised(off, answer(off))).fields?.가.long).toBe(false);
+    const moved = { ...saved, fields: withLong(saved.fields, "나", true) };
+    const sent = recipeBody(revised(moved, answer(moved))).fields;
+    expect([sent?.가.long, sent?.나.long]).toEqual([false, true]);
   });
 });

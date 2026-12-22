@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { Modal } from "@/shared/ui";
-import { fieldLabel, guideOf, valueLimit } from "../model/recipe";
+import { fieldLabel, guideOf, valueLength, valueLimit } from "../model/recipe";
 import type { FieldGuide } from "../types";
 
 /** ▶ 돌리기 with 채울 칸: fill each `{이름}` (the owner's own words, put into the orders as they are). */
@@ -25,7 +25,7 @@ export function RunDialog({
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
   const empty = blanks.filter((b) => !values[b]?.trim());
-  const over = blanks.filter((b) => (values[b]?.trim().length ?? 0) > valueLimit(fields, b));
+  const over = blanks.filter((b) => valueLength(values[b]) > valueLimit(fields, b));
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -48,7 +48,7 @@ export function RunDialog({
         {blanks.map((b, i) => {
           const { example: sample, long } = guideOf(fields, b);
           const example = sample.trim();
-          const count = values[b]?.trim().length ?? 0;
+          const count = valueLength(values[b]);
           return (
             <label key={b} className="flex flex-col gap-1">
               <span className="label">{fieldLabel(fields, b)}</span>

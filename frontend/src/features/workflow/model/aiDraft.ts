@@ -18,7 +18,7 @@ export function recipeOf(d: AiWorkflowDraft): WorkflowDraft {
     edges: d.edges.map(fullEdge),
     about: (d.about ?? "").slice(0, MAX_ABOUT),
     fields: Object.fromEntries(
-      Object.entries(d.fields ?? {}).map(([k, v]) => [k, { hint: String(v.hint ?? ""), example: String(v.example ?? ""), ...(v.long === true ? { long: true } : {}) }]),
+      Object.entries(d.fields ?? {}).map(([k, v]) => [k, { hint: String(v.hint ?? ""), example: String(v.example ?? ""), long: v.long === true }]),
     ),
     deliverable: d.deliverable ?? null,
   };

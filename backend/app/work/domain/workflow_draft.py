@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from ...shared.domain import Invalid, Unavailable
@@ -377,6 +377,10 @@ def _fields(answer: dict[str, Any], blanks: list[str], current: Workflow | None)
         example = " ".join(_text(item.get("example"), MAX_EXAMPLE * 2, required=False).split())[:MAX_EXAMPLE].strip()
         hint, example = _echo(old.hint, hint) or old.hint, _echo(old.example, example) or old.example
         out[name] = FieldHint.of(hint, example, old.long)  # 📄 only the owner turns 긴 칸 on or off
+    gone = [b for b, g in (current.fields.items() if current else []) if g.long and b not in blanks]
+    new = [b for b in blanks if current and b not in current.blanks()]
+    if len(gone) == 1 and len(new) == 1:  # 📄 the 긴 칸 got another name: it stays a 긴 칸
+        out[new[0]] = replace(out.get(new[0], FieldHint()), long=True)
     return {b: out[b] for b in blanks if b in out}
 
 

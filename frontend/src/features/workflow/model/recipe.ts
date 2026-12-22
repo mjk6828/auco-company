@@ -101,7 +101,7 @@ export function recipeBody(d: WorkflowDraft): WorkflowDraft {
     body.fields = Object.fromEntries(
       Object.entries(d.fields)
         .filter(([k]) => blanks.includes(k))
-        .map(([k, v]) => [k, { ...v, hint: v.hint.trim(), example: v.example.trim() }]),
+        .map(([k, v]) => [k, { hint: v.hint.trim(), example: v.example.trim(), long: v.long === true }]),
     );
   }
   if (d.deliverable !== undefined) body.deliverable = d.nodes.some((n) => n.id === d.deliverable) ? d.deliverable : null;
@@ -119,6 +119,11 @@ export function guideOf(fields: Record<string, FieldGuide> | undefined, blank: s
 /** What a blank takes: a long one more. */
 export function valueLimit(fields: Record<string, FieldGuide> | undefined, blank: string): number {
   return guideOf(fields, blank).long ? MAX_LONG_VALUE : MAX_BLANK_VALUE;
+}
+
+/** Characters as the server counts them (an emoji is one, not two). */
+export function valueLength(v: string | undefined): number {
+  return Array.from((v ?? "").trim()).length;
 }
 
 /** 📄 the one 긴 칸 turned on for this blank (any other goes off) or off. */

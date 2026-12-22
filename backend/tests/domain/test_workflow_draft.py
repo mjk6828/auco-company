@@ -262,6 +262,15 @@ def test_revising_keeps_ids_of_steps_that_stay_and_gives_new_ones_fresh_ids():
     assert d.about == "블로그 글 한 편" and d.fields == {"주제": FieldHint("무엇에 대해", "홈카페")}
 
 
+def test_a_renamed_long_blank_stays_long():
+    wf = recipe()
+    wf.present(fields={"주제": FieldHint("붙여넣기", "", True)})
+    d = wd.read(full([("n1", 1, "{브리핑} 요약", False)]), TEAM, wf)
+    assert d.fields["브리핑"].long  # else the pasted text would land inside the order
+    d = wd.read(full([("n1", 1, "{하나} {둘}", False)]), TEAM, wf)
+    assert not any(g.long for g in d.fields.values())  # can't tell which one it became
+
+
 def test_a_new_id_never_reuses_an_old_one_and_a_repeated_old_key_is_left_out():
     wf = recipe()
     raw = full([("n3", 2, "검토", False), ("n1", 1, "다시 {주제}", False), ("x", 1, "새 일", False)], [("n1", "n3")])

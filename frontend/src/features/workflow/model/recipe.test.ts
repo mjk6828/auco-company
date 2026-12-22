@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Task } from "@/features/work";
 import type { WorkflowDraft, WorkflowRun } from "../types";
-import { deliverableText, fieldLabel, lastRunOf, latestTask, nextRating, nodeOrder, ratingEmoji, recipeBody, runDeliverable, stepRows, shortValue, valueLimit, withLong } from "./recipe";
+import { deliverableText, fieldLabel, lastRunOf, latestTask, nextRating, nodeOrder, ratingEmoji, recipeBody, runDeliverable, stepRows, shortValue, valueLength, valueLimit, withLong } from "./recipe";
 
 const node = (id: string, who: number | null, prompt = id) => ({ id, employee_id: who, prompt, confirm: false, x: 0, y: 0 });
 
@@ -130,7 +130,7 @@ describe("recipeBody", () => {
     const body = recipeBody(draft);
     expect(body.title).toBe("영상 기획");
     expect(body.about).toBe("한 줄");
-    expect(body.fields).toEqual({ 주제: { hint: "어떤 영상?", example: "캠핑" } });
+    expect(body.fields).toEqual({ 주제: { hint: "어떤 영상?", example: "캠핑", long: false } });
     expect(body.deliverable).toBeNull();
     expect(recipeBody({ ...draft, deliverable: "n1" }).deliverable).toBe("n1");
   });
@@ -207,6 +207,7 @@ describe("📄 긴 칸", () => {
   it("is saved with the guide, and shown short in a run", () => {
     const body = recipeBody({ title: "t", nodes: [node("n1", 1, "{브리핑}")], edges: [], fields });
     expect(body.fields?.브리핑.long).toBe(true);
+    expect(valueLength(" 가😀 ")).toBe(2);
     expect(shortValue(`가\n${"나".repeat(200)}`)).toBe(`가 ${"나".repeat(78)}…`);
   });
 });
