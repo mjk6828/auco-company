@@ -19,15 +19,18 @@ const ESTIMATE_NOTE = "어림값은 API 요금 기준이에요. 구독은 따로
 export function UsageDialog({
   officeId,
   initialDays,
+  onAlertSaved,
   onClose,
 }: {
   officeId: number | null;
   initialDays: number;
+  /** the alert changed: whoever shows ⚠️ outside this window loads again */
+  onAlertSaved?: () => void;
   onClose: () => void;
 }) {
   const [days, setDays] = useState(initialDays);
   const [tab, setTab] = useState<Tab>(officeId === null ? "offices" : "employees");
-  const { summary, error, reload } = useUsageSummary(officeId, days);
+  const { summary, loading, error, reload } = useUsageSummary(officeId, days);
 
   const tabs: { key: Tab; label: string }[] = [
     ...(officeId === null ? [{ key: "offices" as Tab, label: "🏢 사무실별" }] : []),
@@ -51,6 +54,7 @@ export function UsageDialog({
               {p.label}
             </button>
           ))}
+          {loading && summary && <span className="text-xs text-ink-soft">불러오는 중…</span>}
           {summary && summary.limits.length > 0 && <Limits summary={summary} />}
         </div>
 
@@ -111,7 +115,13 @@ export function UsageDialog({
               </section>
             )}
 
-            <AlertSetting summary={summary} onSaved={reload} />
+            <AlertSetting
+              summary={summary}
+              onSaved={() => {
+                reload();
+                onAlertSaved?.();
+              }}
+            />
           </>
         )}
       </div>
@@ -211,7 +221,8 @@ function AlertSetting({ summary, onSaved }: { summary: UsageSummary; onSaved: ()
     if (!read.ok) return setNote("$0.01–$1,000 사이 숫자로 적어 주세요(끄려면 비워 두세요).");
     setBusy(true);
     try {
-      await usageApi.setAlert(read.value);
+      const saved = await usageApi.setAlert(read.value);
+      setText(saved.daily_usd === null ? "" : String(saved.daily_usd)); // as stored (rounded)
       setNote(read.value === null ? "알림을 껐어요." : `오늘 어림값이 ${money(read.value)}를 넘으면 알려 줄게요.`);
       onSaved();
     } catch (e) {

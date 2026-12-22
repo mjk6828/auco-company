@@ -4,11 +4,16 @@ import { useState } from "react";
 import { useUsageSummary } from "../hooks/useUsage";
 import { useUsageAlertNotice } from "../hooks/useUsageAlertNotice";
 import { money, pair } from "../model/format";
+import type { UsageSummary } from "../types";
 import { UsageDialog } from "./UsageDialog";
 
-/** 💰 the head of an office (today) or the lobby (this week, every office): a chip that opens the usage window. */
-export function UsageChip({ officeId, days }: { officeId: number | null; days: 1 | 7 }) {
-  const { summary } = useUsageSummary(officeId, days);
+type Source = { summary: UsageSummary | null; reload: () => void };
+
+/** 💰 the head of an office (today) or the lobby (this week, every office): a chip that opens the usage window.
+ * `source`: the same summary already loaded by the page (the lobby's cards), so it is not asked for twice. */
+export function UsageChip({ officeId, days, source }: { officeId: number | null; days: 1 | 7; source?: Source }) {
+  const own = useUsageSummary(officeId, days, !source);
+  const { summary, reload } = source ?? own;
   const [open, setOpen] = useState(false);
   useUsageAlertNotice(summary?.alert ?? null);
   const over = !!summary?.alert.over;
@@ -29,7 +34,14 @@ export function UsageChip({ officeId, days }: { officeId: number | null; days: 1
       >
         {over ? "⚠️" : "💰"} {period} {summary ? money(summary.total.cost_usd) : "…"}
       </button>
-      {open && <UsageDialog officeId={officeId} initialDays={days} onClose={() => setOpen(false)} />}
+      {open && (
+        <UsageDialog
+          officeId={officeId}
+          initialDays={days}
+          onAlertSaved={reload} // the chip's ⚠️ follows the new alert at once
+          onClose={() => setOpen(false)}
+        />
+      )}
     </>
   );
 }

@@ -15,12 +15,12 @@ export function useUsageAlertNotice(alert: UsageAlert | null) {
     const key = alertKey();
     try {
       if (localStorage.getItem(key)) return;
-      localStorage.setItem(key, "1");
     } catch {
       return; // no storage: better none than one on every refresh
     }
     try {
       new Notification("💰 사용량 알림", { body: `오늘 어림값이 ${money(limit)}를 넘었어요.`, tag: "auco-usage-alert" });
+      localStorage.setItem(key, "1"); // only once one was shown
     } catch {}
   }, [over, limit, notify]);
 }

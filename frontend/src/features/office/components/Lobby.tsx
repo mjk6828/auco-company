@@ -116,7 +116,7 @@ function OfficeCard({
 export function Lobby() {
   const router = useRouter();
   const { offices, divisions, health, error, reload: load } = useOffices();
-  const { summary: usage } = useUsageSummary(null, 7, !error); // 💰 each card's week
+  const { summary: usage, reload: reloadUsage } = useUsageSummary(null, 7, !error); // 💰 the chip and each card's week
   const weekOf = (id: number) => usage?.offices.find((r) => r.key === String(id))?.totals;
   const [creating, setCreating] = useState(false);
   const [library, setLibrary] = useState(false);
@@ -142,7 +142,7 @@ export function Lobby() {
           <span className="rounded-full bg-white px-3 py-1 text-sm shadow-sm">👥 직원 {total}명</span>
           <span className="rounded-full bg-white px-3 py-1 text-sm shadow-sm">⌨️ {working}명 일하는 중</span>
           <HealthBadge health={health} error={error} />
-          {!error && <UsageChip officeId={null} days={7} />}
+          {!error && <UsageChip officeId={null} days={7} source={{ summary: usage, reload: reloadUsage }} />}
           <button className="btn btn-ghost" onClick={() => setLibrary(true)} disabled={!!error} title="직원에게 붙일 스킬을 들여오고 검토해요">
             🧰 스킬 보관함
           </button>
