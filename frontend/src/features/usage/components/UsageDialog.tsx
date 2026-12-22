@@ -249,10 +249,10 @@ function AlertSetting({ summary, onSaved }: { summary: UsageSummary; onSaved: ()
           onChange={(e) => setText(e.target.value)}
           aria-label="하루 알림 금액(달러)"
         />
-        <button type="button" className="btn btn-ghost" disabled={busy} onClick={save}>
+        <button type="button" className="btn btn-ghost shrink-0 whitespace-nowrap" disabled={busy} onClick={save}>
           저장
         </button>
-        {alert.over && <span className="text-xs text-[#c26a1a]">⚠️ 오늘 넘었어요</span>}
+        {alert.over && <span className="whitespace-nowrap text-xs text-[#c26a1a]">⚠️ 오늘 넘었어요</span>}
       </div>
       {note && <p className="mt-1 text-xs">{note}</p>}
     </section>
