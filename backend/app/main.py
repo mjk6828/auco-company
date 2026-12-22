@@ -59,6 +59,7 @@ from .work.application import schedules as schedule_cases
 from .work.application import use_cases as work
 from .work.application import workflows as workflow_cases
 from .work.application.ask_once import AskOnce
+from .work.application.step_grants import CheckReadiness
 from .work.application.workflow_draft import DRAFT_TIMEOUT_S as WORKFLOW_DRAFT_TIMEOUT_S
 from .work.application.workflow_draft import DraftWorkflow
 from .work.domain import path_choice
@@ -74,6 +75,7 @@ from .work.infrastructure.directories import (
     WorkplaceDirectoryAdapter,
 )
 from .work.infrastructure.division_issues import SqlDivisionIssueRepository
+from .work.infrastructure.git_guard import FileGitGuard
 from .work.infrastructure.github_cli import GitHubCliTracker
 from .work.infrastructure.issues import SqlIssueRepository
 from .work.infrastructure.live import publish_work_to_live
@@ -178,7 +180,8 @@ def create_app(
     # ---------- work ----------
     members, workplaces = MemberDirectoryAdapter(get_employee, list_employees), WorkplaceDirectoryAdapter(get_office)
     tokens = InMemoryRunTokens()
-    run_task = work.RunTask(task_repo, members, workplaces, runner, bus, tokens, skill_shelf)
+    workflow_repo, run_repo, schedule_repo = SqlWorkflowRepository(db), SqlRunRepository(db), SqlScheduleRepository(db)
+    run_task = work.RunTask(task_repo, members, workplaces, runner, bus, tokens, skill_shelf, run_repo)
     queue = AsyncioTaskQueue(run_task)
     assign = work.AssignTask(task_repo, members, queue, bus)
     assign_routine = work.AssignRoutine(task_repo, members, queue, bus)
@@ -192,9 +195,19 @@ def create_app(
     )
     approval_repo, waiter = SqlApprovalRepository(db), AsyncioApprovalWaiter()
     request_approval = work.RequestApproval(
-        approval_repo, task_repo, waiter, bus, timedelta(seconds=settings.approval_wait_s), members, workplaces
+        approval_repo,
+        task_repo,
+        waiter,
+        bus,
+        timedelta(seconds=settings.approval_wait_s),
+        members,
+        workplaces,
+        run_repo,
+        FileGitGuard(),  # 🔑 a bundle's git command only while the folder's git runs nothing of its own
     )
-    decide_approval = work.DecideApproval(approval_repo, task_repo, ToolAllowlistAdapter(allow_tool), waiter, bus)
+    decide_approval = work.DecideApproval(
+        approval_repo, task_repo, ToolAllowlistAdapter(allow_tool), waiter, bus, workflow_repo, run_repo
+    )
     list_approvals = work.ListApprovals(approval_repo)
     close_task_approvals = work.CloseTaskApprovals(approval_repo, waiter, bus)
     mcp_server, mcp_app = build_mcp(request_approval, tokens)
@@ -246,7 +259,6 @@ def create_app(
     )
     advance_division = division_cases.AdvanceDivision(*division_deps)
     clear_division_issues = division_cases.ClearDivisionIssues(division_issue_repo, issue_repo, task_repo, cancel)
-    workflow_repo, run_repo, schedule_repo = SqlWorkflowRepository(db), SqlRunRepository(db), SqlScheduleRepository(db)
     create_workflow = workflow_cases.CreateWorkflow(workflow_repo, members, bus, workplaces)
     # its own AskOnce and lock: a role draft and a workflow draft may run at once (two talk-only claude runs at most)
     # 💬 고치기 sends the whole recipe: a bit more time than a role draft
@@ -275,6 +287,7 @@ def create_app(
         *run_deps, AskOnce(runner, settings.draft_model, timeout_s=path_choice.CHOOSE_TIMEOUT_S)
     )
     list_runs, get_run = workflow_cases.ListRuns(run_repo), workflow_cases.GetRun(run_repo, task_repo)
+    check_readiness = CheckReadiness(workflow_repo, run_repo, approval_repo, members)  # 🧪 무인 준비
     clear_office_workflows = workflow_cases.ClearOfficeWorkflows(workflow_repo, run_repo, task_repo, schedule_repo)
     # ---------- 📤 발행 ----------
     publication_repo = SqlPublicationRepository(db)
@@ -476,6 +489,7 @@ def create_app(
             cancel_run,
             rate_run,
             pick_path,
+            check_readiness,
         )
     )
     app.include_router(schedules_router(create_schedule, update_schedule, delete_schedule, list_schedules))

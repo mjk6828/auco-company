@@ -3,6 +3,8 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Avatar, type Employee } from "@/features/staff";
 import { workflowApi } from "../api";
+import { useGrantKinds } from "../hooks/useGrantKinds";
+import { useReadiness } from "../hooks/useReadiness";
 import { useWorkflowDraft } from "../hooks/useWorkflowDraft";
 import { type LookPart, type RecipeDiff, currentOf, diffRecipe, revised, touchLook, touchStep } from "../model/aiDraft";
 import { SKIPPABLE_RESULT, ancestors, edgeKey, edgeProblems, mayBeSkipped, sameEdge } from "../model/branch";
@@ -23,6 +25,7 @@ import {
   problems as problemsOf,
   removeNode,
 } from "../model/graph";
+import { GRANTS_CLEARED, clearMovedGrants, reassigned } from "../model/grants";
 import { publishProblem } from "../model/publish";
 import { MAX_ABOUT, MAX_EXAMPLE, MAX_HINT, guideOf, recipeBody } from "../model/recipe";
 import { chainOf, orderOf } from "../model/steps";
@@ -47,7 +50,7 @@ type Said = { changes: string[]; advice: string; run: number | null };
 const SAID_NOTHING: Said = { changes: [], advice: "", run: null };
 
 /** 💬 the editor just before one 말로 고치기 (↩ goes back to it). */
-type Before = { edits: Edits | null; marks: RecipeDiff | null; said: Said };
+type Before = { edits: Edits | null; marks: RecipeDiff | null; said: Said; cleared: string[] };
 
 /** Which mark the owner's own change clears. */
 type Touch = { step: string } | { look: LookPart };
@@ -117,6 +120,11 @@ export function WorkflowEditor({
   // first ask is answered (they stay there if it couldn't go or failed)
   const [look, setLook] = useState<RunLook | null>(() => (fix && workflow ? { workflowId: workflow.id, runId: fix.runId } : null));
   const [prefill, setPrefill] = useState(fix?.words ?? "");
+  // 🔑 the app's bundles, what this recipe's runs asked (offered in ＋ 허락 더하기), and the steps whose grants went
+  // because their employee changed (until 💾 저장)
+  const { kinds, error: kindsError } = useGrantKinds();
+  const { readiness } = useReadiness(workflow?.id ?? null, workflow?.version ?? 0);
+  const [cleared, setCleared] = useState<string[]>([]);
 
   const latest = useRef<Edits | null>(null); // the newest edits, set in event handlers (read after awaits)
   const draft = edits?.draft ?? (workflow ? draftOf(workflow) : (initial ?? emptyDraft()));
@@ -135,10 +143,16 @@ export function WorkflowEditor({
     onDirty?.(true);
   }
 
-  /** The owner's own change (ignored while 💬 works): the mark on what they touched goes. */
+  /** The owner's own change (ignored while 💬 works): the mark on what they touched goes. A step given to another
+   * employee loses its 🔑 grants (they never pass to someone else). */
   function change(next: WorkflowDraft, touched?: Touch) {
     if (talk.busy) return;
-    put(next);
+    const fixed = clearMovedGrants(draft, next);
+    put(fixed.draft);
+    if (fixed.cleared.length) {
+      setCleared((list) => [...new Set([...list, ...fixed.cleared])]);
+      setNote(GRANTS_CLEARED);
+    }
     if (marks && touched) setMarks("step" in touched ? touchStep(marks, touched.step) : touchLook(marks, touched.look));
   }
 
@@ -146,18 +160,24 @@ export function WorkflowEditor({
     setMarks(null);
     setSaid(SAID_NOTHING);
     setBefores([]);
+    setCleared([]);
   }
 
   /** 💬 고쳐 주세요: the recipe on screen as it is (saved or not) goes; the answer replaces its picture and look. */
   async function ask(words: string): Promise<boolean> {
     const before = draft;
     setPending(null); // a ↩ still waiting for its condition is not part of what goes
-    const back: Before = { edits, marks, said };
+    const back: Before = { edits, marks, said, cleared };
     const from = look ?? undefined;
     const answer = await talk.revise(words, currentOf(before), from);
     if (!answer) return false;
     const after = revised(before, answer);
     put(after);
+    const lost = reassigned(before, after);
+    if (lost.length) {
+      setCleared((list) => [...new Set([...list, ...lost])]);
+      setNote(GRANTS_CLEARED);
+    }
     setMarks(diffRecipe(before, after));
     setSaid({ changes: answer.changes ?? [], advice: answer.advice ?? "", run: from?.runId ?? null });
     setBefores((list) => [...list, back]);
@@ -174,6 +194,7 @@ export function WorkflowEditor({
     setEdits(back.edits);
     setMarks(back.marks);
     setSaid(back.said);
+    setCleared(back.cleared); // the steps whose grants went are back as they were
     setNote(null);
     onDirty?.(back.edits !== null || (workflow === null && initial !== undefined));
   }
@@ -543,6 +564,10 @@ export function WorkflowEditor({
             <StepList
               draft={draft}
               employees={employees}
+              kinds={kinds}
+              kindsError={kindsError}
+              readiness={readiness}
+              cleared={cleared}
               problems={issues.nodes}
               marks={marks}
               onChange={(next, step) => change(next, step ? { step } : undefined)}
@@ -614,6 +639,10 @@ export function WorkflowEditor({
                     nodeId={node}
                     employees={employees}
                     problems={issues.nodes[node] ?? []}
+                    kinds={kinds}
+                    kindsError={kindsError}
+                    readiness={readiness}
+                    cleared={cleared.includes(node)}
                     onChange={(d) => change(d, { step: node })}
                     onDone={() => select(null)}
                   />
@@ -652,6 +681,7 @@ export function WorkflowEditor({
           onRemoved={(id) => onScheduleRemoved?.(id)}
           onOpenRun={onOpenRun}
           onClose={() => setScheduling(false)}
+          onWorkflowSaved={onSaved}
         />
       )}
       {running && workflow && (

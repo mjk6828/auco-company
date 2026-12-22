@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ApiError } from "@/shared/api";
 import { workApi } from "../api";
 import { formatLeft, isClipped, isSiteRule, plainLine, revealHidden, riskHints, secondsLeft, toolLabel } from "../model/approval";
+import { JOINED_NOTE, stepButtonText, stepRemember } from "../model/stepGrant";
 import type { Approval } from "../types";
 
 function useNow(ms: number) {
@@ -31,8 +32,10 @@ export function ApprovalCard({
   name: string;
   /** The office folder, to tell paths inside it from paths outside. */
   workdir?: string;
-  /** Decided here, or found already closed (404/409): take the card away. */
-  onDecided: (id: number) => void;
+  /** Decided here, or found already closed (404/409): take the card away. `note`: allowed, but "이 단계에서는 늘 …"
+   * could not be remembered (why, from the server). The card goes away with the live update, so whoever lists the
+   * cards keeps the note on screen until the owner has read it. */
+  onDecided: (id: number, note?: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -45,11 +48,18 @@ export function ApprovalCard({
   const rule = approval.rule ? revealHidden(approval.rule).text : null;
   const plain = revealHidden(plainLine(approval));
   const site = isSiteRule(approval.rule);
+  // 🔑 a recipe step's request: remember it on that step only (never when hidden characters are in what was asked)
+  const onStep = shown.hidden || plain.hidden ? null : stepRemember(approval);
 
-  async function decide(allow: boolean, remember = false) {
+  async function decide(allow: boolean, remember = false, rememberStep = false) {
     setBusy(true);
     setError(null);
     try {
+      if (rememberStep) {
+        const answer = await workApi.allowOnStep(approval.id);
+        onDecided(approval.id, answer.note || undefined);
+        return;
+      }
       await workApi.decide(approval.id, allow, remember);
       onDecided(approval.id);
     } catch (err) {
@@ -129,6 +139,18 @@ export function ApprovalCard({
           🚫 거절
         </button>
       </div>
+      {onStep && onStep.kind !== "joined" && (
+        <button
+          type="button"
+          className="btn btn-ghost mt-2 w-full !py-1.5 text-left !text-sm"
+          disabled={busy || expired}
+          onClick={() => decide(true, false, true)}
+          title="이 레시피의 이 단계를 돌릴 때만 묻지 않아요. 다른 업무·다른 단계에서는 그대로 물어요. 레시피 편집기의 🔑 줄에서 뺄 수 있어요. 🤖 자동 올리기를 켠 레시피는 확인 후 올리기로 돌아가요."
+        >
+          {stepButtonText(onStep)}
+        </button>
+      )}
+      {onStep?.kind === "joined" && <p className="mt-2 text-[11px] text-ink-soft">🧹 {JOINED_NOTE}</p>}
       {approval.can_remember && rule && !shown.hidden && site ? (
         <button
           type="button"

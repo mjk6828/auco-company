@@ -32,6 +32,14 @@ export function EmployeePanel({
   const [error, setError] = useState<string | null>(null);
   const [confirmFire, setConfirmFire] = useState(false);
   const [routineError, setRoutineError] = useState<string | null>(null);
+  // 🔑 allowed, but not remembered on the step (the server's why): kept here, as the card itself goes with the live
+  // update that closes its request
+  const [stepNotes, setStepNotes] = useState<{ id: number; note: string }[]>([]);
+
+  function decided(id: number, note?: string) {
+    if (note) setStepNotes((list) => [...list.filter((n) => n.id !== id), { id, note }]);
+    onDecided(id);
+  }
 
   async function submit(e?: React.FormEvent) {
     e?.preventDefault();
@@ -121,10 +129,22 @@ export function EmployeePanel({
       </div>
 
       {/* questions waiting for the owner come first */}
-      {approvals.length > 0 && (
+      {(approvals.length > 0 || stepNotes.length > 0) && (
         <div className="space-y-2 border-t-2 border-line px-4 pt-3">
+          {stepNotes.map((n) => (
+            <div key={n.id} role="status" className="flex items-start gap-2 rounded-2xl bg-[#fffaf0] px-3 py-2 text-sm">
+              <p className="min-w-0 flex-1">✅ 이번엔 허용했어요. {n.note}</p>
+              <button
+                type="button"
+                className="btn btn-ghost !px-2 !py-0.5 text-xs"
+                onClick={() => setStepNotes((list) => list.filter((x) => x.id !== n.id))}
+              >
+                확인
+              </button>
+            </div>
+          ))}
           {approvals.map((a) => (
-            <ApprovalCard key={a.id} approval={a} name={employee.name} workdir={workdir} onDecided={onDecided} />
+            <ApprovalCard key={a.id} approval={a} name={employee.name} workdir={workdir} onDecided={decided} />
           ))}
         </div>
       )}

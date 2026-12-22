@@ -30,6 +30,9 @@ class ApprovalRow(SQLModel, table=True):
     expires_at: datetime
     decided_at: Optional[datetime] = None
     plain: str = Field(default="", sa_column_kwargs={"server_default": ""})
+    run_id: Optional[int] = Field(default=None, index=True)  # 🔑 a recipe step's request: its run …
+    node_id: Optional[str] = None  # … and step
+    step_name: str = Field(default="", sa_column_kwargs={"server_default": ""})  # "3. 토리" when asked
 
 
 def _domain(r: ApprovalRow) -> ApprovalRequest:
@@ -44,6 +47,9 @@ def _domain(r: ApprovalRow) -> ApprovalRequest:
         rule=r.rule,
         fingerprint=r.fingerprint,
         plain=r.plain or "",
+        run_id=r.run_id,
+        node_id=r.node_id,
+        step_name=r.step_name or "",
         status=ApprovalStatus(r.status),
         created_at=r.created_at,
         expires_at=r.expires_at,
@@ -71,6 +77,9 @@ class SqlApprovalRepository:
                 rule=a.rule,
                 fingerprint=a.fingerprint,
                 plain=a.plain,
+                run_id=a.run_id,
+                node_id=a.node_id,
+                step_name=a.step_name,
                 status=a.status.value,
                 created_at=a.created_at,
                 expires_at=a.expires_at,
@@ -121,6 +130,14 @@ class SqlApprovalRepository:
                 col(ApprovalRow.decided_at) >= since,
             )
             return s.exec(q.limit(1)).first() is not None
+
+    def list_for_runs(self, run_ids: list[int]) -> list[ApprovalRequest]:
+        """🧪 every request asked by these runs' steps, oldest first."""
+        if not run_ids:
+            return []
+        with self.db.session() as s:
+            q = select(ApprovalRow).where(col(ApprovalRow.run_id).in_(run_ids)).order_by(col(ApprovalRow.id))
+            return [_domain(r) for r in s.exec(q).all()]
 
     def delete_by_employee(self, employee_id: int) -> None:
         with self.db.session() as s:

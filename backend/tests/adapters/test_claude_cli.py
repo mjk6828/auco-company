@@ -519,3 +519,17 @@ def test_cancel_while_writing_the_plugin_leaves_no_folder(
 
     asyncio.run(go())
     assert list((tmp_path / "tmp").iterdir()) == []
+
+
+def test_a_steps_exact_rules_reach_the_cli_and_its_bundles_never_do(fake_bin, tmp_path, monkeypatch, record):
+    """🔑 only a step's exact rules go to claude as --allowedTools (one argument each, no shell). A bundle never
+    becomes a prefix rule: claude would allow `git diff --output=<file>` by itself, out of the app's sight."""
+    from app.work.domain import grants
+
+    scenario(monkeypatch, "success")
+    rules = grants.cli_rules([*(k.key for k in grants.KINDS), "Bash(npm test)", "WebSearch"])
+    run(ClaudeCliRunner(fake_bin), dataclasses.replace(request(tmp_path), allowed_tools=rules))
+    argv = json.loads(record.read_text())["argv"]
+    i = argv.index("--allowedTools")
+    assert argv[i + 1 : i + 3] == ["Bash(npm test)", "WebSearch"]
+    assert not any(":*" in a or a.startswith(("@", "Bash(git", "Bash(mkdir")) for a in argv)

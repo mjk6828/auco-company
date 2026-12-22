@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from ...shared.domain import Invalid
 from ...shared.interface.http import unless_disconnected
 from ..application.run_paths import PickPath
+from ..application.step_grants import CheckReadiness, list_grant_kinds
 from ..application.workflow_draft import CurrentIn, DraftWorkflow
 from ..application.workflows import (
     CancelRun,
@@ -36,6 +37,7 @@ MAX_NODES_IN = 20
 MAX_EDGES_IN = 40
 MAX_PROMPT_IN = 8000
 MAX_INPUTS_IN = 10
+MAX_GRANTS_IN = 30
 
 
 class NodeBody(BaseModel):
@@ -45,6 +47,9 @@ class NodeBody(BaseModel):
     confirm: bool = False
     x: int = 0
     y: int = 0
+    # 🔑 단계 허락: left out keeps a saved step's own (a new step has none), [] clears. Bundle keys or rules an
+    # approval card makes only (the domain checks every one)
+    grants: Optional[list[str]] = Field(default=None, max_length=MAX_GRANTS_IN)
 
 
 class EdgeBody(BaseModel):
@@ -107,7 +112,10 @@ def _look(body: WorkflowBody) -> LookIn:
 
 def _picture(body: WorkflowBody) -> tuple[list[NodeIn], list[EdgeIn]]:
     return (
-        [NodeIn(n.id, n.employee_id, n.prompt, n.confirm, n.x, n.y) for n in body.nodes],
+        [
+            NodeIn(n.id, n.employee_id, n.prompt, n.confirm, n.x, n.y, None if n.grants is None else tuple(n.grants))
+            for n in body.nodes
+        ],
         [_edge(e) for e in body.edges],
     )
 
@@ -152,8 +160,19 @@ def build_router(
     cancel: CancelRun,
     rate: RateRun,
     pick: PickPath,
+    readiness: CheckReadiness,
 ) -> APIRouter:
     r = APIRouter(prefix="/api", tags=["workflows"])
+
+    @r.get("/grant-kinds")
+    def grant_kinds() -> list[dict[str, Any]]:
+        """🔑 the app's bundles a step may be granted (the editor's ＋ 허락 더하기)."""
+        return [asdict(k) for k in list_grant_kinds()]
+
+    @r.get("/workflows/{workflow_id}/readiness")
+    def readiness_(workflow_id: int) -> dict[str, Any]:
+        """🧪 where the recipe's last finished runs stopped to ask, and whether they still would."""
+        return asdict(readiness(workflow_id))
 
     @r.get("/offices/{office_id}/workflows")
     def list_(office_id: int) -> list[dict[str, Any]]:

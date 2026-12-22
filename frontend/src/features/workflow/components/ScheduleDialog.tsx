@@ -17,6 +17,7 @@ import {
   whenLabel,
 } from "../model/schedule";
 import type { Schedule, ScheduleDraft, Workflow } from "../types";
+import { ReadinessBox } from "./ReadinessBox";
 
 /** ⏰ 예약: a workflow's weekday-and-time schedules (the saved picture runs, with the values kept here). */
 export function ScheduleDialog({
@@ -27,6 +28,7 @@ export function ScheduleDialog({
   onRemoved,
   onOpenRun,
   onClose,
+  onWorkflowSaved,
 }: {
   workflow: Workflow;
   /** This workflow's, oldest first. */
@@ -37,6 +39,8 @@ export function ScheduleDialog({
   onRemoved: (id: number) => void;
   onOpenRun?: (runId: number) => void;
   onClose: () => void;
+  /** 🧪 🔑 늘 허용 고르기 saved the recipe with more step grants. */
+  onWorkflowSaved?: (w: Workflow) => void;
 }) {
   const [adding, setAdding] = useState(schedules.length === 0);
   const full = schedules.length >= MAX_SCHEDULES;
@@ -48,9 +52,10 @@ export function ScheduleDialog({
           정한 요일·시각(이 컴퓨터 시간)에 <b>저장된 그림</b>으로 실행해요. 앱이 꺼져 있던 시각은 건너뛰어요.
         </p>
         <p className="rounded-2xl bg-[#fff3d6] px-3 py-2 text-xs">
-          🙋 사람이 없을 때도 실행돼요. 직원이 승인을 물으면 10분 안에 답이 없을 때 그 노드가 실패해요. 앞 실행이 아직 안
+          🙋 사람이 없을 때도 실행돼요. 직원이 승인을 물으면 2시간 안에 답이 없을 때 그 노드가 실패해요. 앞 실행이 아직 안
           끝났으면 그 시각은 건너뛰어요.
         </p>
+        <ReadinessBox workflow={workflow} unsaved={unsaved} onSaved={onWorkflowSaved} />
         {unsaved && (
           <p className="rounded-2xl bg-[#ffecec] px-3 py-2 text-xs text-[#c24a4a]">
             캔버스에 저장하지 않은 바뀐 곳이 있어요. 예약은 저장된 그림으로 실행돼요.

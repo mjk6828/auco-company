@@ -9,6 +9,54 @@ export interface WorkflowNode {
   confirm: boolean;
   x: number;
   y: number;
+  /** 🔑 이 단계에서 묻지 않는 일: bundle keys (`@git-save`) or rules a past approval made (`Bash(npm test)`,
+   * `WebFetch(domain:x)`, `WebSearch`). Only the owner adds them (editor chips, the approval card); ✨/💬 answers never
+   * carry them. Missing on older backends and in AI answers: none. */
+  grants?: string[];
+}
+
+/** 🔑 one bundle the app defines (`GET /api/grant-kinds`, backend work/domain/grants.py). */
+export interface GrantKind {
+  key: string;
+  label: string;
+  /** In plain words. */
+  about: string;
+  /** What it opens (shown under 자세히 only). */
+  rules: string[];
+}
+
+/** 🔑 what a past ask can be remembered as on its step (a bundle, with its label, or the exact rule). */
+export interface GrantOffer {
+  grant: string;
+  label?: string;
+}
+
+/** 🧪 one kind of approval asked at a step in the recent runs. `plain`/`summary` come from agent input: text only. */
+export interface ReadinessAsk {
+  plain: string;
+  summary: string;
+  times: number;
+  /** How it was answered the last time. */
+  answered: "allowed" | "denied" | "timeout";
+  /** The step's grants or the employee's 항상 허용 cover it now: it won't ask again. */
+  covered: boolean;
+  /** null: it can't be remembered (e.g. commands joined with &&). */
+  offer: GrantOffer | null;
+}
+
+export interface ReadinessStep {
+  node: string;
+  /** "2. 토리" */
+  name: string;
+  asks: ReadinessAsk[];
+}
+
+/** 🧪 사람이 없을 때도 돌까요? (`GET /api/workflows/{id}/readiness`): asks in its last few finished runs. */
+export interface Readiness {
+  runs_seen: number;
+  /** unknown: never ran · asks: something not covered yet · ok: nothing would ask. */
+  status: "ok" | "asks" | "unknown";
+  steps: ReadinessStep[];
 }
 
 /** A → B: B starts when A is done, and gets A's result. 🔀 With a condition it is one path of a 갈림길: after A the

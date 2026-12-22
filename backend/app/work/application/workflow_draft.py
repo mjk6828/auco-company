@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Optional
 
 from ...shared.domain import Conflict, Invalid, NotFound
@@ -159,7 +159,8 @@ class DraftWorkflow:
         present = {m.id for m in team}
         if any(n.employee_id is not None and n.employee_id not in present for n in current.nodes):
             raise Invalid(STRANGER)
-        nodes, edges = _picture(current.nodes, current.edges, present)
+        # 🔑 a draft never sees a step's grants: the editor keeps them by step id
+        nodes, edges = _picture([replace(n, grants=None) for n in current.nodes], current.edges, present)
         wf = Workflow.create(office_id, current.title.strip() or UNTITLED, nodes, edges)
         _present(wf, LookIn(current.about, current.fields, current.deliverable))
         look = self._look(office_id, workflow_id, run_id) if run_id is not None else None

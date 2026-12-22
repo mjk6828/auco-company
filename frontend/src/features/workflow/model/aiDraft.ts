@@ -2,17 +2,19 @@ import type { AiWorkflowDraft, RecipeNow, WorkflowDraft } from "../types";
 import { fullEdge, isConditional } from "./branch";
 import { MAX_TITLE, blanksOf } from "./graph";
 import { MAX_ABOUT, guideOf } from "./recipe";
+import { keepGrants } from "./grants";
 import { orderOf } from "./steps";
 
 /** Checked again by the backend (work/domain/workflow_draft.py `MAX_GOAL`, `MAX_ASK`). */
 export const MAX_GOAL = 200;
 export const MAX_ASK = 300;
 
-/** ✨/💬 the answer as the editor's recipe: picture and look only (📤 publish settings are never in it). */
+/** ✨/💬 the answer as the editor's recipe: picture and look only (📤 publish settings are never in it, and 🔑 grants
+ * never: whatever the answer says, every step starts with none). */
 export function recipeOf(d: AiWorkflowDraft): WorkflowDraft {
   return {
     title: d.title.slice(0, MAX_TITLE),
-    nodes: d.nodes.map(({ id, employee_id, prompt, confirm, x, y }) => ({ id, employee_id, prompt, confirm, x, y })),
+    nodes: d.nodes.map(({ id, employee_id, prompt, confirm, x, y }) => ({ id, employee_id, prompt, confirm, x, y, grants: [] })),
     edges: d.edges.map(fullEdge),
     about: (d.about ?? "").slice(0, MAX_ABOUT),
     fields: Object.fromEntries(
@@ -22,12 +24,13 @@ export function recipeOf(d: AiWorkflowDraft): WorkflowDraft {
   };
 }
 
-/** 💬 the editor's recipe after the answer: the answer's picture and look, the owner's 📤 settings as they were. */
+/** 💬 the editor's recipe after the answer: the answer's picture and look, the owner's 📤 settings as they were, and
+ * 🔑 each kept step's grants (same id and employee; a new step or a changed employee: none). */
 export function revised(before: WorkflowDraft, d: AiWorkflowDraft): WorkflowDraft {
-  return { ...before, ...recipeOf(d) };
+  return keepGrants(before, { ...before, ...recipeOf(d) });
 }
 
-/** 💬 what goes to the AI as `current`: the picture and look as they would be saved (no 📤 settings). */
+/** 💬 what goes to the AI as `current`: the picture and look as they would be saved (no 📤 settings, no 🔑 grants). */
 export function currentOf(d: WorkflowDraft): RecipeNow {
   const blanks = blanksOf(d);
   return {

@@ -51,6 +51,12 @@ class MemberDirectory(Protocol):
     def members_of(self, office_id: int) -> list[Member]: ...
 
 
+class GitGuard(Protocol):
+    """🔑 whether the office folder's own git would run a program (hooks, config keys naming one)."""
+
+    def runs_code(self, workdir: str) -> bool: ...
+
+
 class WorkplaceDirectory(Protocol):
     def find(self, office_id: int) -> Optional[Workplace]: ...
 
@@ -248,6 +254,10 @@ class ApprovalRepository(Protocol):
     def count_for_task(self, task_id: int) -> int: ...
     def refused_since(self, task_id: int, fingerprint: str, since: datetime) -> bool:
         """Was the same request (by fingerprint) denied or left to expire in this task since then?"""
+        ...
+
+    def list_for_runs(self, run_ids: list[int]) -> list[ApprovalRequest]:
+        """🧪 every request asked by these workflow runs' steps, oldest first."""
         ...
 
     def delete_by_employee(self, employee_id: int) -> None: ...

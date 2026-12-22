@@ -92,7 +92,9 @@ export function stepRows(run: WorkflowRun, asking: Set<string> = new Set()): Ste
 /** What the editor sends: guides only for blanks it has, a 결과물 node that is still there (else the last), and the 📤
  * target only while its blank is still in the orders. */
 export function recipeBody(d: WorkflowDraft): WorkflowDraft {
-  const body: WorkflowDraft = { ...d, title: d.title.trim(), edges: d.edges.map(fullEdge) };
+  // 🔑 every step says its grants (none: an empty list), so what is sent is what the editor shows
+  const nodes = d.nodes.map((n) => ({ ...n, grants: n.grants ?? [] }));
+  const body: WorkflowDraft = { ...d, title: d.title.trim(), nodes, edges: d.edges.map(fullEdge) };
   if (d.about !== undefined) body.about = d.about.trim();
   if (d.fields !== undefined) {
     const blanks = blanksOf(d);

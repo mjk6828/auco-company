@@ -19,6 +19,7 @@ from typing import Any, Optional
 
 from ...shared.domain import Conflict, Invalid, utcnow
 from ...shared.prompt_blocks import visible_text
+from . import grants as step_grants
 
 MAX_NODES = 8
 MAX_EDGES = 16
@@ -36,6 +37,8 @@ PUBLISH_STAGES = ("ready", "confirm", "auto")  # 📤 발행 단계: 발행 직�
 PUBLISH_KINDS = ("github_pr",)  # 📤 where a recipe's result goes (one platform at a time)
 AUTO_OFF_EDITED = "레시피의 단계·지시를 고쳐서 확인 후 올리기로 바꿨어요."
 AUTO_OFF_TARGET = "올릴 곳을 바꿔서 확인 후 올리기로 바꿨어요."
+AUTO_OFF_GRANTS = "단계 허락을 바꿔서 확인 후 올리기로 바꿨어요."
+STEP_GONE = "레시피에서 그 단계를 찾지 못해 기억하지 못했어요."
 RESULT_FORMATS = ("plain", "blog", "youtube")  # 🎁 결과물 모양: how the result card offers copying
 MAX_WHEN = 60  # 🔀 an arrow's condition, in the owner's words
 MAX_PATHS = 4  # 🔀 arrows out of one 갈림길 node
@@ -54,10 +57,18 @@ class Node:
     confirm: bool = False  # ✋ the owner looks at the result before the next nodes start
     x: int = 0
     y: int = 0
+    grants: tuple[str, ...] = ()  # 🔑 단계 허락: what this step may do without asking (`grants.py`)
 
     @classmethod
-    def of(
-        cls, id: str, employee_id: Optional[int], prompt: str, confirm: bool = False, x: int = 0, y: int = 0
+    def of(  # noqa: PLR0913
+        cls,
+        id: str,
+        employee_id: Optional[int],
+        prompt: str,
+        confirm: bool = False,
+        x: int = 0,
+        y: int = 0,
+        grants: Iterable[str] = (),
     ) -> Node:
         if not _NODE_ID.fullmatch(id):
             raise Invalid("노드 이름이 올바르지 않아요.")
@@ -66,7 +77,7 @@ class Node:
             raise Invalid(f"노드의 할 일은 {MAX_PROMPT}자까지 적을 수 있어요.")
         if not (0 <= x <= MAX_POSITION and 0 <= y <= MAX_POSITION):
             raise Invalid("노드 위치가 캔버스 밖이에요.")
-        return cls(id, employee_id, text, confirm, x, y)
+        return cls(id, employee_id, text, confirm, x, y, step_grants.checked(grants))
 
 
 @dataclass(frozen=True)
@@ -316,17 +327,27 @@ class Workflow:
         return wf
 
     def edit(self, title: str, nodes: Iterable[Node], edges: Iterable[Edge]) -> None:
-        nodes, edges = tuple(nodes), tuple(edges)
+        """🔑 a step whose employee changed loses the grants it had (they were given for the old employee): grants
+        sent unchanged (the same set, in any order) are dropped, grants the owner picked anew in the same save stay."""
+        old = self.nodes
+        before = {n.id: n for n in old}
+
+        def unchanged_for_another(n: Node) -> bool:
+            was = before.get(n.id)
+            return was is not None and was.employee_id != n.employee_id and set(n.grants) == set(was.grants)
+
+        nodes = tuple(replace(n, grants=()) if unchanged_for_another(n) else n for n in nodes)
+        edges = tuple(edges)
         check_picture(nodes, edges)
         title = _title(title)
-        old = self.nodes
         self.nodes = nodes
         try:
             self.blanks()
         except Invalid:
             self.nodes = old
             raise
-        picture = lambda ns: [(n.id, n.employee_id, n.prompt, n.confirm) for n in ns]  # noqa: E731 — not x, y
+        # not x, y; 🔑 grants count: a step allowed to do more is a changed step
+        picture = lambda ns: [(n.id, n.employee_id, n.prompt, n.confirm, set(n.grants)) for n in ns]  # noqa: E731
         moved = picture(old) != picture(nodes) or set(self.edges) != set(edges)
         self.title, self.edges = title, edges
         if moved:  # 🤖 trust was earned by the old steps
@@ -455,10 +476,28 @@ class Workflow:
         return nodes, values
 
     def forget(self, employee_id: int) -> bool:
-        """The employee left the office: their nodes wait for someone else. True if any node changed."""
+        """The employee left the office: their nodes wait for someone else, without the grants given for them. True
+        if any node changed."""
         if not any(n.employee_id == employee_id for n in self.nodes):
             return False
-        self.nodes = tuple(replace(n, employee_id=None) if n.employee_id == employee_id else n for n in self.nodes)
+        self.nodes = tuple(
+            replace(n, employee_id=None, grants=()) if n.employee_id == employee_id else n for n in self.nodes
+        )
+        self._touch()
+        return True
+
+    def grant(self, node_id: str, grant: str) -> bool:
+        """🔑 the owner pressed "이 단계에서는 늘 허용" on an approval card. False if the step had it already.
+        Like any change of a step, 🤖 auto publishing goes back to 확인 후 올리기."""
+        node = next((n for n in self.nodes if n.id == node_id), None)
+        if node is None:
+            raise Invalid(STEP_GONE)
+        grant = step_grants.check(grant)
+        if grant in node.grants:
+            return False
+        more = step_grants.checked((*node.grants, grant))
+        self.nodes = tuple(replace(n, grants=more) if n.id == node_id else n for n in self.nodes)
+        self.turn_auto_off(AUTO_OFF_GRANTS)
         self._touch()
         return True
 

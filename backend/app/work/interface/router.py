@@ -31,7 +31,8 @@ class RoutineIn(BaseModel):
 
 class DecisionIn(BaseModel):
     allow: bool
-    remember: bool = False  # "이 명령은 항상 허용"
+    remember: bool = False  # "이 명령은 항상 허용" (the employee's list)
+    remember_step: bool = False  # 🔑 "이 단계에서는 늘 허용" (the recipe step's grants and this run's copy)
 
 
 def build_router(
@@ -55,7 +56,7 @@ def build_router(
 
     @r.post("/approvals/{approval_id}/decision")
     async def decide(approval_id: int, body: DecisionIn) -> dict[str, Any]:
-        return asdict(await decide_approval(approval_id, body.allow, body.remember))
+        return asdict(await decide_approval(approval_id, body.allow, body.remember, body.remember_step))
 
     @r.get("/health")
     async def health() -> dict[str, Any]:
