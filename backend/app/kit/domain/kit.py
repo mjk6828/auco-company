@@ -143,6 +143,8 @@ def _recipe(d: Any, roles: set[str]) -> KitRecipe:
     for n in _list(d, "nodes"):
         if not isinstance(n, dict):
             raise Invalid("꾸러미의 노드 모양이 이상해요.")
+        if "grants" in n:  # 🔑 only the owner gives a step grants, never a kit
+            raise Invalid("꾸러미의 단계에는 허락(grants)을 넣을 수 없어요.")
         role = _str(n, "role")
         if role not in roles:
             raise Invalid(f"꾸러미의 노드가 없는 직원({role})을 가리켜요.")

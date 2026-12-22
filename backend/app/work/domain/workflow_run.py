@@ -14,13 +14,14 @@ than (nodes × MAX_RUNS_PER_NODE) steps in all. Every pick is kept in `choices`.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import Enum
 from typing import Any, Optional
 
 from ...shared.domain import Conflict, Invalid, iso, utcnow
 from ...shared.prompt_blocks import visible_text
+from . import grants as step_grants
 from .workflow import Edge, Node, Workflow, between, forward, is_branch, parents, topological
 
 MAX_FAILURE = 300
@@ -381,6 +382,18 @@ class WorkflowRun:
             raise Conflict(f"노드 상태가 '{self.states[node_id].value}'라서 할 수 없어요.")
         if not self.status.is_active:
             raise Conflict("이미 멈춘 워크플로우예요.")
+
+    def grant(self, node_id: str, grant: str) -> bool:
+        """🔑 "이 단계에서는 늘 허용" also counts for the rest of this run (its copy of the step). False if the step
+        had it already. A run never takes grants from its recipe after it started: only this button adds to it."""
+        node = self.node(node_id)
+        grant = step_grants.check(grant)
+        if grant in node.grants:
+            return False
+        more = step_grants.checked((*node.grants, grant))
+        self.nodes = tuple(replace(n, grants=more) if n.id == node_id else n for n in self.nodes)
+        self._touch()
+        return True
 
     def rate(self, rating: Optional[Rating]) -> None:
         """👍 / ✏️ / 👎 on a finished run (None takes it back)."""

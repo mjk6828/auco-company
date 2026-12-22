@@ -47,6 +47,7 @@ class NodeView:
     confirm: bool
     x: int
     y: int
+    grants: list[str] = field(default_factory=list)  # 🔑 단계 허락 (bundle keys and remembered rules)
 
 
 @dataclass(frozen=True)
@@ -120,7 +121,7 @@ class RunDetail:
 
 
 def _node_views(nodes: tuple[Node, ...]) -> list[NodeView]:
-    return [NodeView(n.id, n.employee_id, n.prompt, n.confirm, n.x, n.y) for n in nodes]
+    return [NodeView(n.id, n.employee_id, n.prompt, n.confirm, n.x, n.y, list(n.grants)) for n in nodes]
 
 
 def _edge_views(edges: Iterable[Edge]) -> list[EdgeView]:
@@ -194,6 +195,7 @@ class NodeIn:
     confirm: bool = False
     x: int = 0
     y: int = 0
+    grants: Optional[tuple[str, ...]] = None  # 🔑 None: a saved step keeps its own (a new one has none)
 
 
 @dataclass(frozen=True)
@@ -227,11 +229,17 @@ def _present(wf: Workflow, look: Optional[LookIn]) -> None:
     wf.present(look.about, fields, look.deliverable, look.publish_stage, target, look.result_format)
 
 
-def _picture(nodes: list[NodeIn], edges: list[EdgeIn], members: set[int]) -> tuple[list[Node], list[Edge]]:
+def _picture(
+    nodes: list[NodeIn], edges: list[EdgeIn], members: set[int], saved: Iterable[Node] = ()
+) -> tuple[list[Node], list[Edge]]:
+    """The nodes and arrows as sent. 🔑 a step sent without `grants` keeps what the saved step (`saved`, same id)
+    has; the domain then drops them if its employee changed."""
     if any(n.employee_id is not None and n.employee_id not in members for n in nodes):
         raise Invalid("이 사무실에 없는 직원이 노드에 있어요.")
+    kept = {n.id: n.grants for n in saved}
+    grants = lambda n: kept.get(n.id, ()) if n.grants is None else n.grants  # noqa: E731
     return (
-        [Node.of(n.id, n.employee_id, n.prompt, n.confirm, n.x, n.y) for n in nodes],
+        [Node.of(n.id, n.employee_id, n.prompt, n.confirm, n.x, n.y, grants(n)) for n in nodes],
         [Edge.of(e.source, e.target, e.when, e.otherwise, e.again) for e in edges],
     )
 
@@ -296,7 +304,7 @@ class UpdateWorkflow(_Workflows):
         wf = _load_workflow(self.workflows, workflow_id)
         if wf.version != version:
             raise Conflict(CHANGED)
-        wf.edit(title, *_picture(nodes, edges, self._present(wf.office_id)))
+        wf.edit(title, *_picture(nodes, edges, self._present(wf.office_id), wf.nodes))
         _present(wf, look)
         if not self.workflows.save(wf, expect=version):
             raise Conflict(CHANGED)

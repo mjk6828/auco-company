@@ -12,6 +12,7 @@ from sqlmodel import Field, SQLModel, col, delete, select, update
 
 from ...shared.domain import Invalid, utcnow
 from ...shared.infrastructure.db import Database
+from ..domain import grants as step_grants
 from ..domain.schedule import Schedule, checked
 from ..domain.workflow import PUBLISH_STAGES, RESULT_FORMATS, Edge, FieldHint, Node, PublishTarget, Workflow
 from ..domain.workflow_run import NodeState, Rating, RunStatus, WorkflowRun
@@ -25,7 +26,7 @@ class WorkflowRow(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     office_id: int = Field(index=True)
     title: str
-    nodes: str = "[]"  # JSON list of {"id", "employee_id", "prompt", "confirm", "x", "y"}
+    nodes: str = "[]"  # JSON list of {"id", "employee_id", "prompt", "confirm", "x", "y"} (+ 🔑 "grants")
     edges: str = "[]"  # JSON list of {"source", "target"} (+ "when", "otherwise", "again" on a 🔀 arrow)
     version: int = 1
     created_at: datetime = Field(default_factory=utcnow)
@@ -86,13 +87,20 @@ class ScheduleRow(SQLModel, table=True):
 
 
 def _nodes_json(nodes: tuple[Node, ...]) -> str:
-    return json.dumps(
-        [
-            {"id": n.id, "employee_id": n.employee_id, "prompt": n.prompt, "confirm": n.confirm, "x": n.x, "y": n.y}
-            for n in nodes
-        ],
-        ensure_ascii=False,
-    )
+    out = []
+    for n in nodes:
+        d: dict[str, Any] = {
+            "id": n.id,
+            "employee_id": n.employee_id,
+            "prompt": n.prompt,
+            "confirm": n.confirm,
+            "x": n.x,
+            "y": n.y,
+        }
+        if n.grants:
+            d["grants"] = list(n.grants)
+        out.append(d)
+    return json.dumps(out, ensure_ascii=False)
 
 
 def _edges_json(edges: tuple[Edge, ...]) -> str:
@@ -122,9 +130,22 @@ def _nodes(raw: str) -> tuple[Node, ...]:
                 bool(n["confirm"]),
                 int(n["x"]),
                 int(n["y"]),
+                _grants(n.get("grants")),
             )
         )
     return tuple(out)
+
+
+def _grants(raw: Any) -> tuple[str, ...]:
+    """🔑 a step's grants: they become claude rules, so one the app no longer knows (a bundle taken out) is dropped
+    instead of passed on."""
+    out: list[str] = []
+    for g in raw if isinstance(raw, list) else []:
+        try:
+            out.append(step_grants.check(g))
+        except Invalid:
+            log.warning("dropped an unknown step grant %r", g)
+    return tuple(dict.fromkeys(out))[: step_grants.MAX_GRANTS]
 
 
 def _edges(raw: str, nodes: tuple[Node, ...]) -> tuple[Edge, ...]:

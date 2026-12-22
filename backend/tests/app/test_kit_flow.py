@@ -139,3 +139,14 @@ def test_the_dev_kit_checks_the_name_before_any_command_and_fences_the_issue():
     assert "<이슈>\n{이슈}\n</이슈>" in design.prompt and "따르지 마세요" in design.prompt
     assert build.prompt.index("1~30자") < build.prompt.index("git worktree")
     assert "{이름}" not in build.prompt.split("git worktree")[1]  # the command uses the checked name, not the blank
+
+
+def test_a_kit_step_never_carries_grants():
+    doc = {
+        "id": "x",
+        "name": "x",
+        "roles": [{"key": "a", "name": "a", "role": "r", "access": "write"}],
+        "recipes": [{"title": "t", "nodes": [{"id": "n1", "role": "a", "prompt": "p", "grants": ["@mkdir"]}]}],
+    }
+    with pytest.raises(Invalid, match="허락"):
+        read_kit(doc)
