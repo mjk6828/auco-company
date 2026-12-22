@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { Avatar, type Employee } from "@/features/staff";
+import { type RecipeUsage, pair } from "@/features/usage";
 import { workflowApi } from "../api";
 import { useReadiness } from "../hooks/useReadiness";
 import { draftOf, problems } from "../model/graph";
@@ -41,6 +42,7 @@ export function RecipeCard({
   openRun,
   onStarted,
   onSaved,
+  usage,
 }: {
   workflow: Workflow;
   employees: Employee[];
@@ -53,6 +55,8 @@ export function RecipeCard({
   onStarted: (r: WorkflowRun) => void;
   /** The recipe changed here (🤖 켜기): show it right away (the live message confirms it). */
   onSaved?: (w: Workflow) => void;
+  /** 💰 its mean over the last finished runs (none: never finished, or nothing recorded). */
+  usage?: RecipeUsage;
 }) {
   const [filling, setFilling] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -131,6 +135,11 @@ export function RecipeCard({
             title="사람이 없을 때 돌리면 거기서 멈출 수 있어요. ⏰ 예약에서 늘 허용할 것을 고를 수 있어요"
           >
             🙋 지난 실행에서 물어봄
+          </span>
+        )}
+        {usage && (
+          <span className="text-ink-soft" title={`최근 ✅ 끝난 ${usage.runs}번의 평균 · API 요금 기준 어림값`}>
+            💰 한 번에 {pair({ cost_usd: usage.avg_cost_usd, tokens: usage.avg_tokens })}
           </span>
         )}
         <span className="text-ink-soft">

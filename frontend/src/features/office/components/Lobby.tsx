@@ -1,5 +1,6 @@
 "use client";
 
+import { type Totals, UsageChip, pair, useUsageSummary } from "@/features/usage";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -33,9 +34,12 @@ function OfficeCard({
   divisions,
   onDeleted,
   onMoved,
+  week,
 }: {
   office: OfficeSummary;
   divisions: Division[];
+  /** 💰 what it used this week (none: nothing, or not loaded yet) */
+  week?: Totals;
   onDeleted: () => void;
   onMoved: () => void;
 }) {
@@ -90,6 +94,11 @@ function OfficeCard({
           <div className="mt-1 text-sm text-ink-soft">
             👥 {office.headcount}명 · {office.working > 0 ? `⌨️ ${office.working}명 일하는 중` : "🌿 한가해요"}
           </div>
+          {week && week.count > 0 && (
+            <div className="text-xs text-ink-soft" title="최근 7일 · API 요금 기준 어림값">
+              💰 이번 주 {pair(week)}
+            </div>
+          )}
           <DivisionPicker office={office} divisions={divisions} onMoved={onMoved} />
           {error && <div className="mt-1 text-xs text-red-500">{error}</div>}
         </div>
@@ -107,6 +116,8 @@ function OfficeCard({
 export function Lobby() {
   const router = useRouter();
   const { offices, divisions, health, error, reload: load } = useOffices();
+  const { summary: usage } = useUsageSummary(null, 7, !error); // 💰 each card's week
+  const weekOf = (id: number) => usage?.offices.find((r) => r.key === String(id))?.totals;
   const [creating, setCreating] = useState(false);
   const [library, setLibrary] = useState(false);
   const [gallery, setGallery] = useState(false);
@@ -131,6 +142,7 @@ export function Lobby() {
           <span className="rounded-full bg-white px-3 py-1 text-sm shadow-sm">👥 직원 {total}명</span>
           <span className="rounded-full bg-white px-3 py-1 text-sm shadow-sm">⌨️ {working}명 일하는 중</span>
           <HealthBadge health={health} error={error} />
+          {!error && <UsageChip officeId={null} days={7} />}
           <button className="btn btn-ghost" onClick={() => setLibrary(true)} disabled={!!error} title="직원에게 붙일 스킬을 들여오고 검토해요">
             🧰 스킬 보관함
           </button>
@@ -193,7 +205,7 @@ export function Lobby() {
               ) : (
                 <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
                   {g.offices.map((o) => (
-                    <OfficeCard key={o.id} office={o} divisions={divisions} onDeleted={load} onMoved={load} />
+                    <OfficeCard key={o.id} office={o} divisions={divisions} onDeleted={load} onMoved={load} week={weekOf(o.id)} />
                   ))}
                 </div>
               )}
@@ -205,7 +217,9 @@ export function Lobby() {
           groupOffices(offices, divisions)
             .filter((g) => !g.division)
             .flatMap((g) => g.offices)
-            .map((o) => <OfficeCard key={o.id} office={o} divisions={divisions} onDeleted={load} onMoved={load} />)}
+            .map((o) => (
+              <OfficeCard key={o.id} office={o} divisions={divisions} onDeleted={load} onMoved={load} week={weekOf(o.id)} />
+            ))}
         <button
           onClick={() => setCreating(true)}
           disabled={!!error}
