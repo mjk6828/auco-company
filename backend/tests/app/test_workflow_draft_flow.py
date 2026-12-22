@@ -138,7 +138,7 @@ def current(people: list[dict]) -> dict:
             {"id": "n2", "employee_id": b, "prompt": "검토해 줘", "confirm": True, "x": 300, "y": 40},
         ],
         "edges": [{"source": "n1", "target": "n2"}],
-        "fields": {"주제": {"hint": "무엇에 대해", "example": "홈카페"}},
+        "fields": {"주제": {"hint": "무엇에 대해", "example": "홈카페", "long": True}},
         "deliverable": None,
     }
 
@@ -171,7 +171,11 @@ def test_revise_changes_the_editor_recipe_and_saves_nothing(api: Api, runner: Fa
     d = api.call("POST", url, json={"ask": "짧게 쓰고 홍보 문구도", "current": current(people)})
     assert [n["id"] for n in d["nodes"]] == ["n1", "n2", "n3"]
     assert d["changes"] == ["글을 짧게 쓰라고 했어요", "홍보 문구 단계를 더했어요"]
-    assert d["about"] == "소개 글 한 편" and d["fields"] == {"주제": {"hint": "무엇에 대해", "example": "홈카페"}}
+    assert d["about"] == "소개 글 한 편" and d["fields"]["주제"] == {
+        "hint": "무엇에 대해",
+        "example": "홈카페",
+        "long": True,
+    }  # 📄 stays as the owner set it
     assert d["deliverable"] == "n2" and "publish_to" not in d and "publish_stage" not in d
     assert api.call("GET", f"/api/offices/{office['id']}/workflows") == []
 

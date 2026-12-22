@@ -77,6 +77,8 @@ export interface WorkflowEdge {
 export interface FieldGuide {
   hint: string;
   example: string;
+  /** 📄 긴 칸: takes a long pasted text, given to the employee as a separate data block (one per recipe). */
+  long?: boolean;
 }
 
 /** 📋 결과물 모양: how the 결과물 card offers to copy it (그냥 글 / 📝 블로그 글 / 📺 유튜브 영상). */

@@ -9,7 +9,7 @@ import { workflowApi } from "../api";
 import { useRunDetail } from "../hooks/useRunDetail";
 import { MAX_ASK, askProblem } from "../model/aiDraft";
 import { formatOf } from "../model/exportResult";
-import { RATINGS, STEP_STATE, type StepRow, deliverableText, nextRating, runDeliverable, stepRows } from "../model/recipe";
+import { RATINGS, STEP_STATE, type StepRow, deliverableText, nextRating, runDeliverable, shortValue, stepRows } from "../model/recipe";
 import {
   askingNodes,
   canCancel,
@@ -146,7 +146,7 @@ export function RunView({
       )}
       {Object.keys(run.inputs).length > 0 && (
         <p className="truncate text-xs text-ink-soft">
-          채운 칸: {Object.entries(run.inputs).map(([k, v]) => `${k} = ${v}`).join(" · ")}
+          채운 칸: {Object.entries(run.inputs).map(([k, v]) => `${k} = ${shortValue(v)}`).join(" · ")}
         </p>
       )}
       {note && <p className="text-sm text-[#d14b4b]">{note}</p>}

@@ -18,7 +18,7 @@ export function recipeOf(d: AiWorkflowDraft): WorkflowDraft {
     edges: d.edges.map(fullEdge),
     about: (d.about ?? "").slice(0, MAX_ABOUT),
     fields: Object.fromEntries(
-      Object.entries(d.fields ?? {}).map(([k, v]) => [k, { hint: String(v.hint ?? ""), example: String(v.example ?? "") }]),
+      Object.entries(d.fields ?? {}).map(([k, v]) => [k, { hint: String(v.hint ?? ""), example: String(v.example ?? ""), ...(v.long === true ? { long: true } : {}) }]),
     ),
     deliverable: d.deliverable ?? null,
   };
@@ -41,7 +41,7 @@ export function currentOf(d: WorkflowDraft): RecipeNow {
     fields: Object.fromEntries(
       Object.entries(d.fields ?? {})
         .filter(([k]) => blanks.includes(k))
-        .map(([k, v]) => [k, { hint: v.hint.trim(), example: v.example.trim() }]),
+        .map(([k, v]) => [k, { ...v, hint: v.hint.trim(), example: v.example.trim() }]),
     ),
     deliverable: d.deliverable && d.nodes.some((n) => n.id === d.deliverable) ? d.deliverable : null,
   };
@@ -101,7 +101,7 @@ function sameFields(a: WorkflowDraft, b: WorkflowDraft): boolean {
   return ba.every((k) => {
     const ga = guideOf(a.fields, k);
     const gb = guideOf(b.fields, k);
-    return ga.hint.trim() === gb.hint.trim() && ga.example.trim() === gb.example.trim();
+    return ga.hint.trim() === gb.hint.trim() && ga.example.trim() === gb.example.trim() && !!ga.long === !!gb.long;
   });
 }
 

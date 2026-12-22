@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field
@@ -37,6 +37,7 @@ MAX_NODES_IN = 20
 MAX_EDGES_IN = 40
 MAX_PROMPT_IN = 8000
 MAX_INPUTS_IN = 10
+MAX_VALUE_IN = 40_000  # one filled-in blank (the domain gives the friendly message)
 MAX_GRANTS_IN = 30
 
 
@@ -75,6 +76,7 @@ class PublishToBody(BaseModel):
 class FieldBody(BaseModel):
     hint: str = Field(default="", max_length=500)
     example: str = Field(default="", max_length=1000)
+    long: Optional[bool] = None  # 📄 긴 칸, left out: as saved
 
 
 class WorkflowBody(BaseModel):
@@ -99,11 +101,13 @@ class RatingBody(BaseModel):
 
 
 class RunBody(BaseModel):
-    inputs: dict[str, str] = Field(default_factory=dict, max_length=MAX_INPUTS_IN)
+    inputs: dict[str, Annotated[str, Field(max_length=MAX_VALUE_IN)]] = Field(
+        default_factory=dict, max_length=MAX_INPUTS_IN
+    )
 
 
 def _look(body: WorkflowBody) -> LookIn:
-    fields = None if body.fields is None else {k: (v.hint, v.example) for k, v in body.fields.items()}
+    fields = None if body.fields is None else {k: (v.hint, v.example, v.long) for k, v in body.fields.items()}
     target: Any = KEEP
     if "publish_to" in body.model_fields_set:
         target = None if body.publish_to is None else (body.publish_to.kind, body.publish_to.branch_blank)
@@ -190,7 +194,7 @@ def build_router(
                 [NodeIn(n.id, n.employee_id, n.prompt, n.confirm, n.x, n.y) for n in c.nodes],
                 [_edge(e) for e in c.edges],
                 c.about,
-                None if c.fields is None else {k: (v.hint, v.example) for k, v in c.fields.items()},
+                None if c.fields is None else {k: (v.hint, v.example, v.long) for k, v in c.fields.items()},
                 c.deliverable or None,
             )
             job = draft.revise(office_id, body.ask, current, body.workflow_id, body.run_id)

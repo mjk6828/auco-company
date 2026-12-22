@@ -11,6 +11,7 @@ import { SKIPPABLE_RESULT, ancestors, edgeKey, edgeProblems, mayBeSkipped, sameE
 import { RESULT_FORMATS, formatOf } from "../model/exportResult";
 import { freeSpot } from "../model/geometry";
 import {
+  MAX_LONG_VALUE,
   MAX_NODES,
   MAX_TITLE,
   addNode,
@@ -27,7 +28,7 @@ import {
 } from "../model/graph";
 import { GRANTS_CLEARED, clearMovedGrants, reassigned } from "../model/grants";
 import { publishProblem } from "../model/publish";
-import { MAX_ABOUT, MAX_EXAMPLE, MAX_HINT, guideOf, recipeBody } from "../model/recipe";
+import { MAX_ABOUT, MAX_EXAMPLE, MAX_HINT, guideOf, recipeBody, withLong } from "../model/recipe";
 import { chainOf, orderOf } from "../model/steps";
 import type { RunLook, Schedule, Workflow, WorkflowDraft, WorkflowEdge, WorkflowRun } from "../types";
 import { EdgeInspector } from "./EdgeInspector";
@@ -521,6 +522,17 @@ export function WorkflowEditor({
                         value={g.example}
                         onChange={(e) => put({ example: e.target.value })}
                       />
+                      <label
+                        className="flex items-center gap-1 text-xs text-ink-soft"
+                        title={`붙여넣은 긴 글을 ${MAX_LONG_VALUE.toLocaleString()}자까지 받아요. 지시가 아니라 참고 자료로 직원에게 줘요. 레시피에 하나만 둘 수 있어요.`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={!!g.long}
+                          onChange={(e) => change({ ...draft, fields: withLong(draft.fields, b, e.target.checked) }, { look: "fields" })}
+                        />
+                        📄 긴 칸
+                      </label>
                     </div>
                   </div>
                 );

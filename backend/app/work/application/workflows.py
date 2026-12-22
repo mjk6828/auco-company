@@ -81,7 +81,7 @@ class WorkflowView:
     created_at: Optional[str]
     updated_at: Optional[str]
     about: str = ""
-    fields: dict[str, dict[str, str]] = field(default_factory=dict)  # blank → {"hint", "example"}
+    fields: dict[str, dict[str, Any]] = field(default_factory=dict)  # blank → {"hint", "example", "long"}
     deliverable: Optional[str] = None
     result_node: Optional[str] = None  # the node whose result is the 결과물 (the chosen one or the last)
     publish_stage: str = "ready"
@@ -144,7 +144,7 @@ def workflow_view(w: Workflow) -> WorkflowView:
         created_at=iso(w.created_at),
         updated_at=iso(w.updated_at),
         about=w.about,
-        fields={k: {"hint": v.hint, "example": v.example} for k, v in w.fields.items()},
+        fields={k: {"hint": v.hint, "example": v.example, "long": v.long} for k, v in w.fields.items()},
         deliverable=w.deliverable,
         result_node=w.result_node() if w.nodes else None,
         publish_stage=w.publish_stage,
@@ -212,17 +212,23 @@ class LookIn:
     """📋 how a recipe shows itself. None leaves that part as it is (an older editor doesn't send it)."""
 
     about: Optional[str] = None
-    fields: Optional[dict[str, tuple[str, str]]] = None  # blank → (hint, example)
+    # blank → (hint, example) or (hint, example, 📄 long; None: as saved)
+    fields: Optional[Mapping[str, tuple[str, str] | tuple[str, str, Optional[bool]]]] = None
     deliverable: Optional[str] = ""  # "": unchanged, None: the last node
     publish_stage: Optional[str] = None
     publish_to: Any = KEEP  # 📤 (kind, branch blank), None: no target, KEEP: unchanged
     result_format: Optional[str] = None  # 🎁 plain / blog / youtube, None: unchanged
 
 
+def _guide(saved: Optional[FieldHint], hint: str, example: str, long: Optional[bool] = None) -> FieldHint:
+    """A guide as sent; one sent without 📄 long (an older editor) keeps what is saved."""
+    return FieldHint.of(hint, example, bool(saved and saved.long) if long is None else long)
+
+
 def _present(wf: Workflow, look: Optional[LookIn]) -> None:
     if look is None:
         return
-    fields = None if look.fields is None else {k: FieldHint.of(h, e) for k, (h, e) in look.fields.items()}
+    fields = None if look.fields is None else {k: _guide(wf.fields.get(k), *v) for k, v in look.fields.items()}
     target = look.publish_to
     if target is not KEEP and target is not None:
         target = PublishTarget.of(*target)

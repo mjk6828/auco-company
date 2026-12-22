@@ -174,7 +174,7 @@ def _fields(raw: str) -> dict[str, FieldHint]:
     if not isinstance(data, dict):
         return {}
     return {
-        str(k): FieldHint(str(v.get("hint") or ""), str(v.get("example") or ""))
+        str(k): FieldHint(str(v.get("hint") or ""), str(v.get("example") or ""), v.get("long") is True)
         for k, v in data.items()
         if isinstance(v, dict)
     }
@@ -205,7 +205,8 @@ def _choices(raw: Optional[str]) -> list[dict[str, Any]]:
 
 
 def _fields_json(fields: dict[str, FieldHint]) -> str:
-    return json.dumps({k: {"hint": v.hint, "example": v.example} for k, v in fields.items()}, ensure_ascii=False)
+    data = {k: {"hint": v.hint, "example": v.example, **({"long": True} if v.long else {})} for k, v in fields.items()}
+    return json.dumps(data, ensure_ascii=False)
 
 
 def _target(raw: Optional[str]) -> Optional[PublishTarget]:

@@ -2,8 +2,7 @@
 
 import { useRef, useState } from "react";
 import { Modal } from "@/shared/ui";
-import { MAX_BLANK_VALUE } from "../model/graph";
-import { fieldLabel, guideOf } from "../model/recipe";
+import { fieldLabel, guideOf, valueLimit } from "../model/recipe";
 import type { FieldGuide } from "../types";
 
 /** ▶ 돌리기 with 채울 칸: fill each `{이름}` (the owner's own words, put into the orders as they are). */
@@ -26,10 +25,11 @@ export function RunDialog({
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
   const empty = blanks.filter((b) => !values[b]?.trim());
+  const over = blanks.filter((b) => (values[b]?.trim().length ?? 0) > valueLimit(fields, b));
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (sending.current || empty.length) return;
+    if (sending.current || empty.length || over.length) return;
     sending.current = true;
     setBusy(true);
     try {
@@ -44,20 +44,29 @@ export function RunDialog({
   return (
     <Modal title={`▶ ${title} 돌리기`} onClose={onClose}>
       <form className="flex flex-col gap-3" onSubmit={submit}>
-        <p className="text-sm text-ink-soft">칸을 채워 주세요. 쓴 글이 직원에게 주는 지시에 그대로 들어가요.</p>
+        <p className="text-sm text-ink-soft">칸을 채워 주세요. 쓴 글이 직원에게 주는 지시에 그대로 들어가요(📄 긴 칸은 참고 자료로 따로 붙어요).</p>
         {blanks.map((b, i) => {
-          const example = guideOf(fields, b).example.trim();
+          const { example: sample, long } = guideOf(fields, b);
+          const example = sample.trim();
+          const count = values[b]?.trim().length ?? 0;
           return (
             <label key={b} className="flex flex-col gap-1">
               <span className="label">{fieldLabel(fields, b)}</span>
               <textarea
-                className="input min-h-16 text-sm"
+                className={`input text-sm ${long ? "min-h-48" : "min-h-16"}`}
                 autoFocus={i === 0}
-                maxLength={MAX_BLANK_VALUE}
+                // a pasted text must not be cut off silently: a 긴 칸 counts instead
+                maxLength={long ? undefined : valueLimit(fields, b)}
                 placeholder={example}
                 value={values[b] ?? ""}
                 onChange={(e) => setValues({ ...values, [b]: e.target.value })}
               />
+              {long && (
+                <span className={`text-xs ${over.includes(b) ? "text-[#d14b4b]" : "text-ink-soft"}`}>
+                  📄 {count.toLocaleString()} / {valueLimit(fields, b).toLocaleString()}자
+                  {over.includes(b) && " · 너무 길어요. 줄여 주세요."}
+                </span>
+              )}
               {example && <span className="text-xs text-ink-soft">예: {example}</span>}
             </label>
           );
@@ -67,7 +76,7 @@ export function RunDialog({
           <button type="button" className="btn btn-ghost" onClick={onClose}>
             취소
           </button>
-          <button type="submit" className="btn btn-primary" disabled={busy || empty.length > 0}>
+          <button type="submit" className="btn btn-primary" disabled={busy || empty.length > 0 || over.length > 0}>
             {busy ? "출발하는 중…" : "▶ 돌리기"}
           </button>
         </div>

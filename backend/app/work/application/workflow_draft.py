@@ -76,7 +76,7 @@ def _view(d: workflow_draft.Draft) -> WorkflowDraftView:
         blanks=d.blanks,
         advice=d.advice,
         about=d.about,
-        fields={k: {"hint": g.hint, "example": g.example} for k, g in d.fields.items()},
+        fields={k: {"hint": g.hint, "example": g.example, "long": g.long} for k, g in d.fields.items()},
         deliverable=d.deliverable,
         changes=d.changes,
         result_format=d.result_format,

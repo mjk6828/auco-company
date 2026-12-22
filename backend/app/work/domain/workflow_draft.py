@@ -245,7 +245,8 @@ def recipe_text(wf: Workflow) -> str:
         lines.append(f"- id: {n.id}\n  employee_id: {who}\n  confirm: {str(n.confirm).lower()}\n  prompt: {n.prompt}")
     lines.append("arrows: " + (", ".join(_arrow(e) for e in wf.edges) or "-"))
     for name, g in wf.fields.items():
-        lines.append(f"blank {{{name}}}: hint: {g.hint or '-'} / example: {g.example or '-'}")
+        note = LONG_NOTE if g.long else ""
+        lines.append(f"blank {{{name}}}: hint: {g.hint or '-'} / example: {g.example or '-'}{note}")
     lines.append(f"deliverable: {wf.result_node()}")
     return "\n".join(lines)
 
@@ -259,6 +260,7 @@ def _arrow(e: Edge) -> str:
     return f"{e.source} → {e.target}" + (f" [when: {e.when}]" if e.when else "")
 
 
+LONG_NOTE = " / long: a pasted text; the step gets it as a separate data block, so refer to it by its {name}"
 MAX_RECIPE_SHOWN = MAX_NODES * (MAX_PROMPT + 120) + 2000
 MAX_FINAL_SHOWN = 4000  # 💬 결과로 고치기: the 결과물 step's result
 MAX_STEP_SHOWN = 600  # … and the start of every other step's result
@@ -373,7 +375,8 @@ def _fields(answer: dict[str, Any], blanks: list[str], current: Workflow | None)
         old = out.get(name, FieldHint())
         hint = " ".join(_text(item.get("hint"), MAX_HINT * 2, required=False).split())[:MAX_HINT].strip()
         example = " ".join(_text(item.get("example"), MAX_EXAMPLE * 2, required=False).split())[:MAX_EXAMPLE].strip()
-        out[name] = FieldHint.of(_echo(old.hint, hint) or old.hint, _echo(old.example, example) or old.example)
+        hint, example = _echo(old.hint, hint) or old.hint, _echo(old.example, example) or old.example
+        out[name] = FieldHint.of(hint, example, old.long)  # 📄 only the owner turns 긴 칸 on or off
     return {b: out[b] for b in blanks if b in out}
 
 
