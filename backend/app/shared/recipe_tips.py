@@ -32,7 +32,11 @@ BY_ANSWER: dict[tuple[str, str], str] = {
     "reports each fact with its address and date. Prefer official and original pages.",
     ("source", "folder"): "The material is files in the office folder. You cannot see them, so do not guess file "
     "names: the first step looks for the right files itself and reports which ones it used.",
-    ("risk", "facts"): "Being wrong is what the owner fears most. Have a check by another employee than the maker: "
+    (
+        "risk",
+        "facts",
+    ): "Being wrong is what the owner fears most. Have a check, by another employee "
+    "than the maker when the team has one: "
     "it compares every name, number, date and condition in the result with the material itself (the opened page, "
     "the file, the pasted text), and sends it back with an again arrow if anything is '꼭 고침'. What could not be "
     "confirmed is marked '확인 필요' in the report and is not stated as fact in the result.",
@@ -51,7 +55,8 @@ BY_ANSWER: dict[tuple[str, str], str] = {
     "'알아서' lets the employee choose; the prompt says what to do for '알아서'.",
     ("owner", "check"): "The owner wants to see the work before it goes on: confirm is true on the one step whose "
     "result decides the rest.",
-    ("owner", "none"): "The owner does not want to be stopped: no confirm steps.",
+    ("owner", "none"): "The owner has nothing to decide along the way: no confirm step just to show progress. "
+    "Keep one before anything hard to undo (publishing, sending, deleting).",
 }
 
 

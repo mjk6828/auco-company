@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blogHtml, charCount, escapeHtml, fileName, formatOf, plainText, tagLine, youtubeFields } from "./exportResult";
+import { blogHtml, blogPost, charCount, escapeHtml, fileName, formatOf, plainText, tagLine, youtubeFields } from "./exportResult";
 
 /** Every tag the blog HTML may hold. */
 const ALLOWED = new Set(["h2", "h3", "p", "strong", "em", "ul", "ol", "li", "blockquote", "br", "a"]);
@@ -265,3 +265,18 @@ describe("headings keep a # that is part of the words", () => {
   });
 });
 
+
+describe("blogPost", () => {
+  it("copies title, body and tags without section names and the owner's checklist", () => {
+    const md = "앞말\n## 제목\n캠핑\n## 본문\n### 준비\n글이에요\n## 태그\n캠핑, 초보\n## 올리기 전에 볼 것\n- 사진";
+    expect(blogPost(md)).toBe("# 캠핑\n\n### 준비\n글이에요\n\n캠핑, 초보");
+  });
+  it("does not repeat a title the body already starts with", () => {
+    expect(blogPost("## 제목\n캠핑\n## 본문\n# 캠핑\n글")).toBe("# 캠핑\n글");
+  });
+  it("keeps other headings and code in the body, and any other result whole", () => {
+    expect(blogPost("## 본문\n## 준비물\n글\n```\n## 태그\n```\n끝")).toBe("## 준비물\n글\n```\n## 태그\n```\n끝");
+    expect(blogPost("# 글\n본문만")).toBe("# 글\n본문만");
+    expect(blogPost("## 제목\n글\n## 본문\n")).toBe("## 제목\n글\n## 본문\n");
+  });
+});

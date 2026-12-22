@@ -59,6 +59,20 @@ def test_never_asks_for_a_secret():
         )
     )
     assert [x.kind for x in got] == ["risk"]
+    for ask in (
+        "비밀 번호는?",
+        "API-key는?",
+        "API_KEY는?",
+        "ＡＰＩ 키는?",
+        "액세스 토큰은?",
+        "비밀키는?",
+        "주민번호는?",
+    ):
+        with pytest.raises(Unavailable):
+            rq.read(raw(q(ask=ask)))
+    with pytest.raises(Unavailable):
+        rq.read(raw({**q(), "why": "비밀번호를 적어 주세요"}))
+    assert rq.read(raw(q(ask="준비번호표는 어디서 오나요?")))
 
 
 def test_text_is_cleaned_and_cut():
@@ -155,6 +169,10 @@ def test_only_the_owners_word_makes_a_long_blank():
     assert longs(drafted(material="{브리핑}")) == ["브리핑"]
     assert longs(drafted(material="브리핑"), long=False) == []
     assert longs(drafted(material="브리핑"), answers=(FACTS,)) == []
-    assert longs(drafted(material="없는 칸")) == ["브리핑"]  # only one blank: it must be that one
+    assert longs(drafted(material="없는 칸")) == [] and longs(drafted()) == []  # never a guess
     two = ("{브리핑}과 {주제} 정리", "검토")
     assert longs(drafted(material="주제", prompts=two)) == ["주제"] and longs(drafted(prompts=two)) == []
+
+
+def test_nothing_to_decide_never_drops_the_check_before_something_hard_to_undo():
+    assert "hard to undo" in BY_ANSWER["owner", "none"]

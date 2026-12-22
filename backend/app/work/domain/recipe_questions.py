@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -38,8 +39,11 @@ KINDS: dict[str, tuple[str, ...]] = {
 }
 
 # never ask for a secret, whatever the answer says
+_GAP = r"[\s_-]*"
 _SECRET = re.compile(
-    r"비밀번호|비번|패스워드|암호(?!화)|인증번호|주민등록|카드 ?번호|계좌 ?번호|api ?키|password|api ?key", re.I
+    rf"비밀{_GAP}번호|비밀{_GAP}키|(?<!준)비번|패스워드|암호(?!화)|인증{_GAP}번호|주민{_GAP}(?:등록|번호)|카드{_GAP}번호|"
+    rf"계좌{_GAP}번호|api{_GAP}(?:키|key)|(?:액세스|인증|보안){_GAP}토큰|password|passwd|secret|access{_GAP}token",
+    re.I,
 )
 
 SYSTEM = (
@@ -220,7 +224,8 @@ def _question(item: Any) -> Question | None:
         if type(item.get("suggested")) is int and item["suggested"] == i:
             suggested = len(options)
         options.append(Option(value, label))
-    if len(options) < MIN_OPTIONS or _SECRET.search(" ".join([ask, *(o.label for o in options)])):
+    said = unicodedata.normalize("NFKC", " ".join([ask, why, *(o.label for o in options)]))
+    if len(options) < MIN_OPTIONS or _SECRET.search(said):
         return None
     return Question(kind, ask[:MAX_ASK].strip(), why, tuple(options), suggested)
 

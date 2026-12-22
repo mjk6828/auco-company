@@ -306,3 +306,39 @@ def test_question_and_answer_input_rules(api: Api, runner: FakeRunner):
     for bad in ([{**a, "kind": "x"}], [{**a, "value": "facts"}], [{**a, "text": " "}], [a, a]):
         api.call("POST", url, 400, json={"goal": "글", "answers": bad})
     assert runner.requests == []
+
+
+def test_a_lone_surrogate_in_the_answer_is_dropped_not_a_500(api: Api, runner: FakeRunner):
+    office, people = setup(api, 2)
+    url = f"/api/offices/{office['id']}/workflows/draft"
+    odd = json.loads(json.dumps(QUESTIONS))
+    odd["questions"][0]["ask"] = "재료\ud800는?"
+    drawing(runner, json.dumps(odd))
+    assert api.call("POST", f"{url}/questions", json={"goal": "글"})["questions"][0]["ask"] == "재료는?"
+    raw = json.loads(good(people)) | {
+        "title": "글\ud800",
+        "because": [{"kind": "source", "step": "w", "text": "읽어요\ud800"}],
+        "material_blank": "",
+    }
+    drawing(runner, json.dumps(raw))
+    answers = [{"kind": "source", "value": "paste", "ask": "?", "text": "붙여넣어요"}]
+    d = api.call("POST", url, json={"goal": "글", "answers": answers})
+    assert d["title"] == "글" and d["because"][0]["text"] == "읽어요"
+
+
+def test_revise_ignores_question_answers(api: Api, runner: FakeRunner):
+    office, people = setup(api, 2)
+    drawing(runner, revised(people))
+    answers = [{"kind": "source", "value": "paste", "ask": "?", "text": "붙여넣어요"}]
+    cur = {**current(people), "fields": {}}
+    body = {"ask": "고쳐", "current": cur, "answers": answers, "long_material": True}
+    d = api.call("POST", f"/api/offices/{office['id']}/workflows/draft", json=body)
+    assert "<answer" not in runner.requests[-1].prompt and d["because"] == []
+    assert not any(f["long"] for f in d["fields"].values())
+
+
+def test_questions_without_claude_are_the_apps_own(api: Api, runner: FakeRunner):
+    office, _ = setup(api, 1)
+    runner.outcome = lambda r: AgentOutcome(AgentEnd.FAILED, error="x")
+    got = api.call("POST", f"/api/offices/{office['id']}/workflows/draft/questions", json={"goal": "글"})
+    assert got["fallback"] is True

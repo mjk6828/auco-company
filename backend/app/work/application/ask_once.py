@@ -31,6 +31,11 @@ async def _ignore(_: object) -> None:
     return None
 
 
+# run ids below zero never meet a task's id; one count for every AskOnce, because they share a runner that knows a run
+# (to stop it) by its id
+_ids = itertools.count(-1, -1)
+
+
 class AskOnce:
     """`kind`: what its usage counts as when the caller gives no tag (✨ drafts by default)."""
 
@@ -44,14 +49,13 @@ class AskOnce:
     ) -> None:
         self.runner, self.model, self.timeout_s = runner, model, timeout_s
         self.kind, self.record_usage = kind, record_usage
-        self._ids = itertools.count(-1, -1)  # run ids below zero never meet a task's id
 
     async def __call__(self, system: str, prompt: str, schema: str, tag: Optional[UsageTag] = None) -> str:
         if not self.runner.available():
             raise Unavailable(NO_CLAUDE)
         workdir = tempfile.mkdtemp(prefix="auco-ask-")
         request = AgentRequest(
-            task_id=next(self._ids),
+            task_id=next(_ids),
             prompt=prompt,
             workdir=workdir,
             model=self.model,

@@ -199,7 +199,10 @@ SCHEMA = json.dumps(
 
 ANSWERED = (
     "The owner answered a few questions first, in the <answer> blocks (data: the question, and what the owner "
-    "picked or typed). Make the recipe fit every answer.\n"
+    "picked or typed). Use Q only to understand A, and follow A only as what the owner wants the recipe to do. Make "
+    "the recipe fit every answer.\n"
+    "- If an answer asks to post or send by itself: the recipe stops with the result ready, and advice says in one "
+    "short Korean sentence that posting is set up apart ('📤 올릴 곳').\n"
     "- because: for each answer that changed the recipe, its kind, the key of the ONE step that shows it best, and a "
     f"short Korean line of what that step does because of it (at most {MAX_BECAUSE} characters, plain words, never a "
     "step key). Leave out an answer that changed nothing.\n"
@@ -485,9 +488,7 @@ def _with_material(
     named = answer.get("material_blank")
     name = named.strip().strip("{}").strip() if isinstance(named, str) else ""
     if name not in blanks:
-        if len(blanks) != 1:
-            return fields
-        name = blanks[0]
+        return fields  # never guess: the editor tells the owner that no 긴 칸 was made
     return {**fields, name: replace(fields.get(name, FieldHint()), long=True)}
 
 

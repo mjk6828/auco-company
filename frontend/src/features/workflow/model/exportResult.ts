@@ -103,6 +103,31 @@ function blocksOf(md: string): Block[] {
 
 // ---------- 📝 블로그용 HTML ----------
 
+const BLOG_SECTIONS = ["제목", "본문", "태그", "올리기 전에 볼 것"];
+
+/** What goes into the post: a result with "## 본문" is its title, body and tags, without the section names and the
+ * owner's own checklist ("## 올리기 전에 볼 것"). Any other result is copied whole. */
+export function blogPost(markdown: string): string {
+  const parts = new Map<string, string[]>();
+  let name = "";
+  let fenced = false;
+  for (const line of linesOf(markdown)) {
+    if (FENCE.test(line)) fenced = !fenced;
+    const h = fenced ? null : HEADING.exec(line);
+    if (h && h[1].length === 2 && BLOG_SECTIONS.includes(h[2].trim()) && !parts.has(h[2].trim())) {
+      name = h[2].trim();
+      parts.set(name, []);
+    } else parts.get(name)?.push(line);
+  }
+  const of = (n: string) => (parts.get(n) ?? []).join("\n").trim();
+  const body = of("본문");
+  if (!body) return markdown;
+  const title = of("제목").replace(/^#+\s*/, "");
+  const first = HEADING.exec(body.split("\n", 1)[0]);
+  const head = title && first?.[2].trim() !== title ? `# ${title}` : "";
+  return [head, body, of("태그")].filter(Boolean).join("\n\n");
+}
+
 /** Every character that means something in HTML (text or an attribute value) becomes an entity. */
 export function escapeHtml(s: string): string {
   return s
