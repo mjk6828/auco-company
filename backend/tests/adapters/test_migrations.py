@@ -33,7 +33,7 @@ TABLES = {
     "publication",
     "alembic_version",
 }
-HEAD = "0019"
+HEAD = "0020"
 
 
 def head(db: Database) -> str:
@@ -563,3 +563,29 @@ def test_0019_recipes_are_plain_runs_have_no_picks_and_downgrade_takes_them_away
     alembic(db, command.downgrade, "0018")
     assert "result_format" not in columns(db, "workflow")
     assert not {"rounds", "choices"} & columns(db, "workflow_run")
+
+
+def test_0020_gives_earlier_recipe_requests_their_run_and_step(tmp_path: Path):
+    db = Database(tmp_path)
+    alembic(db, command.upgrade, "0019")
+    with db.engine.begin() as c:
+        for task_id, run_id, node_id in ((1, 7, "n2"), (2, None, None)):
+            c.execute(
+                text(
+                    "insert into task (id, office_id, employee_id, prompt, status, created_at, kind, run_id, node_id)"
+                    " values (:i, 1, 1, '일', 'done', '2026-01-01', 'workflow', :r, :n)"
+                ),
+                {"i": task_id, "r": run_id, "n": node_id},
+            )
+            c.execute(
+                text(
+                    "insert into approval (task_id, employee_id, office_id, tool, summary, detail, fingerprint, status,"
+                    " created_at, expires_at, plain) values (:i, 1, 1, 'Bash', 's', 'ls', 'f', 'approved',"
+                    " '2026-01-01', '2026-01-01', '')"
+                ),
+                {"i": task_id},
+            )
+    alembic(db, command.upgrade, "head")
+    with db.engine.connect() as c:
+        rows = c.execute(text("select run_id, node_id, step_name from approval order by task_id")).all()
+    assert [tuple(r) for r in rows] == [(7, "n2", ""), (None, None, "")]

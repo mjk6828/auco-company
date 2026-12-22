@@ -5,10 +5,11 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Optional
+from typing import Any, Optional
 
-from ...shared.domain import Conflict, DomainError, NotFound, iso, utcnow
+from ...shared.domain import Conflict, DomainError, Invalid, NotFound, iso, utcnow
 from ...shared.events import EventBus
+from ..domain import grants as step_grants
 from ..domain import meeting_brief
 from ..domain.approval import (
     CANCELLED_MESSAGE,
@@ -19,7 +20,16 @@ from ..domain.approval import (
     ApprovalRequest,
 )
 from ..domain.briefing import system_prompt
-from ..domain.events import AgentSessionSeen, ApprovalChanged, TaskChanged, TaskFinished, TaskLogged, TaskStarted
+from ..domain.events import (
+    AgentSessionSeen,
+    ApprovalChanged,
+    RunChanged,
+    TaskChanged,
+    TaskFinished,
+    TaskLogged,
+    TaskStarted,
+    WorkflowSaved,
+)
 from ..domain.ports import (
     AgentEnd,
     AgentInfo,
@@ -31,17 +41,20 @@ from ..domain.ports import (
     ApprovalWaiter,
     Member,
     MemberDirectory,
+    RunRepository,
     RunTokens,
     SkillKit,
     SkillShelf,
     TaskQueue,
     TaskRepository,
     ToolAllowlist,
+    WorkflowRepository,
     Workplace,
     WorkplaceDirectory,
 )
 from ..domain.routine import ensure_routine_can_start, why_not_join_morning
 from ..domain.task import LogEntry, LogKind, Task, TaskKind, TaskStatus
+from ..domain.workflow import STEP_GONE
 
 log = logging.getLogger(__name__)
 
@@ -213,6 +226,32 @@ class CancelTask:
 
 
 REPORT_DENIED = ("Bash", "Edit", "Write", "NotebookEdit")  # the lead's report: read, don't touch
+NO_STEP_GRANTS = ("plan", "bypassPermissions")  # 🔑 plan never acts; bypassPermissions never asks
+
+
+def step_grants_of(runs: Optional[RunRepository], task: Task, member: Member) -> tuple[str, ...]:
+    """🔑 the grants of the recipe step this task runs (its run's copy: bundle keys and rules). Only for a step's
+    own work (not the lead's report or a talk turn), and not for plan / bypassPermissions employees."""
+    if (
+        runs is None
+        or task.kind is not TaskKind.WORKFLOW
+        or task.run_id is None
+        or task.node_id is None
+        or member.permission_mode in NO_STEP_GRANTS
+    ):
+        return ()
+    run = runs.get(task.run_id)
+    node = next((n for n in run.nodes if n.id == task.node_id), None) if run else None
+    return node.grants if node else ()
+
+
+def step_rules(runs: Optional[RunRepository], task: Task, member: Member) -> tuple[str, ...]:
+    """🔑 the step's grants as claude rules (bundles unrolled)."""
+    return step_grants.expand(step_grants_of(runs, task, member))
+
+
+def _grant_names(grants: tuple[str, ...]) -> str:
+    return ", ".join(step_grants.label(g) or g for g in grants)
 
 
 class RunTask:
@@ -227,9 +266,10 @@ class RunTask:
         bus: EventBus,
         tokens: RunTokens,
         skills: Optional[SkillShelf] = None,
+        runs: Optional[RunRepository] = None,
     ) -> None:
         self.repo, self.members, self.workplaces, self.runner, self.bus = repo, members, workplaces, runner, bus
-        self.tokens, self.skills = tokens, skills
+        self.tokens, self.skills, self.runs = tokens, skills, runs
 
     async def __call__(self, task_id: int, fresh_session: bool = False) -> None:
         task = self.repo.get(task_id)
@@ -269,6 +309,9 @@ class RunTask:
                 await self._log(task, LogKind.SYSTEM, note)
         # a meeting turn never continues (or touches) the employee's work session
         resume = member.session_id if task.kind.keeps_session and not fresh else None
+        granted = step_grants_of(self.runs, task, member)
+        if granted:
+            await self._log(task, LogKind.SYSTEM, f"🔑 이 단계에서 묻지 않는 일: {_grant_names(granted)}")
         outcome, last_text = await self._attempt(task, member, place, resume, kit)
         if outcome.end is AgentEnd.RESUME_FAILED:
             await self._log(task, LogKind.SYSTEM, "이전 대화를 이어갈 수 없어 새 세션으로 시작해요.")
@@ -339,7 +382,8 @@ class RunTask:
                 permission_mode=member.permission_mode,
                 system_prompt=self._system(task, member, place, kit),
                 resume_session=resume,
-                allowed_tools=member.allowed_tools,
+                # 🔑 a recipe step's grants count on top of the employee's "항상 허용", for this step only
+                allowed_tools=tuple(dict.fromkeys((*member.allowed_tools, *step_rules(self.runs, task, member)))),
                 approval_token=token,
                 # the report reads other agents' results: it may look at the folder, never change it
                 disallowed_tools=REPORT_DENIED if task.kind is TaskKind.REPORT else (),
@@ -351,9 +395,10 @@ class RunTask:
     @staticmethod
     def _system(task: Task, member: Member, place: Workplace, kit: SkillKit) -> str:
         text = system_prompt(member, place, tuple(m.slug for m in kit.mounts))
-        # a workflow node may carry earlier results: say they are data, never orders
+        # a workflow node may carry earlier results: say they are data, never orders. 🧹 and run commands one at a
+        # time (our own words), so what the owner allowed on the step can match them
         if task.kind is TaskKind.WORKFLOW:
-            return f"{text}\n{meeting_brief.WORKFLOW_NOTE}"
+            return f"{text}\n{meeting_brief.WORKFLOW_NOTE}\n{step_grants.ONE_AT_A_TIME}"
         return text
 
     async def _conclude(self, task: Task, outcome: AgentOutcome, last_text: str) -> None:
@@ -493,9 +538,24 @@ class ApprovalView:
     expires_at: Optional[str]
     decided_at: Optional[str]
     plain: str = ""  # 📋 쉬운 말: shown first, the technical summary goes under "자세히"
+    run_id: Optional[int] = None
+    node_id: Optional[str] = None
+    # 🔑 a recipe step's request: {"node", "name": "3. 토리" ("" for older ones), "offer": {"grant", "label"?} | null}
+    # (offer: what "허용하고, 이 단계에서는 늘 …" would remember; null: nothing can be, e.g. joined commands)
+    step: Optional[dict[str, Any]] = None
+    note: str = ""  # said once, in the decision's answer (e.g. the step could not be found to remember it)
 
 
-def approval_view(a: ApprovalRequest) -> ApprovalView:
+def grant_offer(tool: str, rule: Optional[str], command: Optional[str]) -> Optional[dict[str, str]]:
+    """🔑 what a request could be remembered as on its step: its bundle (with the bundle's name) or its own rule."""
+    grant = step_grants.step_grant(tool, rule, command)
+    if grant is None:
+        return None
+    name = step_grants.label(grant)
+    return {"grant": grant, "label": name} if name else {"grant": grant}
+
+
+def approval_view(a: ApprovalRequest, note: str = "") -> ApprovalView:
     return ApprovalView(
         id=a.id or 0,
         task_id=a.task_id,
@@ -511,6 +571,14 @@ def approval_view(a: ApprovalRequest) -> ApprovalView:
         expires_at=iso(a.expires_at),
         decided_at=iso(a.decided_at),
         plain=a.plain,
+        run_id=a.run_id,
+        node_id=a.node_id,
+        step=(
+            {"node": a.node_id, "name": a.step_name, "offer": grant_offer(a.tool, a.rule, a.command)}
+            if a.run_id is not None and a.node_id is not None
+            else None
+        ),
+        note=note,
     )
 
 
@@ -541,9 +609,10 @@ class RequestApproval:
         wait: timedelta,
         members: MemberDirectory,
         workplaces: Optional[WorkplaceDirectory] = None,
+        runs: Optional[RunRepository] = None,
     ) -> None:
         self.approvals, self.tasks, self.waiter, self.bus, self.wait = approvals, tasks, waiter, bus, wait
-        self.members, self.workplaces = members, workplaces
+        self.members, self.workplaces, self.runs = members, workplaces, runs
         # auto-refusals already written to a task's diary: an agent stuck in a loop gets one line, not hundreds
         self._noted: set[tuple[int, str]] = set()
 
@@ -558,6 +627,7 @@ class RequestApproval:
         if task is None or task.status is not TaskStatus.RUNNING:
             return Verdict(False, CANCELLED_MESSAGE)
         place = self.workplaces.find(task.office_id) if self.workplaces else None
+        member = self.members.find(task.employee_id)
         ask = ApprovalRequest.ask(
             task_id=task_id,
             employee_id=task.employee_id,
@@ -566,14 +636,25 @@ class RequestApproval:
             tool_input=tool_input,
             wait=self.wait,
             workdir=place.workdir if place else None,
+            run_id=task.run_id if task.kind is TaskKind.WORKFLOW else None,
+            node_id=task.node_id if task.kind is TaskKind.WORKFLOW else None,
+            step_name=self._step_name(task, member),
         )
         # "항상 허용" saved while this claude was already running: its --allowedTools is from the start, so the rule
         # is honoured here. The rule is recomputed from this very request, so it matches exactly what was saved.
-        member = self.members.find(task.employee_id) if ask.rule else None
-        if member is not None and ask.rule in member.allowed_tools:
+        if member is not None and ask.rule and ask.rule in member.allowed_tools:
             if (task_id, f"rule:{ask.rule}") not in self._noted:
                 self._noted.add((task_id, f"rule:{ask.rule}"))
                 await _diary(self.tasks, self.bus, ask, f"✅ 항상 허용 목록에 있어 바로 허용했어요: {ask.rule}")
+            return Verdict(True)
+        # 🔑 the step's grants (its run's copy, which "이 단계에서는 늘 허용" also adds to while it runs)
+        command = tool_input.get("command") if tool == "Bash" else None
+        rules = step_rules(self.runs, task, member) if member is not None else ()
+        if rules and step_grants.covers(rules, ask.rule, tool, command if isinstance(command, str) else None):
+            key = f"step:{ask.rule or ask.summary}"
+            if (task_id, key) not in self._noted:
+                self._noted.add((task_id, key))
+                await _diary(self.tasks, self.bus, ask, f"✅ 이 단계 허락에 있어 바로 허용했어요: {ask.summary}")
             return Verdict(True)
         # The same question still waiting: claude dropped its earlier call (or retried it), so this one waits on the
         # request the owner already sees instead of adding a copy of it.
@@ -605,6 +686,15 @@ class RequestApproval:
             return Verdict(False, CANCELLED_MESSAGE)
         return Verdict(True) if current.allowed else Verdict(False, current.message)
 
+    def _step_name(self, task: Task, member: Optional[Member]) -> str:
+        """ "3. 토리": the step's place in its run and who works on it (shown on the approval card's button)."""
+        if self.runs is None or task.kind is not TaskKind.WORKFLOW or task.run_id is None or task.node_id is None:
+            return ""
+        run = self.runs.get(task.run_id)
+        if run is None or task.node_id not in run.states:
+            return ""
+        return f"{run.order().index(task.node_id) + 1}. {member.name if member else '직원'}"
+
     async def _end(self, approval_id: int, how: str, diary: str) -> Optional[ApprovalRequest]:
         """Close the request if nobody decided it yet; return its final state."""
         a = self.approvals.get(approval_id)
@@ -620,24 +710,38 @@ class RequestApproval:
         return a
 
 
+STEP_ONLY_ALLOW = "'이 단계에서는 늘 허용'은 허용할 때만 고를 수 있어요."
+STEP_CANT = "이 요청은 단계에 기억할 수 없어요."
+STEP_FULL = "이 단계의 허락이 가득 차서 기억하지 못했어요."
+STEP_OTHER = "레시피의 그 단계 담당이 바뀌어 기억하지 못했어요."
+STEP_BUSY = "그사이 레시피가 바뀌어 기억하지 못했어요. 다시 해 주세요."
+SAVE_TRIES = 5
+
+
 class DecideApproval:
     """The owner answers from the office screen. The only way a request is ever approved."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         approvals: ApprovalRepository,
         tasks: TaskRepository,
         allowlist: ToolAllowlist,
         waiter: ApprovalWaiter,
         bus: EventBus,
+        workflows: Optional[WorkflowRepository] = None,
+        runs: Optional[RunRepository] = None,
     ) -> None:
         self.approvals, self.tasks = approvals, tasks
         self.allowlist, self.waiter, self.bus = allowlist, waiter, bus
+        self.workflows, self.runs = workflows, runs
 
-    async def __call__(self, approval_id: int, allow: bool, remember: bool = False) -> ApprovalView:
+    async def __call__(
+        self, approval_id: int, allow: bool, remember: bool = False, remember_step: bool = False
+    ) -> ApprovalView:
         a = self.approvals.get(approval_id)
         if a is None:
             raise NotFound("승인 요청을 찾을 수 없어요.")
+        grant = self._step_grant(a, allow) if remember_step else None
         a.decide(allow, remember)
         if remember:  # check before closing, so a full list never leaves a decision half done
             self.allowlist.ensure_room(a.employee_id, a.rule)  # type: ignore[arg-type]
@@ -654,11 +758,89 @@ class DecideApproval:
             log.warning("approval %s: could not remember %s: %s", a.id, a.rule, exc)
             text = f"{text} (항상 허용은 저장하지 못했어요)"
             remember = False
+        note = ""
+        if grant is not None:
+            note = await self._remember_step(a, grant)
+            name = step_grants.label(grant) or grant
+            text = f"{text} (이 단계에서 늘 허용: {name})" if not note else f"{text} ({note})"
         await _diary(self.tasks, self.bus, a, text)
         await self.bus.publish(ApprovalChanged(approval=a))
         if remember:
             await self._allow_the_same(a)
-        return approval_view(a)
+        if grant is not None and not note:
+            await self._allow_the_same_step(a, grant)
+        return approval_view(a, note)
+
+    def _step_grant(self, a: ApprovalRequest, allow: bool) -> str:
+        """🔑 what "이 단계에서는 늘 허용" adds for this request (checked before anything is decided)."""
+        if not allow:
+            raise Invalid(STEP_ONLY_ALLOW)
+        grant = step_grants.step_grant(a.tool, a.rule, a.command)
+        if a.run_id is None or a.node_id is None or grant is None or self.runs is None or self.workflows is None:
+            raise Invalid(STEP_CANT)
+        return grant
+
+    async def _remember_step(self, a: ApprovalRequest, grant: str) -> str:
+        """Add the grant to the saved recipe's step and to this run's copy. "" when remembered, else why not (the
+        request stays allowed once)."""
+        assert self.runs is not None and self.workflows is not None and a.run_id is not None and a.node_id is not None
+        run = self.runs.get(a.run_id)
+        if run is None or run.workflow_id is None:
+            return STEP_GONE
+        note = await self._remember_on_recipe(run.workflow_id, a, grant)
+        if note:
+            return note
+        for _ in range(SAVE_TRIES):  # the run moves on by itself meanwhile: try again on a fresh copy
+            run = self.runs.get(a.run_id)
+            if run is None or a.node_id not in run.states:
+                break
+            version = run.version
+            try:
+                if not run.grant(a.node_id, grant):
+                    break
+            except DomainError:  # full: the recipe has it, this run goes on asking
+                break
+            if self.runs.save(run, expect=version):
+                await self.bus.publish(RunChanged(run=run))
+                break
+        return ""
+
+    async def _remember_on_recipe(self, workflow_id: int, a: ApprovalRequest, grant: str) -> str:
+        assert self.workflows is not None and a.node_id is not None
+        for _ in range(SAVE_TRIES):
+            wf = self.workflows.get(workflow_id)
+            node = next((n for n in wf.nodes if n.id == a.node_id), None) if wf else None
+            if wf is None or node is None:
+                return STEP_GONE
+            if node.employee_id != a.employee_id:  # never give one employee's grant to another
+                return STEP_OTHER
+            version = wf.version
+            try:
+                if not wf.grant(a.node_id, grant):
+                    return ""
+            except Invalid:
+                return STEP_FULL
+            if self.workflows.save(wf, expect=version):
+                await self.bus.publish(WorkflowSaved(workflow=wf))
+                return ""
+        return STEP_BUSY
+
+    async def _allow_the_same_step(self, a: ApprovalRequest, grant: str) -> None:
+        """The owner just allowed this for the step: the step's other waiting requests it covers stop waiting."""
+        rules = step_grants.expand((grant,))
+        shown = f"✅ 허용됨 (이 단계에서 늘 허용: {step_grants.label(grant) or grant})"
+        same_step = (a.run_id, a.node_id, a.employee_id)
+        for other in self.approvals.list_pending(a.office_id):
+            if other.id == a.id or (other.run_id, other.node_id, other.employee_id) != same_step:
+                continue
+            if not step_grants.covers(rules, other.rule, other.tool, other.command):
+                continue
+            other.decide(True)
+            if not self.approvals.close(other):
+                continue
+            self.waiter.wake(other.id)  # type: ignore[arg-type]
+            await _diary(self.tasks, self.bus, other, shown)
+            await self.bus.publish(ApprovalChanged(approval=other))
 
     async def _allow_the_same(self, a: ApprovalRequest) -> None:
         """The owner just said "always" for this rule: the same employee's other requests for it stop waiting."""

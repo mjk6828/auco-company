@@ -219,6 +219,10 @@ class ApprovalRequest:
     expires_at: datetime
     status: ApprovalStatus = ApprovalStatus.PENDING
     plain: str = ""  # 📋 쉬운 말 (empty for requests saved before it existed)
+    # 🔑 a recipe step's request: its run, step and the step's name when asked ("3. 토리"); None / "" otherwise
+    run_id: Optional[int] = None
+    node_id: Optional[str] = None
+    step_name: str = ""
     id: Optional[int] = None
     created_at: datetime = field(default_factory=utcnow)
     decided_at: Optional[datetime] = None
@@ -234,6 +238,9 @@ class ApprovalRequest:
         tool_input: dict[str, Any],
         wait: timedelta,
         workdir: Optional[str] = None,
+        run_id: Optional[int] = None,
+        node_id: Optional[str] = None,
+        step_name: str = "",
     ) -> ApprovalRequest:
         d = describe(tool, tool_input, workdir)
         now = utcnow()
@@ -247,6 +254,9 @@ class ApprovalRequest:
             rule=d.rule,
             fingerprint=fingerprint(tool, tool_input),
             plain=d.plain,
+            run_id=run_id if node_id is not None else None,
+            node_id=node_id if run_id is not None else None,
+            step_name=step_name if run_id is not None and node_id is not None else "",
             expires_at=now + wait,
             created_at=now,
         )
@@ -274,6 +284,13 @@ class ApprovalRequest:
 
     def cancel(self) -> bool:
         return self._close_if_pending(ApprovalStatus.CANCELLED)
+
+    @property
+    def command(self) -> Optional[str]:
+        """A shell request's command as asked (None for other tools, or when it was too long to keep whole)."""
+        if self.tool != "Bash" or len(self.detail) >= MAX_DETAIL:
+            return None
+        return self.detail
 
     @property
     def allowed(self) -> bool:

@@ -3,11 +3,14 @@ dropped for a new employee, never touched by ✨·💬 drafts."""
 
 from __future__ import annotations
 
+from app.work.domain.grants import ONE_AT_A_TIME
+from app.work.domain.workflow import STEP_GONE
 from tests.fakes import FakeRunner
 
 from ..conftest import Api
+from .test_approval_flow import ask, pending, wait_pending
 from .test_workflow_draft_flow import current, drawing, revised
-from .test_workflow_flow import node, save, setup
+from .test_workflow_flow import detail, node, run, save, setup
 
 
 def test_grant_kinds_are_listed(api: Api):
@@ -53,3 +56,120 @@ def test_drafts_never_see_or_set_grants(api: Api, runner: FakeRunner):
     assert all("grants" not in n for n in d["nodes"])
     req = runner.requests[-1]
     assert "@git-save" not in req.prompt and "SECRET-GRANT" not in req.prompt and not req.allowed_tools
+
+
+# ---------- 🔑 실행 연결: --allowedTools, the hint, approvals ----------
+
+
+def recipe(api: Api, mode: str = "acceptEdits", grants: list[str] | None = None) -> tuple[dict, dict, dict]:
+    """A one-step recipe "{이름} 기록" by 토리 (the step's grants as given), started and held at its step."""
+    api.runner.hold = True
+    office = api.office()
+    emp = api.hire(office["id"], permission_mode=mode)
+    body = {"title": "기록", "nodes": [node("n1", emp, "{이름} 기록", grants=grants or [])], "edges": []}
+    wf = save(api, office, body)
+    r = run(api, wf, 이름="a")
+    api.wait(lambda: len(detail(api, r["id"])["tasks"]) == 1, "the step's task")
+    task = detail(api, r["id"])["tasks"][0]
+    api.wait_running(task["id"])
+    return office, wf, task
+
+
+def request_of(api: Api, task_id: int):  # type: ignore[no-untyped-def]
+    return next(r for r in api.runner.requests if r.task_id == task_id)
+
+
+def test_a_steps_grants_go_to_claude_with_the_hint(api: Api):
+    office, wf, task = recipe(api, grants=["@mkdir", "Bash(npm test)"])
+    req = request_of(api, task["id"])
+    assert req.allowed_tools == ("Bash(mkdir:*)", "Bash(npm test)")
+    assert ONE_AT_A_TIME in req.system_prompt
+    assert any("🔑 이 단계에서 묻지 않는 일: 📁 폴더 만들기, Bash(npm test)" in s for s in api.logs(task["id"]))
+    # covered requests never ask (a bundle prefix, an exact rule); others do
+    assert ask(api, task["id"], "mkdir -p docs/a").result(timeout=5).allow
+    assert ask(api, task["id"], "npm test").result(timeout=5).allow
+    ask(api, task["id"], "mkdir a && rm -rf b")
+    [a] = wait_pending(api, office["id"])
+    assert a["step"] == {"node": "n1", "name": "1. 토리", "offer": None} and a["run_id"] == task["run_id"]
+
+
+def test_an_order_gets_no_hint_and_no_step(api: Api):
+    api.runner.hold = True
+    office = api.office()
+    emp = api.hire(office["id"])
+    task = api.order(emp["id"])
+    api.wait_running(task["id"])
+    assert ONE_AT_A_TIME not in request_of(api, task["id"]).system_prompt
+    ask(api, task["id"], "git add a")
+    [a] = wait_pending(api, office["id"])
+    assert a["step"] is None and a["run_id"] is None
+    body = {"allow": True, "remember_step": True}
+    assert (
+        api.call("POST", f"/api/approvals/{a['id']}/decision", 400, json=body)["detail"]
+        == "이 요청은 단계에 기억할 수 없어요."
+    )
+
+
+def test_plan_employees_get_no_step_grants(api: Api):
+    _, _, task = recipe(api, mode="plan", grants=["@mkdir"])
+    assert request_of(api, task["id"]).allowed_tools == ()
+
+
+def test_remember_on_the_step_allows_saves_and_counts_for_the_rest_of_the_run(api: Api):
+    office, wf, task = recipe(api)
+    answer = ask(api, task["id"], "git add docs/a.md")
+    [a] = wait_pending(api, office["id"])
+    assert a["step"] == {
+        "node": "n1",
+        "name": "1. 토리",
+        "offer": {"grant": "@git-save", "label": "📝 git 새 브랜치에 기록"},
+    }
+    url = f"/api/approvals/{a['id']}/decision"
+    assert "허용할 때만" in api.call("POST", url, 400, json={"allow": False, "remember_step": True})["detail"]
+    decided = api.call("POST", url, json={"allow": True, "remember_step": True})
+    assert decided["status"] == "approved" and decided["note"] == ""
+    assert answer.result(timeout=5).allow
+    saved = api.call("GET", f"/api/workflows/{wf['id']}")
+    assert saved["nodes"][0]["grants"] == ["@git-save"] and saved["version"] == wf["version"] + 1
+    assert detail(api, task["run_id"])["run"]["nodes"][0]["grants"] == ["@git-save"]
+    assert "✅ 허용됨 (이 단계에서 늘 허용: 📝 git 새 브랜치에 기록)" in api.logs(task["id"])
+    # the same run's step asks again for a commit with a different message: allowed at once
+    assert ask(api, task["id"], 'git commit -m "다른 글, 추가"').result(timeout=5).allow
+    assert pending(api, office["id"]) == []
+
+
+def test_a_plain_rule_is_remembered_as_is_and_other_waiting_asks_it_covers_go(api: Api):
+    office, wf, task = recipe(api)
+    first = ask(api, task["id"], "npm test")
+    wait_pending(api, office["id"])
+    second = ask(api, task["id"], "npm test")  # the same question waits on the same request
+    [a] = wait_pending(api, office["id"])
+    assert a["step"]["offer"] == {"grant": "Bash(npm test)"}
+    api.call("POST", f"/api/approvals/{a['id']}/decision", json={"allow": True, "remember_step": True})
+    assert first.result(timeout=5).allow and second.result(timeout=5).allow
+    assert api.call("GET", f"/api/workflows/{wf['id']}")["nodes"][0]["grants"] == ["Bash(npm test)"]
+    # the employee's own list is untouched
+    assert api.employee(office["id"], a["employee_id"])["allowed_tools"] == []
+
+
+def test_a_step_gone_from_the_recipe_is_allowed_once_and_said(api: Api):
+    office, wf, task = recipe(api)
+    answer = ask(api, task["id"], "git add a")
+    [a] = wait_pending(api, office["id"])
+    api.call("DELETE", f"/api/workflows/{wf['id']}", 204)
+    decided = api.call("POST", f"/api/approvals/{a['id']}/decision", json={"allow": True, "remember_step": True})
+    assert decided["status"] == "approved" and decided["note"] == STEP_GONE
+    assert answer.result(timeout=5).allow
+    assert f"✅ 허용됨 ({STEP_GONE})" in api.logs(task["id"])
+
+
+def test_a_step_now_given_to_someone_else_is_not_granted(api: Api):
+    office, wf, task = recipe(api)
+    other = api.hire(office["id"], "하나")
+    answer = ask(api, task["id"], "git add a")
+    [a] = wait_pending(api, office["id"])
+    body = {"title": "기록", "nodes": [node("n1", other, "{이름} 기록")], "edges": [], "version": wf["version"]}
+    api.call("PUT", f"/api/workflows/{wf['id']}", json=body)
+    decided = api.call("POST", f"/api/approvals/{a['id']}/decision", json={"allow": True, "remember_step": True})
+    assert "담당이 바뀌어" in decided["note"] and answer.result(timeout=5).allow
+    assert api.call("GET", f"/api/workflows/{wf['id']}")["nodes"][0]["grants"] == []

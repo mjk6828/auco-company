@@ -519,3 +519,16 @@ def test_cancel_while_writing_the_plugin_leaves_no_folder(
 
     asyncio.run(go())
     assert list((tmp_path / "tmp").iterdir()) == []
+
+
+def test_every_step_grant_bundle_goes_to_the_cli_as_separate_rules(fake_bin, tmp_path, monkeypatch, record):
+    """🔑 a step's bundles reach claude as plain --allowedTools rules, one argument each (no shell)."""
+    from app.work.domain import grants
+
+    scenario(monkeypatch, "success")
+    rules = grants.expand(k.key for k in grants.KINDS)
+    run(ClaudeCliRunner(fake_bin), dataclasses.replace(request(tmp_path), allowed_tools=rules))
+    argv = json.loads(record.read_text())["argv"]
+    i = argv.index("--allowedTools")
+    assert tuple(argv[i + 1 : i + 1 + len(rules)]) == rules
+    assert "Bash(git commit -m:*)" in argv and "Bash(mkdir:*)" in argv
