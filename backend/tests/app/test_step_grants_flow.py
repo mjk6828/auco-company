@@ -173,3 +173,102 @@ def test_a_step_now_given_to_someone_else_is_not_granted(api: Api):
     decided = api.call("POST", f"/api/approvals/{a['id']}/decision", json={"allow": True, "remember_step": True})
     assert "담당이 바뀌어" in decided["note"] and answer.result(timeout=5).allow
     assert api.call("GET", f"/api/workflows/{wf['id']}")["nodes"][0]["grants"] == []
+
+
+# ---------- 🧪 무인 준비 ----------
+
+
+def readiness(api: Api, wf: dict) -> dict:
+    return api.call("GET", f"/api/workflows/{wf['id']}/readiness")
+
+
+def finish(api: Api, task: dict) -> None:
+    api.release(task["id"])
+    api.wait(lambda: detail(api, task["run_id"])["run"]["status"] == "done", "run done")
+
+
+def again(api: Api, wf: dict) -> dict:
+    r = run(api, wf, 이름="b")
+    api.wait(lambda: len(detail(api, r["id"])["tasks"]) == 1, "the step's task")
+    task = detail(api, r["id"])["tasks"][0]
+    api.wait_running(task["id"])
+    return task
+
+
+def test_readiness_is_unknown_until_a_run_ends(api: Api):
+    office, wf, task = recipe(api)
+    assert readiness(api, wf) == {"runs_seen": 0, "status": "unknown", "steps": []}
+    api.call("GET", "/api/workflows/9999/readiness", 404)
+
+
+def test_readiness_lists_what_each_step_asked_and_what_still_would(api: Api):
+    office, wf, task = recipe(api)
+    url = "/api/approvals/{}/decision"
+    yes = ask(api, task["id"], "git add docs/a.md")
+    [a] = wait_pending(api, office["id"])
+    api.call("POST", url.format(a["id"]), json={"allow": True})
+    assert yes.result(timeout=5).allow
+    no = ask(api, task["id"], "npm test")
+    [b] = wait_pending(api, office["id"])
+    api.call("POST", url.format(b["id"]), json={"allow": False})
+    assert not no.result(timeout=5).allow
+    left = ask(api, task["id"], "git add a && git commit -m x")
+    wait_pending(api, office["id"])
+    finish(api, task)  # the step ended with its question open: nobody answered it
+    assert not left.result(timeout=5).allow
+
+    seen = readiness(api, wf)
+    assert (seen["runs_seen"], seen["status"]) == (1, "asks")
+    [step] = seen["steps"]
+    assert (step["node"], step["name"]) == ("n1", "1. 토리")
+    by = {x["summary"]: x for x in step["asks"]}
+    assert by["Bash: git add docs/a.md"] == {
+        "plain": by["Bash: git add docs/a.md"]["plain"],
+        "summary": "Bash: git add docs/a.md",
+        "times": 1,
+        "answered": "allowed",
+        "covered": False,
+        "offer": {"grant": "@git-save", "label": "📝 git 새 브랜치에 기록"},
+    }
+    assert by["Bash: npm test"]["answered"] == "denied" and by["Bash: npm test"]["offer"] == {"grant": "Bash(npm test)"}
+    joined = by["Bash: git add a && git commit -m x"]
+    assert joined["answered"] == "timeout" and joined["offer"] is None and joined["plain"].startswith("컴퓨터에서")
+
+    # the owner grants the bundle and the rule on the step: those would not ask any more
+    body = {
+        "title": "기록",
+        "nodes": [node("n1", {"id": a["employee_id"]}, "{이름} 기록", grants=["@git-save", "Bash(npm test)"])],
+        "edges": [],
+        "version": wf["version"],
+    }
+    api.call("PUT", f"/api/workflows/{wf['id']}", json=body)
+    seen = readiness(api, wf)
+    covered = {x["summary"]: (x["covered"], x["offer"]) for x in seen["steps"][0]["asks"]}
+    assert covered["Bash: git add docs/a.md"] == (True, None) and covered["Bash: npm test"] == (True, None)
+    assert seen["status"] == "asks"  # the joined command still would
+
+
+def test_readiness_counts_the_same_ask_across_runs_and_is_ok_once_covered(api: Api):
+    office, wf, task = recipe(api)
+    for _ in range(2):
+        answer = ask(api, task["id"], "mkdir -p out")
+        [a] = wait_pending(api, office["id"])
+        api.call("POST", f"/api/approvals/{a['id']}/decision", json={"allow": True})
+        assert answer.result(timeout=5).allow
+        finish(api, task)
+        task = again(api, wf)
+    finish(api, task)  # a third run that asked nothing
+    seen = readiness(api, wf)
+    assert seen["runs_seen"] == 3 and seen["steps"][0]["asks"][0]["times"] == 2
+    assert (seen["status"], seen["steps"][0]["asks"][0]["offer"]) == (
+        "asks",
+        {"grant": "@mkdir", "label": "📁 폴더 만들기"},
+    )
+    body = {
+        "title": "기록",
+        "nodes": [node("n1", {"id": a["employee_id"]}, "{이름} 기록", grants=["@mkdir"])],
+        "edges": [],
+        "version": api.call("GET", f"/api/workflows/{wf['id']}")["version"],
+    }
+    api.call("PUT", f"/api/workflows/{wf['id']}", json=body)
+    assert readiness(api, wf)["status"] == "ok"

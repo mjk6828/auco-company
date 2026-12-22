@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from ...shared.domain import Invalid
 from ...shared.interface.http import unless_disconnected
 from ..application.run_paths import PickPath
-from ..application.step_grants import list_grant_kinds
+from ..application.step_grants import CheckReadiness, list_grant_kinds
 from ..application.workflow_draft import CurrentIn, DraftWorkflow
 from ..application.workflows import (
     CancelRun,
@@ -160,6 +160,7 @@ def build_router(
     cancel: CancelRun,
     rate: RateRun,
     pick: PickPath,
+    readiness: CheckReadiness,
 ) -> APIRouter:
     r = APIRouter(prefix="/api", tags=["workflows"])
 
@@ -167,6 +168,11 @@ def build_router(
     def grant_kinds() -> list[dict[str, Any]]:
         """🔑 the app's bundles a step may be granted (the editor's ＋ 허락 더하기)."""
         return [asdict(k) for k in list_grant_kinds()]
+
+    @r.get("/workflows/{workflow_id}/readiness")
+    def readiness_(workflow_id: int) -> dict[str, Any]:
+        """🧪 where the recipe's last finished runs stopped to ask, and whether they still would."""
+        return asdict(readiness(workflow_id))
 
     @r.get("/offices/{office_id}/workflows")
     def list_(office_id: int) -> list[dict[str, Any]]:

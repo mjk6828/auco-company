@@ -59,6 +59,7 @@ from .work.application import schedules as schedule_cases
 from .work.application import use_cases as work
 from .work.application import workflows as workflow_cases
 from .work.application.ask_once import AskOnce
+from .work.application.step_grants import CheckReadiness
 from .work.application.workflow_draft import DRAFT_TIMEOUT_S as WORKFLOW_DRAFT_TIMEOUT_S
 from .work.application.workflow_draft import DraftWorkflow
 from .work.domain import path_choice
@@ -284,6 +285,7 @@ def create_app(
         *run_deps, AskOnce(runner, settings.draft_model, timeout_s=path_choice.CHOOSE_TIMEOUT_S)
     )
     list_runs, get_run = workflow_cases.ListRuns(run_repo), workflow_cases.GetRun(run_repo, task_repo)
+    check_readiness = CheckReadiness(workflow_repo, run_repo, approval_repo, members)  # 🧪 무인 준비
     clear_office_workflows = workflow_cases.ClearOfficeWorkflows(workflow_repo, run_repo, task_repo, schedule_repo)
     # ---------- 📤 발행 ----------
     publication_repo = SqlPublicationRepository(db)
@@ -485,6 +487,7 @@ def create_app(
             cancel_run,
             rate_run,
             pick_path,
+            check_readiness,
         )
     )
     app.include_router(schedules_router(create_schedule, update_schedule, delete_schedule, list_schedules))
