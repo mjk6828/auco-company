@@ -13,6 +13,9 @@ ALWAYS = (
     "A step's report is its result: what the next step, or in the end the owner, gets. Text made for readers (a post, "
     "minutes, a plan) holds only what they need. How it was made, what could not be checked and what was left out go "
     "after it under a separate heading, never inside it: say so in the prompt of the step that writes it.",
+    "The owner reads and copies only the report of the deliverable step. Its prompt must end by saying so in plain "
+    "words, like '보고에는 완성한 글 전체를 그대로 적어 주세요. 무엇을 했는지는 적지 않아요.': the whole finished "
+    "text, never a summary of the work or just a file path.",
     "A step gets the reports of the steps with an arrow straight into it, nothing older. What a later step needs "
     "must be repeated in the report or left in a file whose path both prompts name.",
     "A step that checks something against the original must be able to see it: the file path in its prompt, the page "
