@@ -5,11 +5,10 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import Any, Optional
 
-from fastapi import APIRouter, Query
-from pydantic import BaseModel
+from fastapi import APIRouter
+from pydantic import BaseModel, StrictFloat, StrictInt
 
 from ..application.usage import (
-    MAX_DAYS,
     GetRunUsage,
     ListRecipeUsage,
     SetUsageAlert,
@@ -18,7 +17,7 @@ from ..application.usage import (
 
 
 class AlertBody(BaseModel):
-    daily_usd: Optional[float] = None  # None: off
+    daily_usd: Optional[StrictFloat | StrictInt] = None  # None: off; true is not $1
 
 
 def build_router(
@@ -29,7 +28,7 @@ def build_router(
     @r.get("/usage")
     def summary(
         office_id: Optional[int] = None,
-        days: int = Query(7, ge=1, le=MAX_DAYS),
+        days: int = 7,
         tz: int = 0,
     ) -> dict[str, Any]:
         return asdict(summarize(office_id, days, tz))
@@ -40,6 +39,7 @@ def build_router(
 
     @r.put("/usage/alert")
     def change_alert(body: AlertBody, tz: int = 0) -> dict[str, Any]:
+        summarize.check_tz(tz)  # before anything is written
         set_alert(body.daily_usd)
         return asdict(summarize.alert_view(tz))
 

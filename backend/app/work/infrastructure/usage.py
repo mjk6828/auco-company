@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
 from sqlmodel import Field, SQLModel, col, delete, select
 
-from ...shared.domain import utcnow
+from ...shared.domain import Unavailable, utcnow
 from ...shared.infrastructure.db import Database
 from ..domain.usage import UsageKind, UsageNumbers, UsageRecord, UsageTag, money
 
 ALERT_FILE = "usage-alert.json"
+CANT_SAVE = "알림 설정을 저장하지 못했어요. 데이터 폴더를 확인해 주세요."
 
 
 class UsageRow(SQLModel, table=True):
@@ -132,15 +134,22 @@ class FileUsageAlert:
 
     def __init__(self, data_dir: Path) -> None:
         self.path = Path(data_dir) / ALERT_FILE
+        self._lock = threading.Lock()  # routes run in a thread pool: one write at a time
 
     def get(self) -> Optional[float]:
         try:
             value = json.loads(self.path.read_text("utf-8")).get("daily_usd")
         except (OSError, ValueError, AttributeError):
             return None
-        return money(value) or None  # a broken or zero value is "off"
+        usd = money(value)
+        return usd if usd is not None and usd >= 0.01 else None  # broken, zero or tiny: "off"
 
     def set(self, daily_usd: Optional[float]) -> None:
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"daily_usd": daily_usd}), "utf-8")
-        os.replace(tmp, self.path)
+        with self._lock:
+            tmp = self.path.with_name(f".{ALERT_FILE}.{os.getpid()}.tmp")
+            try:
+                tmp.write_text(json.dumps({"daily_usd": daily_usd}), "utf-8")
+                os.replace(tmp, self.path)
+            except OSError as e:
+                tmp.unlink(missing_ok=True)
+                raise Unavailable(CANT_SAVE) from e

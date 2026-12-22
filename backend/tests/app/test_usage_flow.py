@@ -227,8 +227,8 @@ def test_days_follow_the_browsers_time_zone(api: Api, data_dir: Path):
 
 
 def test_bad_ranges_are_refused(api: Api):
-    api.call("GET", "/api/usage", 422, params={"days": 0})
-    api.call("GET", "/api/usage", 422, params={"days": 91})
+    for days in (0, 91):
+        assert "기간" in api.call("GET", "/api/usage", 400, params={"days": days})["detail"]
     assert "시간대" in api.call("GET", "/api/usage", 400, params={"tz": 2000})["detail"]
 
 
@@ -255,6 +255,9 @@ def test_the_daily_alert_is_app_wide(api: Api, data_dir: Path):
     assert api.call("GET", "/api/usage", params={"office_id": 5})["alert"]["over"] is True  # any office's screen
     for bad in (0, -1, 5000):
         assert "알림 금액" in api.call("PUT", "/api/usage/alert", 400, json={"daily_usd": bad})["detail"]
+    api.call("PUT", "/api/usage/alert", 422, json={"daily_usd": True})  # not $1
+    api.call("PUT", "/api/usage/alert", 400, params={"tz": 9999}, json={"daily_usd": 9})  # nothing written
+    assert api.call("PUT", "/api/usage/alert", json={"daily_usd": 1.239})["daily_usd"] == 1.24
     assert api.call("PUT", "/api/usage/alert", json={"daily_usd": None})["daily_usd"] is None
 
 

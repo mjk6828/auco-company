@@ -19,6 +19,7 @@ from ..domain.ports import (
     WorkflowRepository,
     WorkplaceDirectory,
 )
+from ..domain.task import TaskKind
 from ..domain.usage import (
     MAX_COST_USD,
     SubscriptionLimits,
@@ -105,6 +106,11 @@ class Totals:
         self.count += 1
         self.inexact += 0 if n.exact else 1
         self.no_cost += 1 if n.cost_usd is None else 0
+
+    def tidy(self) -> Totals:
+        """Float sums rounded for the screen (no 0.30000000000000004)."""
+        self.cost_usd = round(self.cost_usd, 6)
+        return self
 
 
 @dataclass
@@ -234,6 +240,13 @@ class SummarizeUsage:
                 self._row(offices, key, self._office, t.office_id).totals.add(n)
             self._top(tops, rec).totals.add(n)
 
+        for d in day_rows.values():
+            d.totals.tidy()
+            d.by_kind = {k: round(v, 6) for k, v in d.by_kind.items()}
+        for rows in (employees, kinds, recipes, offices, tops):
+            for row in rows.values():
+                row.totals.tidy()
+        total.tidy()
         top = sorted(tops.values(), key=lambda x: (-x.totals.cost_usd, -x.totals.tokens))[:5]
         for item in top:
             self._label(item)
@@ -254,6 +267,10 @@ class SummarizeUsage:
             limits_seen_at=iso(limits.seen_at) if limits else None,
             alert=self._alert(today, tz),
         )
+
+    @staticmethod
+    def check_tz(tz: int) -> None:
+        _check(1, tz)
 
     def alert_view(self, tz: int = 0) -> AlertView:
         _check(1, tz)
@@ -315,7 +332,8 @@ class SummarizeUsage:
         kind = KIND_LABEL[UsageKind(item.kind)]
         item.label = f"{kind} · {self._employee(item.employee_id)}" if item.employee_id else kind
         task = self.tasks.get(item.task_id) if item.task_id is not None else None
-        if task is not None and not task.kind.is_talk:  # the owner's own order words; a meeting turn shows none
+        # only words the owner wrote (an order, a 🔁 routine); plans, reports and meeting turns carry agents' text
+        if task is not None and task.kind in (TaskKind.ORDER, TaskKind.ROUTINE):
             first = task.prompt.strip().split("\n", 1)[0]
             item.detail = first if len(first) <= 40 else f"{first[:40]}…"
 
@@ -338,7 +356,7 @@ class GetRunUsage:
         for rec in self.log.for_runs([run_id]):
             totals.add(rec.numbers)
             by_kind[rec.tag.kind.value] = by_kind.get(rec.tag.kind.value, 0) + 1
-        return RunUsage(run_id, totals, by_kind)
+        return RunUsage(run_id, totals.tidy(), by_kind)
 
 
 @dataclass
@@ -380,7 +398,8 @@ class SetUsageAlert:
         self.store = store
 
     def __call__(self, daily_usd: Optional[float]) -> Optional[float]:
-        if daily_usd is not None and not 0.01 <= daily_usd <= MAX_COST_USD:  # NaN fails the range too
-            raise Invalid(BAD_ALERT)
-        self.store.set(daily_usd)
-        return daily_usd
+        if daily_usd is not None and (isinstance(daily_usd, bool) or not 0.01 <= daily_usd <= MAX_COST_USD):
+            raise Invalid(BAD_ALERT)  # NaN fails the range too
+        value = round(daily_usd, 2) if daily_usd is not None else None
+        self.store.set(value)
+        return value
