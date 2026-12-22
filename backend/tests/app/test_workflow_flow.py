@@ -251,6 +251,28 @@ def test_request_sizes_are_capped(api: Api):
     api.call("POST", f"/api/offices/{office['id']}/workflows", 422, json=long)
 
 
+def test_a_long_blank_is_saved_kept_by_an_older_editor_and_goes_to_the_step_as_data(api):
+    api.runner.outcome = answer()
+    office, people = setup(api)
+    guide = {"hint": "붙여넣기", "example": ""}
+    wf = save(api, office, {**diamond(people), "fields": {"주제": {**guide, "long": True}}})
+    older = {**diamond(people), "fields": {"주제": guide}, "version": wf["version"]}  # doesn't know 긴 칸
+    kept = api.call("PUT", f"/api/workflows/{wf['id']}", json=older)
+    assert kept["fields"]["주제"]["long"] is True
+
+    pasted = "오늘의 <이슈>\n" + "가" * 7000
+    r = run(api, kept, 주제=pasted)
+    d = wait_run(api, r["id"], "done")
+    first = api.runner.requests[0].prompt
+    assert first.startswith("아래 '주제' 자료 조사\n") and '<material name="주제">\n오늘의 ‹이슈›\n가' in first
+    assert d["run"]["inputs"]["주제"] == pasted
+    run(api, kept, 400, 주제="가" * 8001)
+
+    off = {**older, "fields": {"주제": {**guide, "long": False}}, "version": kept["version"]}
+    wf = api.call("PUT", f"/api/workflows/{wf['id']}", json=off)
+    run(api, wf, 400, 주제=pasted)
+
+
 def test_a_recipes_look_is_saved_kept_by_an_older_editor_and_a_finished_run_is_rated(api):
     api.runner.outcome = answer()
     office, people = setup(api)
@@ -267,7 +289,7 @@ def test_a_recipes_look_is_saved_kept_by_an_older_editor_and_a_finished_run_is_r
         "b",
         "ready",
     )
-    assert wf["fields"] == {"주제": {"hint": "무엇에 대해?", "example": "캠핑 장비"}}
+    assert wf["fields"] == {"주제": {"hint": "무엇에 대해?", "example": "캠핑 장비", "long": False}}
 
     # an editor that knows nothing of the look saves only the picture: the look stays
     kept = api.call("PUT", f"/api/workflows/{wf['id']}", json={**diamond(people), "version": wf["version"]})

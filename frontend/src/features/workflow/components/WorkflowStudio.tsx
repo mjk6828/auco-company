@@ -8,7 +8,7 @@ import type { Approval } from "@/features/work";
 import { useRuns } from "../hooks/useRuns";
 import { useSchedules } from "../hooks/useSchedules";
 import { useWorkflows } from "../hooks/useWorkflows";
-import { recipeOf } from "../model/aiDraft";
+import { newRecipeOf } from "../model/aiDraft";
 import { lastRunOf, ratingEmoji } from "../model/recipe";
 import { statusLook } from "../model/run";
 import { schedulesOf } from "../model/schedule";
@@ -16,7 +16,7 @@ import type { WorkflowDraft } from "../types";
 import { DraftDialog } from "./DraftDialog";
 import { RecipeCard } from "./RecipeCard";
 import { RunView } from "./RunView";
-import { WorkflowEditor } from "./WorkflowEditor";
+import { type AskedFirst, WorkflowEditor } from "./WorkflowEditor";
 
 /** 💬 결과로 고치기: the editor opens and asks right away with the owner's words, looking at this run (`n`: a fresh
  * editor for each ask). */
@@ -25,7 +25,7 @@ type Fix = { runId: number; words: string; n: number };
 type View =
   | { kind: "workflow"; id: number; schedules?: boolean; fix?: Fix }
   // `start`: a ✨ AI draft to begin from (each new recipe opens a fresh editor: `n`)
-  | { kind: "new"; start?: WorkflowDraft; advice?: string; n?: number }
+  | { kind: "new"; start?: WorkflowDraft; advice?: string; asked?: AskedFirst; n?: number }
   | { kind: "run"; id: number }
   | null;
 
@@ -64,11 +64,14 @@ export function WorkflowStudio({
   // the open editor has unsaved changes: leaving it asks first
   const dirty = useRef(false);
   const [leaving, setLeaving] = useState<View | undefined>(undefined);
+  const arriving = leaving?.kind === "new" && leaving.start !== undefined;
   const [drawing, setDrawing] = useState(false);
   const markDirty = (d: boolean) => {
     dirty.current = d;
   };
   function go(next: View) {
+    // a finished ✨ draft waiting for the owner's word is never replaced by going somewhere else
+    if (dirty.current && arriving && !(next?.kind === "new" && next.start)) return;
     if (dirty.current) return setLeaving(next);
     leave(next);
   }
@@ -78,7 +81,6 @@ export function WorkflowStudio({
     setLeaving(undefined);
     setView(next);
   }
-  const arriving = leaving?.kind === "new" && leaving.start !== undefined;
   const open = view?.kind === "workflow" ? (workflows.find((w) => w.id === view.id) ?? null) : null;
   const shown: View = view?.kind === "workflow" && !open && loaded ? null : view;
 
@@ -150,11 +152,12 @@ export function WorkflowStudio({
             workflow={null}
             initial={shown.start}
             advice={shown.advice}
+            asked={shown.asked}
             employees={employees}
             onDirty={markDirty}
             onSaved={(w) => {
               saved(w);
-              leave({ kind: "workflow", id: w.id });
+              leave(arriving && leaving ? leaving : { kind: "workflow", id: w.id }); // the ✨ draft that waited opens now
             }}
             onRemoved={removed}
             onStarted={(r) => {
@@ -238,9 +241,9 @@ export function WorkflowStudio({
           officeId={officeId}
           employees={employees.length}
           onClose={() => setDrawing(false)}
-          onDrawn={(d) => {
+          onDrawn={(d, answers, longAsked) => {
             setDrawing(false);
-            go({ kind: "new", start: recipeOf(d), advice: d.advice, n: ++drafts });
+            go({ kind: "new", start: newRecipeOf(d), advice: d.advice, asked: { answers, because: d.because ?? [], longAsked }, n: ++drafts });
           }}
           onBlank={() => {
             setDrawing(false);

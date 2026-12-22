@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { Modal } from "@/shared/ui";
 import { workflowApi } from "../api";
 import { MAX_BLANK_VALUE } from "../model/graph";
+import { guideOf } from "../model/recipe";
 import {
   DAY_NAMES,
   MAX_SCHEDULES,
@@ -17,7 +18,7 @@ import {
   toggleDay,
   whenLabel,
 } from "../model/schedule";
-import type { Schedule, ScheduleDraft, Workflow } from "../types";
+import type { FieldGuide, Schedule, ScheduleDraft, Workflow } from "../types";
 import { ReadinessBox } from "./ReadinessBox";
 
 /** ⏰ 예약: a workflow's weekday-and-time schedules (the saved picture runs, with the values kept here). */
@@ -69,6 +70,7 @@ export function ScheduleDialog({
             key={s.id} // not the version: the ticker's updates must not throw away a form being filled in
             schedule={s}
             blanks={workflow.blanks}
+            fields={workflow.fields}
             onSaved={onSaved}
             onRemoved={onRemoved}
             onOpenRun={onOpenRun}
@@ -78,6 +80,7 @@ export function ScheduleDialog({
         {adding ? (
           <ScheduleForm
             blanks={workflow.blanks}
+            fields={workflow.fields}
             initial={emptySchedule(workflow.blanks)}
             submitLabel="⏰ 예약 추가"
             onSubmit={async (d) => {
@@ -105,12 +108,14 @@ export function ScheduleDialog({
 function ScheduleCard({
   schedule: s,
   blanks,
+  fields,
   onSaved,
   onRemoved,
   onOpenRun,
 }: {
   schedule: Schedule;
   blanks: string[];
+  fields: Record<string, FieldGuide>;
   onSaved: (s: Schedule) => void;
   onRemoved: (id: number) => void;
   onOpenRun?: (runId: number) => void;
@@ -147,6 +152,7 @@ function ScheduleCard({
     return (
       <ScheduleForm
         blanks={blanks}
+        fields={fields}
         initial={draftOfSchedule(s, blanks)}
         submitLabel="💾 저장"
         onSubmit={async (d) => {
@@ -218,12 +224,14 @@ function ScheduleCard({
 
 function ScheduleForm({
   blanks,
+  fields,
   initial,
   submitLabel,
   onSubmit,
   onCancel,
 }: {
   blanks: string[];
+  fields: Record<string, FieldGuide>;
   initial: ScheduleDraft;
   submitLabel: string;
   onSubmit: (d: ScheduleDraft) => Promise<void>;
@@ -284,10 +292,14 @@ function ScheduleForm({
       </label>
       {blanks.map((b) => (
         <label key={b} className="flex flex-col gap-1">
-          <span className="label">{`{${b}}`}</span>
+          <span className="label">
+            {`{${b}}`}
+            {guideOf(fields, b).long && ` · 📄 예약에는 ${MAX_BLANK_VALUE.toLocaleString()}자까지만 넣을 수 있어요`}
+          </span>
           <input
             className="input text-sm"
-            maxLength={MAX_BLANK_VALUE}
+            // a pasted 긴 칸 text is refused with a message, never cut off silently
+            maxLength={guideOf(fields, b).long ? undefined : MAX_BLANK_VALUE}
             value={d.inputs[b] ?? ""}
             onChange={(e) => setD({ ...d, inputs: { ...d.inputs, [b]: e.target.value } })}
           />

@@ -138,7 +138,7 @@ def current(people: list[dict]) -> dict:
             {"id": "n2", "employee_id": b, "prompt": "검토해 줘", "confirm": True, "x": 300, "y": 40},
         ],
         "edges": [{"source": "n1", "target": "n2"}],
-        "fields": {"주제": {"hint": "무엇에 대해", "example": "홈카페"}},
+        "fields": {"주제": {"hint": "무엇에 대해", "example": "홈카페", "long": True}},
         "deliverable": None,
     }
 
@@ -171,7 +171,11 @@ def test_revise_changes_the_editor_recipe_and_saves_nothing(api: Api, runner: Fa
     d = api.call("POST", url, json={"ask": "짧게 쓰고 홍보 문구도", "current": current(people)})
     assert [n["id"] for n in d["nodes"]] == ["n1", "n2", "n3"]
     assert d["changes"] == ["글을 짧게 쓰라고 했어요", "홍보 문구 단계를 더했어요"]
-    assert d["about"] == "소개 글 한 편" and d["fields"] == {"주제": {"hint": "무엇에 대해", "example": "홈카페"}}
+    assert d["about"] == "소개 글 한 편" and d["fields"]["주제"] == {
+        "hint": "무엇에 대해",
+        "example": "홈카페",
+        "long": True,
+    }  # 📄 stays as the owner set it
     assert d["deliverable"] == "n2" and "publish_to" not in d and "publish_stage" not in d
     assert api.call("GET", f"/api/offices/{office['id']}/workflows") == []
 
@@ -241,3 +245,107 @@ def test_revise_with_a_finished_run_puts_its_results_in_data_blocks(api: Api, ru
     other = save(api, office, {**body, "title": "다른 글"})
     for bad in ({"workflow_id": other["id"]}, {"workflow_id": None}, {"run_id": 99999}):
         assert "끝난 실행만" in api.call("POST", url, 400, json={**ask, **bad})["detail"]
+
+
+# ---------- 🙋 먼저 물어보고 짜기 ----------
+
+QUESTIONS = {
+    "questions": [
+        {
+            "kind": "source",
+            "ask": "브리핑은 어디서 오나요?",
+            "why": "넣을 칸을 만들어요",
+            "options": [{"value": "paste", "label": "붙여넣어요"}, {"value": "web", "label": "찾아요"}],
+            "suggested": 0,
+        }
+    ]
+}
+
+
+def test_questions_then_a_draft_from_the_answers(api: Api, runner: FakeRunner):
+    office, people = setup(api, 2)
+    url = f"/api/offices/{office['id']}/workflows/draft"
+    drawing(runner, json.dumps(QUESTIONS, ensure_ascii=False))
+    got = api.call("POST", f"{url}/questions", json={"goal": "브리핑으로 글 쓰기"})
+    assert got == {**QUESTIONS, "fallback": False}
+    req = runner.requests[-1]
+    assert req.talk_only and not req.allowed_tools and "<goal>\n브리핑으로 글 쓰기\n</goal>" in req.prompt
+    assert office["workdir"] not in req.prompt
+
+    raw = json.loads(good(people))
+    raw |= {"because": [{"kind": "source", "step": "w", "text": "붙여넣은 글을 읽어요"}], "material_blank": "주제"}
+    drawing(runner, json.dumps(raw, ensure_ascii=False))
+    answers = [{"kind": "source", "value": "paste", "ask": "브리핑은 어디서 오나요?", "text": "붙여넣어요"}]
+    d = api.call("POST", url, json={"goal": "브리핑으로 글 쓰기", "answers": answers, "long_material": True})
+    assert d["because"] == [{"kind": "source", "node_id": "n1", "text": "붙여넣은 글을 읽어요"}]
+    assert d["fields"]["주제"]["long"] is True
+    assert '<answer kind="source">' in runner.requests[-1].prompt
+    assert "material_blank" in (runner.requests[-1].json_schema or "")
+
+    # without answers nothing changes
+    d = api.call("POST", url, json={"goal": "브리핑으로 글 쓰기"})
+    assert d["because"] == [] and not any(f["long"] for f in d["fields"].values())
+    assert "material_blank" not in (runner.requests[-1].json_schema or "")
+
+
+def test_questions_that_fail_become_the_apps_own(api: Api, runner: FakeRunner):
+    office, _ = setup(api, 1)
+    drawing(runner, "not json")
+    got = api.call("POST", f"/api/offices/{office['id']}/workflows/draft/questions", json={"goal": "글"})
+    assert got["fallback"] is True and [q["kind"] for q in got["questions"]] == ["source", "risk", "use"]
+
+
+def test_question_and_answer_input_rules(api: Api, runner: FakeRunner):
+    empty = api.office("빈 팀")
+    api.call("POST", f"/api/offices/{empty['id']}/workflows/draft/questions", 400, json={"goal": "글"})
+    office, _ = setup(api, 1)
+    url = f"/api/offices/{office['id']}/workflows/draft"
+    api.call("POST", f"{url}/questions", 400, json={"goal": " "})
+    api.call("POST", "/api/offices/999/workflows/draft/questions", 404, json={"goal": "글"})
+    a = {"kind": "source", "value": "paste", "ask": "?", "text": "붙여넣기"}
+    for bad in ([{**a, "kind": "x"}], [{**a, "value": "facts"}], [{**a, "text": " "}], [a, a]):
+        api.call("POST", url, 400, json={"goal": "글", "answers": bad})
+    assert runner.requests == []
+
+
+def test_a_lone_surrogate_in_the_answer_is_dropped_not_a_500(api: Api, runner: FakeRunner):
+    office, people = setup(api, 2)
+    url = f"/api/offices/{office['id']}/workflows/draft"
+    odd = json.loads(json.dumps(QUESTIONS))
+    odd["questions"][0]["ask"] = "재료\ud800는?"
+    drawing(runner, json.dumps(odd))
+    assert api.call("POST", f"{url}/questions", json={"goal": "글"})["questions"][0]["ask"] == "재료는?"
+    raw = json.loads(good(people)) | {
+        "title": "글\ud800",
+        "because": [{"kind": "source", "step": "w", "text": "읽어요\ud800"}],
+        "material_blank": "",
+    }
+    drawing(runner, json.dumps(raw))
+    answers = [{"kind": "source", "value": "paste", "ask": "?", "text": "붙여넣어요"}]
+    d = api.call("POST", url, json={"goal": "글", "answers": answers})
+    assert d["title"] == "글" and d["because"][0]["text"] == "읽어요"
+
+
+def test_revise_ignores_question_answers(api: Api, runner: FakeRunner):
+    office, people = setup(api, 2)
+    drawing(runner, revised(people))
+    answers = [{"kind": "source", "value": "paste", "ask": "?", "text": "붙여넣어요"}]
+    cur = {**current(people), "fields": {}}
+    body = {"ask": "고쳐", "current": cur, "answers": answers, "long_material": True}
+    d = api.call("POST", f"/api/offices/{office['id']}/workflows/draft", json=body)
+    assert "<answer" not in runner.requests[-1].prompt and d["because"] == []
+    assert not any(f["long"] for f in d["fields"].values())
+
+
+def test_questions_without_claude_are_the_apps_own(api: Api, runner: FakeRunner):
+    office, _ = setup(api, 1)
+    runner.outcome = lambda r: AgentOutcome(AgentEnd.FAILED, error="x")
+    got = api.call("POST", f"/api/offices/{office['id']}/workflows/draft/questions", json={"goal": "글"})
+    assert got["fallback"] is True
+
+
+def test_questions_with_no_claude_at_all_say_so(api: Api, runner: FakeRunner, monkeypatch):
+    office, _ = setup(api, 1)
+    monkeypatch.setattr(runner, "available", lambda: False)
+    got = api.call("POST", f"/api/offices/{office['id']}/workflows/draft/questions", 503, json={"goal": "글"})
+    assert "claude CLI" in got["detail"]

@@ -36,6 +36,7 @@ def block(tag: str, text: str, limit: int, **attrs: str) -> str:
 
 def visible_text(text: str) -> str:
     """Owner-reviewed text that becomes a prompt later (a role card's persona or routine): no control or format
-    characters (bidi overrides, zero-width marks) that would make it read differently on screen than to claude.
+    characters (bidi overrides, zero-width marks) that would make it read differently on screen than to claude, and no
+    lone surrogates (they cannot be sent as UTF-8).
     Line breaks, tabs and the emoji joiner stay."""
-    return "".join(c for c in text if c in "\n\t\u200d" or unicodedata.category(c) not in ("Cc", "Cf"))
+    return "".join(c for c in text if c in "\n\t\u200d" or unicodedata.category(c) not in ("Cc", "Cf", "Cs"))

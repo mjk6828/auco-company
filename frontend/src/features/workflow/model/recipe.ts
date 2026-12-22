@@ -2,7 +2,7 @@ import type { Task } from "@/features/work";
 import type { FieldGuide, NodeState, RunRating, Workflow, WorkflowDraft, WorkflowEdge, WorkflowNode, WorkflowRun } from "../types";
 import { forward, fullEdge } from "./branch";
 import { formatOf } from "./exportResult";
-import { blanksOf } from "./graph";
+import { MAX_BLANK_VALUE, MAX_LONG_VALUE, blanksOf } from "./graph";
 import { publishBody } from "./publish";
 
 /** Limits checked again by the backend (work/domain/workflow.py). */
@@ -101,7 +101,7 @@ export function recipeBody(d: WorkflowDraft): WorkflowDraft {
     body.fields = Object.fromEntries(
       Object.entries(d.fields)
         .filter(([k]) => blanks.includes(k))
-        .map(([k, v]) => [k, { hint: v.hint.trim(), example: v.example.trim() }]),
+        .map(([k, v]) => [k, { hint: v.hint.trim(), example: v.example.trim(), long: v.long === true }]),
     );
   }
   if (d.deliverable !== undefined) body.deliverable = d.nodes.some((n) => n.id === d.deliverable) ? d.deliverable : null;
@@ -114,6 +114,29 @@ export function recipeBody(d: WorkflowDraft): WorkflowDraft {
 /** A blank's guide (empty strings when none). */
 export function guideOf(fields: Record<string, FieldGuide> | undefined, blank: string): FieldGuide {
   return fields?.[blank] ?? { hint: "", example: "" };
+}
+
+/** What a blank takes: a long one more. */
+export function valueLimit(fields: Record<string, FieldGuide> | undefined, blank: string): number {
+  return guideOf(fields, blank).long ? MAX_LONG_VALUE : MAX_BLANK_VALUE;
+}
+
+/** Characters as the server counts them (an emoji is one, not two). */
+export function valueLength(v: string | undefined): number {
+  return Array.from((v ?? "").trim()).length;
+}
+
+/** 📄 the one 긴 칸 turned on for this blank (any other goes off) or off. */
+export function withLong(fields: Record<string, FieldGuide> | undefined, blank: string, on: boolean): Record<string, FieldGuide> {
+  const rest = Object.entries(fields ?? {}).map(([k, v]) => [k, on && v.long ? { ...v, long: false } : v] as const);
+  return { ...Object.fromEntries(rest), [blank]: { ...guideOf(fields, blank), long: on } };
+}
+
+/** A filled-in value on one line, cut short (a 긴 칸 can be pages long). */
+export function shortValue(v: string): string {
+  const line = v.replace(/\s+/g, " ").trim();
+  const chars = Array.from(line);
+  return chars.length > 80 ? `${chars.slice(0, 80).join("")}…` : line;
 }
 
 /** The label of a blank in the ▶ 돌리기 form: its hint, else its name. */

@@ -151,7 +151,7 @@ export function StepList({
                   </span>
                 </div>
                 <textarea
-                  className="input min-h-20 resize-y text-sm"
+                  className="input field-sizing-content max-h-96 min-h-20 resize-y text-sm"
                   aria-label={`${i + 1}번째 단계 지시`}
                   value={n.prompt}
                   maxLength={MAX_PROMPT}

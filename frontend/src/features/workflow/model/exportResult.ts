@@ -103,6 +103,64 @@ function blocksOf(md: string): Block[] {
 
 // ---------- 📝 블로그용 HTML ----------
 
+const BLOG_SECTIONS = ["제목", "본문", "태그", "올리기 전에 볼 것"];
+
+/** "✅ 올리기 전에 볼 것 (3개):" → "올리기 전에 볼 것": the 칸 a heading names, or null. */
+function blogSection(heading: string): string | null {
+  const name = plainInline(heading)
+    .replace(/^\d{1,2}[.)]\s*/, "")
+    .replace(/^[^\p{L}\p{N}]+/u, "")
+    .replace(/\s*[:：]\s*$/, "")
+    .replace(/\s*\([^)\n]{0,30}\)$/, "")
+    .trim();
+  return BLOG_SECTIONS.includes(name) ? name : null;
+}
+
+/** Which lines are inside a ``` or ~~~ block. A block that is never closed is not one: it must not hide the 칸 after it. */
+function codeLines(lines: string[]): boolean[] {
+  const inside = lines.map(() => false);
+  for (let i = 0; i < lines.length; i++) {
+    const mark = /^\s{0,3}(`{3,}|~{3,})/.exec(lines[i])?.[1];
+    if (!mark) continue;
+    const end = lines.findIndex((l, k) => {
+      const t = l.trim();
+      return k > i && t.length >= mark.length && t === mark[0].repeat(t.length);
+    });
+    if (end < 0) continue;
+    inside.fill(true, i, end + 1);
+    i = end;
+  }
+  return inside;
+}
+
+/** What goes into the post: a result with "## 본문" is only its title, body and tags, without the names of those 칸.
+ * The owner's own checklist ("## 올리기 전에 볼 것") and any other "##" part after the tags stay out. A result
+ * without "## 본문" is copied whole. */
+export function blogPost(markdown: string): string {
+  const parts = new Map<string, string[]>();
+  let into: string[] | undefined;
+  let name = "";
+  const lines = linesOf(markdown);
+  const code = codeLines(lines);
+  lines.forEach((line, i) => {
+    const h = code[i] ? null : HEADING.exec(line);
+    const section = h && h[1].length <= 2 ? blogSection(h[2]) : null;
+    if (section && !parts.has(section)) {
+      name = section;
+      into = [];
+      parts.set(section, into);
+    } else if (h && h[1].length <= 2 && name !== "본문") into = undefined;
+    else into?.push(line);
+  });
+  const of = (n: string) => (parts.get(n) ?? []).join("\n").trim();
+  let body = of("본문");
+  if (!body) return markdown;
+  const bare = (l: string) => plainInline(l.replace(/^\s*#+\s*/, "")).trim();
+  const title = bare(of("제목").split("\n", 1)[0]);
+  if (title && bare(body.split("\n", 1)[0]) === title) body = body.split("\n").slice(1).join("\n").trim();
+  return [title && `# ${title}`, body, of("태그")].filter(Boolean).join("\n\n");
+}
+
 /** Every character that means something in HTML (text or an attribute value) becomes an entity. */
 export function escapeHtml(s: string): string {
   return s

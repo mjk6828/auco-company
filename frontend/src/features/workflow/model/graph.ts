@@ -9,6 +9,8 @@ export const MAX_PROMPT = 4000;
 export const MAX_TITLE = 40;
 export const MAX_BLANKS = 5;
 export const MAX_BLANK_VALUE = 1000;
+/** 📄 긴 칸: a pasted text (a briefing, notes), given to the employee as a separate data block. */
+export const MAX_LONG_VALUE = 8000;
 export const MAX_POSITION = 4000;
 
 /** Same as the backend's `\{([\w ]{1,20})\}`. */

@@ -1,18 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Task } from "@/features/work";
 import type { WorkflowDraft, WorkflowRun } from "../types";
-import {
-  deliverableText,
-  fieldLabel,
-  lastRunOf,
-  latestTask,
-  nextRating,
-  nodeOrder,
-  ratingEmoji,
-  recipeBody,
-  runDeliverable,
-  stepRows,
-} from "./recipe";
+import { deliverableText, fieldLabel, lastRunOf, latestTask, nextRating, nodeOrder, ratingEmoji, recipeBody, runDeliverable, stepRows, shortValue, valueLength, valueLimit, withLong } from "./recipe";
 
 const node = (id: string, who: number | null, prompt = id) => ({ id, employee_id: who, prompt, confirm: false, x: 0, y: 0 });
 
@@ -141,7 +130,7 @@ describe("recipeBody", () => {
     const body = recipeBody(draft);
     expect(body.title).toBe("영상 기획");
     expect(body.about).toBe("한 줄");
-    expect(body.fields).toEqual({ 주제: { hint: "어떤 영상?", example: "캠핑" } });
+    expect(body.fields).toEqual({ 주제: { hint: "어떤 영상?", example: "캠핑", long: false } });
     expect(body.deliverable).toBeNull();
     expect(recipeBody({ ...draft, deliverable: "n1" }).deliverable).toBe("n1");
   });
@@ -202,5 +191,23 @@ describe("ratings and labels", () => {
     const runs = [run({ id: 3, workflow_id: 7 }), run({ id: 2, workflow_id: 8 }), run({ id: 1, workflow_id: 7 })];
     expect(lastRunOf(runs, { id: 7 })?.id).toBe(3);
     expect(lastRunOf(runs, { id: 9 })).toBeNull();
+  });
+});
+
+describe("📄 긴 칸", () => {
+  const fields = { 브리핑: { hint: "붙여넣기", example: "", long: true }, 날짜: { hint: "", example: "" } };
+  it("takes a longer text than other blanks", () => {
+    expect([valueLimit(fields, "브리핑"), valueLimit(fields, "날짜"), valueLimit(undefined, "x")]).toEqual([8000, 1000, 1000]);
+  });
+  it("is one per recipe: turning one on turns the other off", () => {
+    const next = withLong(fields, "날짜", true);
+    expect([next.브리핑.long, next.날짜.long]).toEqual([false, true]);
+    expect(withLong(fields, "브리핑", false).브리핑).toEqual({ hint: "붙여넣기", example: "", long: false });
+  });
+  it("is saved with the guide, and shown short in a run", () => {
+    const body = recipeBody({ title: "t", nodes: [node("n1", 1, "{브리핑}")], edges: [], fields });
+    expect(body.fields?.브리핑.long).toBe(true);
+    expect(valueLength(" 가😀 ")).toBe(2);
+    expect(shortValue(`가\n${"나".repeat(200)}`)).toBe(`가 ${"나".repeat(78)}…`);
   });
 });
