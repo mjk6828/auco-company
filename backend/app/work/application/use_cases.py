@@ -55,6 +55,7 @@ from ..domain.ports import (
 )
 from ..domain.routine import ensure_routine_can_start, why_not_join_morning
 from ..domain.task import LogEntry, LogKind, Task, TaskKind, TaskStatus
+from ..domain.usage import UsageKind, UsageTag
 from ..domain.workflow import STEP_GONE
 
 log = logging.getLogger(__name__)
@@ -269,9 +270,10 @@ class RunTask:
         tokens: RunTokens,
         skills: Optional[SkillShelf] = None,
         runs: Optional[RunRepository] = None,
+        record_usage: Optional[Callable[[UsageTag, AgentOutcome], None]] = None,
     ) -> None:
         self.repo, self.members, self.workplaces, self.runner, self.bus = repo, members, workplaces, runner, bus
-        self.tokens, self.skills, self.runs = tokens, skills, runs
+        self.tokens, self.skills, self.runs, self.record_usage = tokens, skills, runs, record_usage
 
     async def __call__(self, task_id: int, fresh_session: bool = False) -> None:
         task = self.repo.get(task_id)
@@ -392,7 +394,23 @@ class RunTask:
                 persist_session=task.kind.keeps_session,
                 skills=kit.mounts,
             )
-        return await self.runner.run(request, on_output, on_session)
+        outcome = await self.runner.run(request, on_output, on_session)
+        if self.record_usage is not None:  # 💰 every attempt, however it ended
+            self.record_usage(self._usage_tag(task), outcome)
+        return outcome
+
+    def _usage_tag(self, task: Task) -> UsageTag:
+        run = self.runs.get(task.run_id) if self.runs is not None and task.run_id is not None else None
+        return UsageTag(
+            kind=UsageKind.of_task(task.kind),
+            office_id=task.office_id,
+            employee_id=task.employee_id,
+            task_id=task.id,
+            run_id=task.run_id,
+            workflow_id=run.workflow_id if run is not None else None,
+            issue_id=task.issue_id,
+            division_issue_id=task.division_issue_id,
+        )
 
     @staticmethod
     def _system(task: Task, member: Member, place: Workplace, kit: SkillKit) -> str:

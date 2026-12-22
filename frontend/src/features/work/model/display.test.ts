@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TaskEvent } from "../types";
-import { EVENT_ICON, TASK_STATUS, bubbleFromEvent, clockTime } from "./display";
+import { EVENT_ICON, TASK_STATUS, bubbleFromEvent, clockTime, costLabel } from "./display";
 
 const ev = (kind: TaskEvent["kind"], summary = "요약"): TaskEvent => ({ id: 1, task_id: 1, kind, summary, created_at: "" });
 
@@ -29,5 +29,16 @@ describe("clockTime", () => {
   it("reads server times as UTC with or without the Z suffix (tests run in Asia/Seoul, UTC+9)", () => {
     expect(clockTime("2026-12-18T03:04:00")).toBe("오후 12:04");
     expect(clockTime("2026-12-18T03:04:00Z")).toBe("오후 12:04");
+  });
+});
+
+describe("costLabel", () => {
+  it("says an estimate like the usage window", () => {
+    expect(costLabel(null)).toBe("");
+    expect(costLabel(Number.NaN)).toBe("");
+    expect(costLabel(0)).toBe("💰 $0");
+    expect(costLabel(0.0004)).toBe("💰 약 $0.001 미만");
+    expect(costLabel(0.0123)).toBe("💰 약 $0.01");
+    expect(costLabel(0.004)).toBe("💰 약 $0.004");
   });
 });

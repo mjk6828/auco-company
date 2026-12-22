@@ -1,5 +1,6 @@
 "use client";
 
+import { pair, runParts, useRunUsage } from "@/features/usage";
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { Avatar, type Employee } from "@/features/staff";
@@ -101,6 +102,7 @@ export function RunView({
             ⏰ 예약 실행
           </span>
         )}
+        <RunUsageBadge runId={run.id} status={run.status} />
         {run.workflow_id !== null && onOpenWorkflow && (
           <button type="button" className="text-sm text-ink-soft underline" onClick={() => onOpenWorkflow(run.workflow_id!)}>
             고급: 순서 고치기
@@ -529,5 +531,19 @@ function FinalReport({
         {report.result || (report.status === "failed" ? "보고를 쓰지 못했어요." : "보고 내용이 비어 있어요.")}
       </pre>
     </details>
+  );
+}
+
+/** 💰 what this run used so far: its steps, 🔀 path picks and the final report. */
+function RunUsageBadge({ runId, status }: { runId: number; status: string }) {
+  const usage = useRunUsage(runId, status);
+  if (!usage || usage.totals.count === 0) return null;
+  return (
+    <span
+      className="rounded-full bg-[#fff6e8] px-2.5 py-0.5 text-sm"
+      title={`${runParts(usage.by_kind)} · API 요금 기준 어림값(구독은 따로 청구되지 않아요)`}
+    >
+      💰 이번 실행 {pair(usage.totals)}
+    </span>
   );
 }

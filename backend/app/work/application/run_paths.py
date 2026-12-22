@@ -9,22 +9,20 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
 from typing import Optional
 
 from ...shared.domain import Conflict, Invalid
 from ...shared.events import EventBus
 from ..domain import path_choice
 from ..domain.events import RunChanged
-from ..domain.ports import MemberDirectory, RunRepository, TaskQueue, TaskRepository
+from ..domain.ports import Ask, MemberDirectory, RunRepository, TaskQueue, TaskRepository
+from ..domain.usage import UsageKind, UsageTag
 from ..domain.workflow import Edge
 from ..domain.workflow_run import NodeState, WorkflowRun
 from .workflows import CHANGED, RunView, _load_run, _Runs, run_view
 
 log = logging.getLogger(__name__)
 
-# AskOnce: (system, prompt, json schema) → the answer's JSON text; talk-only, no tools, an empty temporary folder
-Ask = Callable[[str, str, str], Awaitable[str]]
 
 MAX_ASKING = 2  # 🔀 path picks asked at once
 SAVE_TRIES = 5  # another node may move the run meanwhile: read it again and apply the pick again
@@ -98,7 +96,8 @@ class ChoosePaths(_Runs):
             async with self._asking:
                 if not self._current(self.runs.get(run_id) or run, key):  # the owner picked while it waited
                     return
-                raw = await self.ask(path_choice.SYSTEM, text, path_choice.schema(len(lines)))
+                tag = UsageTag(UsageKind.PATH, office_id=run.office_id, run_id=run.id, workflow_id=run.workflow_id)
+                raw = await self.ask(path_choice.SYSTEM, text, path_choice.schema(len(lines)), tag=tag)
             number, reason = path_choice.read(raw, len(lines))
             picked = (paths[number - 1].source, paths[number - 1].target) if number else None
         except Exception as e:  # a timeout, no claude, a bad answer: the owner picks

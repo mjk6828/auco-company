@@ -62,3 +62,13 @@ export function kindTag(kind: TaskKind): { label: string; title: string } | null
       return null;
   }
 }
+
+/** 💰 a task's cost as claude estimated it (API prices, not a bill): "💰 약 $0.012". Same rounding as the usage window. */
+export function costLabel(usd: number | null): string {
+  if (usd === null || !Number.isFinite(usd) || usd < 0) return "";
+  if (usd === 0) return "💰 $0";
+  if (usd < 0.001) return "💰 약 $0.001 미만";
+  if (usd < 0.01) return `💰 약 $${usd.toFixed(3)}`;
+  if (usd < 100) return `💰 약 $${usd.toFixed(2)}`;
+  return `💰 약 $${Math.round(usd).toLocaleString("en-US")}`;
+}

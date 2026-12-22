@@ -31,9 +31,10 @@ TABLES = {
     "workflow_run",
     "workflow_schedule",
     "publication",
+    "usage",
     "alembic_version",
 }
-HEAD = "0020"
+HEAD = "0021"
 
 
 def head(db: Database) -> str:
@@ -589,3 +590,33 @@ def test_0020_gives_earlier_recipe_requests_their_run_and_step(tmp_path: Path):
     with db.engine.connect() as c:
         rows = c.execute(text("select run_id, node_id, step_name from approval order by task_id")).all()
     assert [tuple(r) for r in rows] == [(7, "n2", ""), (None, None, "")]
+
+
+def test_0021_turns_earlier_task_costs_into_usage_records_and_downgrade_drops_them(tmp_path: Path):
+    db = Database(tmp_path)
+    alembic(db, command.upgrade, "0020")
+    with db.engine.begin() as c:
+        for task_id, kind, cost, finished in (
+            (1, "workflow", 0.02, "2026-03-01 10:00:00"),
+            (2, "meeting_opinion", 0.001, None),  # never finished: counted at its creation
+            (3, "order", None, "2026-03-01"),  # no cost known: nothing to count
+            (4, "order", -5.0, "2026-03-01"),  # a broken number is not copied
+        ):
+            c.execute(
+                text(
+                    "insert into task (id, office_id, employee_id, prompt, status, created_at, finished_at, kind,"
+                    " run_id, cost_usd) values (:i, 1, 2, '일', 'done', '2026-01-01 09:00:00', :f, :k, :r, :c)"
+                ),
+                {"i": task_id, "k": kind, "c": cost, "f": finished, "r": 7 if kind == "workflow" else None},
+            )
+    alembic(db, command.upgrade, "head")
+    with db.engine.connect() as c:
+        rows = c.execute(
+            text("select task_id, kind, office_id, employee_id, run_id, cost_usd, exact, input_tokens, at from usage")
+        ).all()
+    assert [tuple(r) for r in rows] == [
+        (1, "recipe", 1, 2, 7, 0.02, 1, None, "2026-03-01 10:00:00"),
+        (2, "meeting", 1, 2, None, 0.001, 1, None, "2026-01-01 09:00:00"),
+    ]
+    alembic(db, command.downgrade, "0020")
+    assert "usage" not in inspect(db.engine).get_table_names()

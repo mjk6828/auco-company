@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { workApi } from "../api";
 import { useTaskEvents } from "../hooks/useTaskEvents";
-import { EVENT_ICON, TASK_STATUS, clockTime, kindTag } from "../model/display";
+import { EVENT_ICON, TASK_STATUS, clockTime, costLabel, kindTag } from "../model/display";
 import type { Task, TaskEvent } from "../types";
 
 /** One entry of an employee's work log: prompt, live event list, result, cancel. */
@@ -51,7 +51,7 @@ export function TaskCard({ task, open, onToggle, liveEvents }: { task: Task; ope
             </details>
           )}
           <div className="mt-2 flex items-center justify-between text-[11px] text-ink-soft">
-            <span>{task.cost_usd != null ? `💰 $${task.cost_usd.toFixed(4)}` : ""}</span>
+            <span title="API 요금 기준 어림값이에요">{costLabel(task.cost_usd)}</span>
             {active && (
               <button className="btn btn-danger !px-2 !py-0.5 !text-xs" onClick={() => workApi.cancel(task.id).catch(() => {})}>
                 업무 취소

@@ -1,5 +1,6 @@
 "use client";
 
+import { UsageChip } from "@/features/usage";
 import Link from "next/link";
 import { useState } from "react";
 import { DivisionBoard } from "@/features/divisions";
@@ -116,6 +117,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
           >
             🎬 연출 줄이기
           </button>
+          <UsageChip officeId={office.id} days={1} />
           <NotifyButton />
         </div>
         <button

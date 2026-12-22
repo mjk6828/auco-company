@@ -1,5 +1,6 @@
 "use client";
 
+import { useRecipeUsage } from "@/features/usage";
 import Link from "next/link";
 import { useState } from "react";
 import { Avatar, type Employee } from "@/features/staff";
@@ -43,6 +44,7 @@ export function WorkflowBoard({
   onClose: () => void;
 }) {
   const { schedules, error: scheduleError } = useSchedules(officeId);
+  const recipeUsage = useRecipeUsage(officeId); // 💰 each card's mean
   const [started, setStarted] = useState<WorkflowRun | null>(null);
   const asking = runs.filter(needsOwner).slice(0, MAX_ASKING);
   const flowing = runs.filter(isRunning);
@@ -95,6 +97,7 @@ export function WorkflowBoard({
             employees={employees}
             last={lastRunOf(runs, w)}
             schedules={schedulesOf(schedules, w.id)}
+            usage={recipeUsage.get(w.id)}
             edit={`${screen}?w=${w.id}`}
             schedule={`${screen}?w=${w.id}&schedule=1`}
             openRun={(id) => `${screen}?run=${id}`}

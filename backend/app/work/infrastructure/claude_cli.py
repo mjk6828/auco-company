@@ -11,12 +11,14 @@ import re
 import secrets
 import shutil
 import tempfile
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any, Optional
 
 from ..domain.briefing import SKILL_PLUGIN
 from ..domain.ports import AgentEnd, AgentInfo, AgentOutcome, AgentOutput, AgentRequest, SkillMount
 from ..domain.task import LogKind
+from ..domain.usage import PartialUsage, from_result, money, read_limits
 
 log = logging.getLogger(__name__)
 
@@ -280,6 +282,7 @@ class ClaudeCliRunner:
 
             final: Optional[dict[str, Any]] = None
             spoke = False
+            partial, limits, started = PartialUsage(), None, time.monotonic()  # 💰
             skill_slugs = frozenset(m.slug for m in request.skills)
             async for raw in proc.stdout:
                 try:
@@ -298,6 +301,10 @@ class ClaudeCliRunner:
                         )
                 elif msg.get("type") == "result":
                     final = msg
+                elif msg.get("type") == "rate_limit_event":
+                    limits = read_limits(msg) or limits
+                if msg.get("type") == "assistant":
+                    partial.add(msg)
                 spoke = spoke or msg.get("type") == "assistant"
                 for out in _outputs(msg, skill_slugs):
                     await on_output(out)
@@ -313,16 +320,21 @@ class ClaudeCliRunner:
                 stderr_reader.cancel()
 
         if final is None:
+            # 💰 stopped before its result line: what its messages had reported so far
+            used = partial.numbers(int((time.monotonic() - started) * 1000))
             if proc.returncode in (-15, 143):
-                return AgentOutcome(AgentEnd.CANCELLED)
+                return AgentOutcome(AgentEnd.CANCELLED, usage=used, limits=limits)
             if (
                 request.resume_session
                 and not spoke
                 and ("No conversation found" in stderr or "session" in stderr.lower())
             ):
-                return AgentOutcome(AgentEnd.RESUME_FAILED, error=stderr)
+                return AgentOutcome(AgentEnd.RESUME_FAILED, error=stderr, usage=used, limits=limits)
             return AgentOutcome(
-                AgentEnd.CRASHED, error=stderr.strip() or f"claude가 코드 {proc.returncode}로 종료됐어요."
+                AgentEnd.CRASHED,
+                error=stderr.strip() or f"claude가 코드 {proc.returncode}로 종료됐어요.",
+                usage=used,
+                limits=limits,
             )
 
         failed = bool(final.get("is_error")) or final.get("subtype", "success") != "success"
@@ -333,6 +345,8 @@ class ClaudeCliRunner:
         return AgentOutcome(
             AgentEnd.FAILED if failed else AgentEnd.DONE,
             result=result or "",
-            cost_usd=final.get("total_cost_usd"),
+            cost_usd=money(final.get("total_cost_usd")),
             session_id=final.get("session_id"),
+            usage=from_result(final, partial.model or request.model),
+            limits=limits,
         )

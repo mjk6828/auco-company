@@ -1,5 +1,6 @@
 "use client";
 
+import { useRecipeUsage } from "@/features/usage";
 import { useSearchParams } from "next/navigation";
 import { useRef, useState } from "react";
 import type { Employee } from "@/features/staff";
@@ -55,6 +56,7 @@ export function WorkflowStudio({
   approvals?: Approval[];
 }) {
   const { workflows, loaded, error, saved, removed } = useWorkflows(officeId);
+  const recipeUsage = useRecipeUsage(officeId); // 💰 each card's mean
   const params = useSearchParams();
   const [view, setView] = useState<View>(() => viewFrom(params));
   const sched = useSchedules(officeId);
@@ -217,6 +219,7 @@ export function WorkflowStudio({
                 employees={employees}
                 last={lastRunOf(runs, w)}
                 schedules={schedulesOf(sched.schedules, w.id)}
+                usage={recipeUsage.get(w.id)}
                 edit={() => go({ kind: "workflow", id: w.id })}
                 schedule={() => go({ kind: "workflow", id: w.id, schedules: true })}
                 openRun={(id) => () => go({ kind: "run", id })}

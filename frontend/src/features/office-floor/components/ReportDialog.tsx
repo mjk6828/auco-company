@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Avatar, type Employee } from "@/features/staff";
-import { type Task, ownerTodos, reportSource, reportTime, reportTitle, useReports } from "@/features/work";
+import { type Task, costLabel, ownerTodos, reportSource, reportTime, reportTitle, useReports } from "@/features/work";
 import { Modal } from "@/shared/ui";
 
 /**
@@ -106,7 +106,7 @@ function Reader({
       <div className="flex items-center gap-2 text-sm text-ink-soft">
         {who ? <Avatar {...who} size={28} /> : <span className="text-xl">👤</span>}
         <span>✍️ {who?.name ?? "나간 직원"}</span>
-        {t.cost_usd != null && <span className="ml-auto text-xs">💰 ${t.cost_usd.toFixed(4)}</span>}
+        {t.cost_usd != null && <span className="ml-auto text-xs">{costLabel(t.cost_usd)}</span>}
       </div>
       <pre className="mt-3 whitespace-pre-wrap break-words rounded-2xl bg-cream p-5 font-sans text-[15px] leading-7">
         {t.result

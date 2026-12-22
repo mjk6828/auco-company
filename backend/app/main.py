@@ -56,16 +56,19 @@ from .work.application import issues as issue_cases
 from .work.application import publish as publish_cases
 from .work.application import run_paths
 from .work.application import schedules as schedule_cases
+from .work.application import usage as usage_cases
 from .work.application import use_cases as work
 from .work.application import workflows as workflow_cases
 from .work.application.ask_once import AskOnce
 from .work.application.step_grants import CheckReadiness
+from .work.application.usage import RecordUsage
 from .work.application.workflow_draft import DRAFT_TIMEOUT_S as WORKFLOW_DRAFT_TIMEOUT_S
 from .work.application.workflow_draft import DraftWorkflow
 from .work.domain import path_choice
 from .work.domain.events import AgentSessionSeen, IssueChanged, RunChanged, TaskChanged, TaskFinished, TaskStarted
 from .work.domain.ports import AgentRunner, IssueTracker, PullRequests
 from .work.domain.task import TaskStatus
+from .work.domain.usage import UsageKind
 from .work.infrastructure.approvals import AsyncioApprovalWaiter, SqlApprovalRepository
 from .work.infrastructure.claude_cli import ClaudeCliRunner
 from .work.infrastructure.directories import (
@@ -85,6 +88,7 @@ from .work.infrastructure.repository import SqlTaskRepository
 from .work.infrastructure.scheduler import Ticker
 from .work.infrastructure.skill_shelf import SkillShelfAdapter
 from .work.infrastructure.tokens import InMemoryRunTokens
+from .work.infrastructure.usage import FileUsageAlert, SqlUsageLog
 from .work.infrastructure.workflows import SqlRunRepository, SqlScheduleRepository, SqlWorkflowRepository
 from .work.interface.divisions import DivisionRoutes
 from .work.interface.divisions import build_router as divisions_router
@@ -95,6 +99,7 @@ from .work.interface.mcp import build_mcp
 from .work.interface.publish import build_router as publish_router
 from .work.interface.router import build_router as work_router
 from .work.interface.schedules import build_router as schedules_router
+from .work.interface.usage import build_router as usage_router
 from .work.interface.workflows import build_router as workflows_router
 
 
@@ -116,6 +121,8 @@ def create_app(
         if runner is not None
         else ClaudeCliRunner(settings.claude_bin, settings.mcp_url, settings.approval_wait_s)
     )
+    usage_log = SqlUsageLog(db)  # 💰 one record per claude process
+    record_usage = RecordUsage(usage_log)
 
     # ---------- skill ----------
     skill_repo, skill_store = SqlSkillRepository(db), FileSkillStore(settings.data_dir / "skills")
@@ -154,7 +161,8 @@ def create_app(
     update_role = staff_roles.UpdateRole(role_repo, skill_library, bus)
     delete_role = staff_roles.DeleteRole(role_repo, bus)
     detach_skill_from_roles = staff_roles.DetachSkillFromRoles(role_repo, bus)
-    draft_role = staff_roles.DraftRole(ClaudeRoleWriter(AskOnce(runner, settings.draft_model)), skill_library)
+    role_ask = AskOnce(runner, settings.draft_model, record_usage=record_usage)
+    draft_role = staff_roles.DraftRole(ClaudeRoleWriter(role_ask), skill_library)
     fire = staff.FireEmployee(employee_repo, bus)
     allow_tool = staff.AllowTool(employee_repo, bus)
     appoint_lead = staff.AppointLead(employee_repo, bus)
@@ -181,7 +189,9 @@ def create_app(
     members, workplaces = MemberDirectoryAdapter(get_employee, list_employees), WorkplaceDirectoryAdapter(get_office)
     tokens = InMemoryRunTokens()
     workflow_repo, run_repo, schedule_repo = SqlWorkflowRepository(db), SqlRunRepository(db), SqlScheduleRepository(db)
-    run_task = work.RunTask(task_repo, members, workplaces, runner, bus, tokens, skill_shelf, run_repo)
+    run_task = work.RunTask(
+        task_repo, members, workplaces, runner, bus, tokens, skill_shelf, run_repo, record_usage=record_usage
+    )
     queue = AsyncioTaskQueue(run_task)
     assign = work.AssignTask(task_repo, members, queue, bus)
     assign_routine = work.AssignRoutine(task_repo, members, queue, bus)
@@ -263,7 +273,7 @@ def create_app(
     # its own AskOnce and lock: a role draft and a workflow draft may run at once (two talk-only claude runs at most)
     # 💬 고치기 sends the whole recipe: a bit more time than a role draft
     draft_workflow = DraftWorkflow(
-        AskOnce(runner, settings.draft_model, timeout_s=WORKFLOW_DRAFT_TIMEOUT_S),
+        AskOnce(runner, settings.draft_model, timeout_s=WORKFLOW_DRAFT_TIMEOUT_S, record_usage=record_usage),
         members,
         workplaces,
         run_repo,
@@ -284,10 +294,25 @@ def create_app(
     pick_path = run_paths.PickPath(*run_deps)
     # 🔀 its own AskOnce: a talk-only pick among the paths the owner drew (no tools), in the background
     choose_paths = run_paths.ChoosePaths(
-        *run_deps, AskOnce(runner, settings.draft_model, timeout_s=path_choice.CHOOSE_TIMEOUT_S)
+        *run_deps,
+        AskOnce(
+            runner,
+            settings.draft_model,
+            timeout_s=path_choice.CHOOSE_TIMEOUT_S,
+            kind=UsageKind.PATH,
+            record_usage=record_usage,
+        ),
     )
     list_runs, get_run = workflow_cases.ListRuns(run_repo), workflow_cases.GetRun(run_repo, task_repo)
     check_readiness = CheckReadiness(workflow_repo, run_repo, approval_repo, members)  # 🧪 무인 준비
+    # ---------- 💰 사용량 ----------
+    usage_alert = FileUsageAlert(settings.data_dir)
+    summarize_usage = usage_cases.SummarizeUsage(
+        usage_log, members, workplaces, workflow_repo, task_repo, usage_alert, record_usage
+    )
+    run_usage = usage_cases.GetRunUsage(usage_log)
+    recipe_usage = usage_cases.ListRecipeUsage(usage_log, workflow_repo, run_repo)
+    set_usage_alert = usage_cases.SetUsageAlert(usage_alert)
     clear_office_workflows = workflow_cases.ClearOfficeWorkflows(workflow_repo, run_repo, task_repo, schedule_repo)
     # ---------- 📤 발행 ----------
     publication_repo = SqlPublicationRepository(db)
@@ -324,6 +349,7 @@ def create_app(
         clear_office_issues(ev.office_id)  # first: cancellations while the staff leaves must not move issues on
         clear_office_workflows(ev.office_id)  # (nor workflow runs)
         publication_repo.delete_by_office(ev.office_id)
+        usage_log.delete_by_office(ev.office_id)  # 💰
         await dismiss_office_staff(ev.office_id)
         await advance_division.offices_changed()  # 🏢 a team issue of a running division issue may be gone
 
@@ -432,7 +458,7 @@ def create_app(
             kit_cases.ListKits(kit_catalog, kit_offices, kit_staff, kit_root),
             kit_cases.InstallKit(kit_catalog, kit_offices, kit_staff, RecipesAdapter(create_workflow), kit_root),
             kit_cases.DraftKit(
-                AskOnce(runner, settings.draft_model, timeout_s=kit_cases.DRAFT_TIMEOUT_S),
+                AskOnce(runner, settings.draft_model, timeout_s=kit_cases.DRAFT_TIMEOUT_S, record_usage=record_usage),
                 kit_catalog,
                 kit_offices,
                 kit_staff,
@@ -493,6 +519,7 @@ def create_app(
         )
     )
     app.include_router(schedules_router(create_schedule, update_schedule, delete_schedule, list_schedules))
+    app.include_router(usage_router(summarize_usage, run_usage, recipe_usage, set_usage_alert))
     app.include_router(publish_router(preview_publish, publish_run, list_publications, turn_auto))
     app.include_router(live_router(hub))
     app.router.add_route(MCP_PATH, mcp_app, methods=["GET", "POST", "DELETE"], include_in_schema=False)

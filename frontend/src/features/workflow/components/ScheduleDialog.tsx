@@ -1,5 +1,6 @@
 "use client";
 
+import { money, tokens, useRecipeUsage, weekEstimate } from "@/features/usage";
 import { useRef, useState } from "react";
 import { Modal } from "@/shared/ui";
 import { workflowApi } from "../api";
@@ -56,6 +57,7 @@ export function ScheduleDialog({
           끝났으면 그 시각은 건너뛰어요.
         </p>
         <ReadinessBox workflow={workflow} unsaved={unsaved} onSaved={onWorkflowSaved} />
+        <WeekEstimate workflow={workflow} schedules={schedules} />
         {unsaved && (
           <p className="rounded-2xl bg-[#ffecec] px-3 py-2 text-xs text-[#c24a4a]">
             캔버스에 저장하지 않은 바뀐 곳이 있어요. 예약은 저장된 그림으로 실행돼요.
@@ -303,5 +305,17 @@ function ScheduleForm({
         </button>
       </div>
     </form>
+  );
+}
+
+/** 💰 "이대로면 한 주 약 $0.42": the recipe's recent mean × how often its turned-on schedules start it. */
+function WeekEstimate({ workflow, schedules }: { workflow: Workflow; schedules: Schedule[] }) {
+  const usage = useRecipeUsage(workflow.office_id).get(workflow.id);
+  const week = usage ? weekEstimate(usage.avg_cost_usd, schedules) : null;
+  if (!usage || week === null) return null;
+  return (
+    <p className="rounded-2xl bg-[#fff6e8] px-3 py-2 text-xs" title="API 요금 기준 어림값이에요. 구독은 따로 청구되지 않고, 구독의 사용 한도에 들어가요.">
+      💰 이대로면 한 주 {money(week)} (한 번에 {money(usage.avg_cost_usd)} · 토큰 {tokens(usage.avg_tokens)}, 최근 {usage.runs}번 평균)
+    </p>
   );
 }
