@@ -63,7 +63,7 @@ from .work.application.ask_once import AskOnce
 from .work.application.step_grants import CheckReadiness
 from .work.application.usage import RecordUsage
 from .work.application.workflow_draft import DRAFT_TIMEOUT_S as WORKFLOW_DRAFT_TIMEOUT_S
-from .work.application.workflow_draft import DraftWorkflow
+from .work.application.workflow_draft import QUESTIONS_TIMEOUT_S, DraftWorkflow
 from .work.domain import path_choice
 from .work.domain.events import AgentSessionSeen, IssueChanged, RunChanged, TaskChanged, TaskFinished, TaskStarted
 from .work.domain.ports import AgentRunner, IssueTracker, PullRequests
@@ -278,6 +278,7 @@ def create_app(
         workplaces,
         run_repo,
         task_repo,
+        AskOnce(runner, settings.draft_model, timeout_s=QUESTIONS_TIMEOUT_S, record_usage=record_usage),
     )
     update_workflow = workflow_cases.UpdateWorkflow(workflow_repo, members, bus)
     delete_workflow = workflow_cases.DeleteWorkflow(workflow_repo, run_repo, schedule_repo, bus)

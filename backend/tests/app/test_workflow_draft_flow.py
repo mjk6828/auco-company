@@ -245,3 +245,64 @@ def test_revise_with_a_finished_run_puts_its_results_in_data_blocks(api: Api, ru
     other = save(api, office, {**body, "title": "다른 글"})
     for bad in ({"workflow_id": other["id"]}, {"workflow_id": None}, {"run_id": 99999}):
         assert "끝난 실행만" in api.call("POST", url, 400, json={**ask, **bad})["detail"]
+
+
+# ---------- 🙋 먼저 물어보고 짜기 ----------
+
+QUESTIONS = {
+    "questions": [
+        {
+            "kind": "source",
+            "ask": "브리핑은 어디서 오나요?",
+            "why": "넣을 칸을 만들어요",
+            "options": [{"value": "paste", "label": "붙여넣어요"}, {"value": "web", "label": "찾아요"}],
+            "suggested": 0,
+        }
+    ]
+}
+
+
+def test_questions_then_a_draft_from_the_answers(api: Api, runner: FakeRunner):
+    office, people = setup(api, 2)
+    url = f"/api/offices/{office['id']}/workflows/draft"
+    drawing(runner, json.dumps(QUESTIONS, ensure_ascii=False))
+    got = api.call("POST", f"{url}/questions", json={"goal": "브리핑으로 글 쓰기"})
+    assert got == {**QUESTIONS, "fallback": False}
+    req = runner.requests[-1]
+    assert req.talk_only and not req.allowed_tools and "<goal>\n브리핑으로 글 쓰기\n</goal>" in req.prompt
+    assert office["workdir"] not in req.prompt
+
+    raw = json.loads(good(people))
+    raw |= {"because": [{"kind": "source", "step": "w", "text": "붙여넣은 글을 읽어요"}], "material_blank": "주제"}
+    drawing(runner, json.dumps(raw, ensure_ascii=False))
+    answers = [{"kind": "source", "value": "paste", "ask": "브리핑은 어디서 오나요?", "text": "붙여넣어요"}]
+    d = api.call("POST", url, json={"goal": "브리핑으로 글 쓰기", "answers": answers, "long_material": True})
+    assert d["because"] == [{"kind": "source", "node_id": "n1", "text": "붙여넣은 글을 읽어요"}]
+    assert d["fields"]["주제"]["long"] is True
+    assert '<answer kind="source">' in runner.requests[-1].prompt
+    assert "material_blank" in (runner.requests[-1].json_schema or "")
+
+    # without answers nothing changes
+    d = api.call("POST", url, json={"goal": "브리핑으로 글 쓰기"})
+    assert d["because"] == [] and not any(f["long"] for f in d["fields"].values())
+    assert "material_blank" not in (runner.requests[-1].json_schema or "")
+
+
+def test_questions_that_fail_become_the_apps_own(api: Api, runner: FakeRunner):
+    office, _ = setup(api, 1)
+    drawing(runner, "not json")
+    got = api.call("POST", f"/api/offices/{office['id']}/workflows/draft/questions", json={"goal": "글"})
+    assert got["fallback"] is True and [q["kind"] for q in got["questions"]] == ["source", "risk", "use"]
+
+
+def test_question_and_answer_input_rules(api: Api, runner: FakeRunner):
+    empty = api.office("빈 팀")
+    api.call("POST", f"/api/offices/{empty['id']}/workflows/draft/questions", 400, json={"goal": "글"})
+    office, _ = setup(api, 1)
+    url = f"/api/offices/{office['id']}/workflows/draft"
+    api.call("POST", f"{url}/questions", 400, json={"goal": " "})
+    api.call("POST", "/api/offices/999/workflows/draft/questions", 404, json={"goal": "글"})
+    a = {"kind": "source", "value": "paste", "ask": "?", "text": "붙여넣기"}
+    for bad in ([{**a, "kind": "x"}], [{**a, "value": "facts"}], [{**a, "text": " "}], [a, a]):
+        api.call("POST", url, 400, json={"goal": "글", "answers": bad})
+    assert runner.requests == []

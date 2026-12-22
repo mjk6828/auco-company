@@ -4,7 +4,9 @@ asked), and checking what came back (agent output: never trusted).
 The answer only goes into the editor, unsaved; nothing is saved until the owner presses 저장, which checks it again
 (`CreateWorkflow` / `UpdateWorkflow`). Only the office's own employees can be in it. Publishing (where to, which
 stage) is never part of it: that stays what the owner set.
-Docs: docs/specs/2026-12-19-workflow-draft.md, docs/specs/2026-12-20-talk-recipe.md
+🙋 A new draft may come with the owner's answers to a few questions (`recipe_questions`); 💬 never does.
+Docs: docs/specs/2026-12-19-workflow-draft.md, docs/specs/2026-12-20-talk-recipe.md,
+docs/specs/2026-12-23-ask-first.md
 Pure Python.
 """
 
@@ -18,8 +20,10 @@ from typing import Any
 
 from ...shared.domain import Invalid, Unavailable
 from ...shared.prompt_blocks import block, data, visible_text
+from ...shared.recipe_tips import notes
 from .meeting_brief import clip_result
 from .ports import Member
+from .recipe_questions import KINDS, Answer, answer_blocks
 from .workflow import (
     MAX_ABOUT,
     MAX_BLANK_NAME,
@@ -47,6 +51,7 @@ MAX_ASK = 300  # 💬 what to change, one line
 MAX_CHANGES = 5  # 💬 lines of "what I changed"
 MAX_CHANGE = 100
 MAX_ADVICE = 300
+MAX_BECAUSE = 100  # 🙋 one line of what an answer changed
 MAX_PERSONA_SHOWN = 200
 MAX_MEMBERS_SHOWN = 30
 SUGGESTED_NODES = 6
@@ -65,7 +70,8 @@ SYSTEM = (
     "Write a recipe with the employees in the <employee> blocks:\n"
     f"- 1 to {SUGGESTED_NODES} nodes. Each node: a key, the employee_id of one listed employee (the one whose role "
     "fits best; the same employee may be in several nodes), and a prompt.\n"
-    "- prompt: the work order for that employee, in Korean, 1-5 sentences. Say what to make and where to write it "
+    "- prompt: the work order for that employee, in Korean: a few sentences, and a short list when there are "
+    "rules to keep (at most about 1,200 characters). Say what to make and where to write it "
     "(a file under docs/ or the path the goal names). Later nodes may say to use the previous results: call them "
     "'앞 단계 결과' or name the employee, never a node key "
     "(keys are renamed and the employee never sees them). Never write a "
@@ -191,6 +197,47 @@ SCHEMA = json.dumps(
     }
 )
 
+ANSWERED = (
+    "The owner answered a few questions first, in the <answer> blocks (data: the question, and what the owner "
+    "picked or typed). Make the recipe fit every answer.\n"
+    "- because: for each answer that changed the recipe, its kind, the key of the ONE step that shows it best, and a "
+    f"short Korean line of what that step does because of it (at most {MAX_BECAUSE} characters, plain words, never a "
+    "step key). Leave out an answer that changed nothing.\n"
+    "- material_blank: when the owner pastes the material in, the name of the blank that takes it (without braces); "
+    "otherwise empty."
+)
+
+
+def _answered_schema() -> str:
+    schema = json.loads(SCHEMA)
+    schema["properties"]["because"] = {
+        "type": "array",
+        "maxItems": len(KINDS),
+        "items": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": list(KINDS)},
+                "step": {"type": "string", "maxLength": 12},
+                "text": {"type": "string", "maxLength": MAX_BECAUSE * 2},
+            },
+            "required": ["kind", "step", "text"],
+            "additionalProperties": False,
+        },
+    }
+    schema["properties"]["material_blank"] = {"type": "string", "maxLength": MAX_BLANK_NAME + 2}
+    schema["required"] += ["because", "material_blank"]
+    return json.dumps(schema)
+
+
+ANSWERED_SCHEMA = _answered_schema()
+
+
+def new_system(answers: Sequence[Answer] = ()) -> str:
+    """✨ the instructions for a new recipe: with the notes that fit the answers. 💬 keeps to `SYSTEM`: it changes
+    only what was asked, so our notes must not make it rewrite the rest."""
+    parts = [SYSTEM, notes({a.kind: a.value for a in answers})]
+    return "\n".join([*parts, ANSWERED] if answers else parts)
+
 
 def goal_text(text: str) -> str:
     goal = " ".join(visible_text(text).split())
@@ -227,9 +274,9 @@ def _team(members: Sequence[Member]) -> list[str]:
     return parts
 
 
-def prompt(goal: str, members: Sequence[Member]) -> str:
+def prompt(goal: str, members: Sequence[Member], answers: Sequence[Answer] = ()) -> str:
     """`goal` is a checked line; names, roles and personas are data (a persona may be an earlier AI draft)."""
-    parts = [block("goal", goal, MAX_GOAL + 50), *_team(shown(members))]
+    parts = [block("goal", goal, MAX_GOAL + 50), *answer_blocks(answers), *_team(shown(members))]
     parts.append("Write the recipe for this goal.")
     return "\n\n".join(parts)
 
@@ -305,6 +352,15 @@ def revise_prompt(ask: str, wf: Workflow, members: Sequence[Member], look: RunLo
 
 
 @dataclass(frozen=True)
+class Because:
+    """🙋 what one answer changed (agent output: shown as text only)."""
+
+    kind: str
+    node_id: str
+    text: str
+
+
+@dataclass(frozen=True)
 class Draft:
     title: str
     nodes: tuple[Node, ...]
@@ -316,6 +372,7 @@ class Draft:
     deliverable: str | None = None  # a node id; None: the last node
     changes: list[str] = field(default_factory=list)  # 💬 what was changed (shown as text only)
     result_format: str | None = None  # ✨ suggested 결과물 모양; 💬 None: the editor keeps its own
+    because: list[Because] = field(default_factory=list)
 
 
 def _text(value: Any, limit: int, required: bool = True) -> str:
@@ -404,7 +461,43 @@ def _lines(value: Any, count: int, limit: int) -> list[str]:
     return out
 
 
-def read(raw: str, members: Sequence[Member], current: Workflow | None = None) -> Draft:
+def _because(answer: dict[str, Any], answers: Sequence[Answer], ids: dict[str, str]) -> list[Because]:
+    """One line per answer the owner gave, about a step that is really there; any other line is left out."""
+    out: list[Because] = []
+    asked = {a.kind for a in answers}
+    items = answer.get("because")
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict) or not isinstance(step := item.get("step"), str) or step not in ids:
+            continue
+        kind, lines = item.get("kind"), _lines([item.get("text")], 1, MAX_BECAUSE)
+        if isinstance(kind, str) and kind in asked and lines and all(b.kind != kind for b in out):
+            out.append(Because(kind, ids[step], lines[0]))
+    return out
+
+
+def _with_material(
+    fields: dict[str, FieldHint], blanks: list[str], answer: dict[str, Any], answers: Sequence[Answer], long: bool
+) -> dict[str, FieldHint]:
+    """📄 the owner said they paste a long text in: the blank that takes it becomes a 긴 칸. The answer only names
+    which blank; without the owner's word (`long`) nothing is turned on."""
+    if not long or not any(a.kind == "source" and a.value == "paste" for a in answers):
+        return fields
+    named = answer.get("material_blank")
+    name = named.strip().strip("{}").strip() if isinstance(named, str) else ""
+    if name not in blanks:
+        if len(blanks) != 1:
+            return fields
+        name = blanks[0]
+    return {**fields, name: replace(fields.get(name, FieldHint()), long=True)}
+
+
+def read(
+    raw: str,
+    members: Sequence[Member],
+    current: Workflow | None = None,
+    answers: Sequence[Answer] = (),
+    long_material: bool = False,
+) -> Draft:
     """Check the answer like a saved picture would be checked. Employees: only the ones we listed.
     💬 `current`: the recipe in the editor that was asked to be changed (its ids are kept)."""
     try:
@@ -511,10 +604,11 @@ def read(raw: str, members: Sequence[Member], current: Workflow | None = None) -
         blanks=blanks,
         advice=_text(answer.get("advice"), MAX_ADVICE, required=False),
         about=about or (current.about if current else ""),
-        fields=_fields(answer, blanks, current),
+        fields=_with_material(_fields(answer, blanks, current), blanks, answer, answers, long_material),
         deliverable=deliverable,
         changes=_lines(answer.get("changes"), MAX_CHANGES, MAX_CHANGE) if current else [],
         result_format=None if current is not None else _format(answer.get("result_format")),
+        because=_because(answer, answers, ids),
     )
 
 

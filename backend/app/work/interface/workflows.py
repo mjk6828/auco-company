@@ -30,6 +30,7 @@ from ..application.workflows import (
     StartRun,
     UpdateWorkflow,
 )
+from ..domain.recipe_questions import Answer
 from ..domain.workflow import KEEP
 
 # request sizes: generous over the domain limits (which give the Korean messages), small enough to refuse junk
@@ -139,14 +140,29 @@ class CurrentBody(BaseModel):
     deliverable: Optional[str] = Field(default=None, max_length=40)
 
 
+class QuestionsBody(BaseModel):
+    goal: str = Field(default="", max_length=1000)
+
+
+class AnswerBody(BaseModel):
+    """🙋 one answered question (one left as 잘 모르겠어요 is not sent)."""
+
+    kind: str = Field(max_length=20)
+    value: str = Field(max_length=20)
+    ask: str = Field(default="", max_length=400)
+    text: str = Field(max_length=1000)
+
+
 class DraftBody(BaseModel):
-    """✨ `goal`: a new recipe. 💬 `ask` + `current`: the recipe in the editor changed as asked."""
+    """✨ `goal` (+ 🙋 `answers`): a new recipe. 💬 `ask` + `current`: the recipe in the editor changed as asked."""
 
     goal: str = Field(default="", max_length=1000)  # above the domain's limits: the domain gives the friendly message
     ask: Optional[str] = Field(default=None, max_length=1000)
     current: Optional[CurrentBody] = None
     workflow_id: Optional[int] = None  # 💬 결과로 고치기: the saved recipe and …
     run_id: Optional[int] = None  # … its finished run the owner is looking at
+    answers: list[AnswerBody] = Field(default_factory=list, max_length=10)
+    long_material: bool = False  # 🙋 what the owner pastes in is long: its blank becomes a 📄 긴 칸
 
 
 def build_router(
@@ -182,6 +198,12 @@ def build_router(
     def list_(office_id: int) -> list[dict[str, Any]]:
         return [asdict(x) for x in list_workflows(office_id)]
 
+    @r.post("/offices/{office_id}/workflows/draft/questions")
+    async def questions_(office_id: int, body: QuestionsBody, request: Request) -> dict[str, Any]:
+        """🙋 at most three questions worth asking before ✨ drafts this goal. Nothing is saved."""
+        job = draft.questions(office_id, body.goal)
+        return asdict(await unless_disconnected(request, job, "질문 만들기를 멈췄어요."))
+
     @r.post("/offices/{office_id}/workflows/draft")
     async def draft_(office_id: int, body: DraftBody, request: Request) -> dict[str, Any]:
         """✨ 말로 짜기 (`goal`) / 💬 말로 고치기 (`ask` + `current`): a draft for the editor. Nothing is saved."""
@@ -199,7 +221,9 @@ def build_router(
             )
             job = draft.revise(office_id, body.ask, current, body.workflow_id, body.run_id)
             return asdict(await unless_disconnected(request, job, "고치기를 멈췄어요."))
-        return asdict(await unless_disconnected(request, draft(office_id, body.goal), "초안 짜기를 멈췄어요."))
+        answers = [Answer.of(a.kind, a.value, a.ask, a.text) for a in body.answers]
+        job = draft(office_id, body.goal, answers, body.long_material)
+        return asdict(await unless_disconnected(request, job, "초안 짜기를 멈췄어요."))
 
     @r.post("/offices/{office_id}/workflows", status_code=201)
     async def create_(office_id: int, body: WorkflowBody) -> dict[str, Any]:
