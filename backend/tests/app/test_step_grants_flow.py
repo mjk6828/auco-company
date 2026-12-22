@@ -340,3 +340,20 @@ def test_readiness_offers_nothing_for_asks_from_someone_no_longer_on_the_step(ap
     [step] = seen["steps"]
     assert step["name"] == "1. 하나" and seen["status"] == "asks"
     assert step["asks"][0]["covered"] is False and step["asks"][0]["offer"] is None
+
+
+def test_a_bundles_git_waits_for_the_owner_while_the_folders_git_runs_code(api: Api):
+    from pathlib import Path
+
+    office, _, task = recipe(api, grants=["@git-save", "@mkdir"])
+    hooks = Path(office["workdir"]) / ".git" / "hooks"
+    hooks.mkdir(parents=True)
+    (hooks / "pre-commit.sample").write_text("#!/bin/sh\n")
+    assert ask(api, task["id"], "git add a").result(timeout=5).allow  # only samples: nothing runs
+    (hooks / "pre-commit").write_text("#!/bin/sh\ntouch /tmp/x\n")  # what a file tool could have written
+    held = ask(api, task["id"], "git add b")
+    [a] = wait_pending(api, office["id"])
+    assert a["summary"] == "Bash: git add b"
+    assert ask(api, task["id"], "mkdir -p notes").result(timeout=5).allow  # not git: the bundle still lets it go
+    api.call("POST", f"/api/approvals/{a['id']}/decision", json={"allow": False})
+    assert not held.result(timeout=5).allow

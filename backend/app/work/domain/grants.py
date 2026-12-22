@@ -256,3 +256,52 @@ def checked(grants: Iterable[str]) -> tuple[str, ...]:
     if len(out) > MAX_GRANTS:
         raise Invalid(f"단계마다 허락은 {MAX_GRANTS}개까지 둘 수 있어요.")
     return tuple(out)
+
+
+# 🔑 git runs code from its folder's own settings: hooks, and config keys that name a program. A file tool the
+# employee may use without asking (acceptEdits) can write those, and the next `git status`/`git commit` the bundles
+# let through would run it. So a bundle's git command is let through only while the folder's git has none of them.
+_RUNS_KEYS = (
+    "core.fsmonitor",
+    "core.hookspath",
+    "core.pager",
+    "core.editor",
+    "core.sshcommand",
+    "core.askpass",
+    "core.gitproxy",
+    "diff.external",
+    "sequence.editor",
+    "gpg.program",
+    "uploadpack.packobjectshook",
+    "credential.helper",
+)
+_RUNS_SECTIONS = ("alias", "pager", "filter", "include", "includeif")  # any key there runs or pulls in something
+_RUNS_ENDINGS = ("textconv", "command", "cmd", "driver", "program")  # diff.<x>.textconv, merge.<x>.driver …
+
+
+def is_git_command(command: Optional[str]) -> bool:
+    words = _tokens(command.strip()) if command else None
+    return bool(words) and words[0] == "git"  # type: ignore[index]
+
+
+def git_runs_code(config: str, hooks: Iterable[str]) -> bool:
+    """Whether a folder's git would run a program of its own: any hook that is not a `.sample`, or a config key that
+    names one (or includes another file). Pure: the caller reads `.git/config` and the names in `.git/hooks`."""
+    if any(not h.endswith(".sample") for h in hooks):
+        return True
+    top = ""
+    for raw in config.splitlines():
+        line = raw.strip()
+        if not line or line[0] in "#;":
+            continue
+        if line.startswith("["):
+            top = line[1:].split("]", 1)[0].strip().split(" ", 1)[0].split(".", 1)[0].lower()
+            if top in _RUNS_SECTIONS:
+                return True
+            continue
+        key = line.split("=", 1)[0].strip().lower()
+        if f"{top}.{key}" in _RUNS_KEYS or key.endswith(_RUNS_ENDINGS):
+            return True
+        if top in ("difftool", "mergetool") and key == "path":
+            return True
+    return False

@@ -264,3 +264,26 @@ def test_someone_leaving_takes_their_steps_grants_with_them():
     wf = _wf(Node.of("a", 1, "일", grants=["@mkdir"]), Node.of("b", 2, "일", grants=["@mkdir"]))
     wf.forget(1)
     assert [(n.employee_id, n.grants) for n in wf.nodes] == [(None, ()), (2, ("@mkdir",))]
+
+
+def test_a_folders_git_that_runs_a_program_of_its_own_is_spotted():
+    from app.work.domain.grants import git_runs_code, is_git_command
+
+    plain = '[core]\n\trepositoryformatversion = 0\n\tbare = false\n[remote "origin"]\n\turl = https://x/y.git\n'
+    assert not git_runs_code(plain, ["pre-commit.sample", "pre-push.sample"])
+    assert git_runs_code(plain, ["pre-commit"])
+    for bad in (
+        "[core]\n\tfsmonitor = ./x",
+        "[core]\n\thooksPath = .husky/_",
+        "[core]\n\tpager = ./p",
+        '[diff "md"]\n\ttextconv = ./t',
+        '[filter "lfs"]\n\tclean = git-lfs clean',
+        "[alias]\n\tst = !sh x",
+        "[include]\n\tpath = ../other",
+        '[includeIf "gitdir:~/"]\n\tpath = x',
+        '[merge "x"]\n\tdriver = ./m %A',
+        "[diff]\n\texternal = ./d",
+        "[gpg]\n\tprogram = ./g",
+    ):
+        assert git_runs_code(plain + bad, []), bad
+    assert is_git_command("git status") and not is_git_command("mkdir git") and not is_git_command(None)

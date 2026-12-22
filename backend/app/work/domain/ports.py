@@ -51,6 +51,12 @@ class MemberDirectory(Protocol):
     def members_of(self, office_id: int) -> list[Member]: ...
 
 
+class GitGuard(Protocol):
+    """🔑 whether the office folder's own git would run a program (hooks, config keys naming one)."""
+
+    def runs_code(self, workdir: str) -> bool: ...
+
+
 class WorkplaceDirectory(Protocol):
     def find(self, office_id: int) -> Optional[Workplace]: ...
 

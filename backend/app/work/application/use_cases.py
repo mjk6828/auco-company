@@ -39,6 +39,7 @@ from ..domain.ports import (
     AgentRunner,
     ApprovalRepository,
     ApprovalWaiter,
+    GitGuard,
     Member,
     MemberDirectory,
     RunRepository,
@@ -598,6 +599,25 @@ async def _diary(tasks: TaskRepository, bus: EventBus, a: ApprovalRequest, text:
     await bus.publish(TaskLogged(office_id=a.office_id, employee_id=a.employee_id, entry=entry))
 
 
+def _step_covers(
+    git: Optional[GitGuard],
+    granted: tuple[str, ...],
+    ask: ApprovalRequest,
+    tool: str,
+    command: Optional[str],
+    workdir: Optional[str],
+) -> bool:
+    """The step's grants let it through: its exact rule, or a bundle's grammar — and for git, only while the
+    folder's own git runs nothing (hooks, config programs a file tool could have written)."""
+    if ask.rule is not None and ask.rule in granted:
+        return True
+    if not step_grants.covers(granted, ask.rule, tool, command):
+        return False
+    if not step_grants.is_git_command(command):
+        return True
+    return git is not None and workdir is not None and not git.runs_code(workdir)
+
+
 class RequestApproval:
     """Called (through MCP) by a running claude that needs permission. Waits for the owner, then answers.
 
@@ -613,9 +633,11 @@ class RequestApproval:
         members: MemberDirectory,
         workplaces: Optional[WorkplaceDirectory] = None,
         runs: Optional[RunRepository] = None,
+        git: Optional[GitGuard] = None,
     ) -> None:
         self.approvals, self.tasks, self.waiter, self.bus, self.wait = approvals, tasks, waiter, bus, wait
         self.members, self.workplaces, self.runs = members, workplaces, runs
+        self.git = git  # None: a bundle's git command is never let through without asking
         # auto-refusals already written to a task's diary: an agent stuck in a loop gets one line, not hundreds
         self._noted: set[tuple[int, str]] = set()
 
@@ -653,7 +675,8 @@ class RequestApproval:
         # 🔑 the step's grants (its run's copy, which "이 단계에서는 늘 허용" also adds to while it runs)
         command = tool_input.get("command") if tool == "Bash" else None
         granted = step_grants_of(self.runs, task, member) if member is not None else ()
-        if granted and step_grants.covers(granted, ask.rule, tool, command if isinstance(command, str) else None):
+        command = command if isinstance(command, str) else None
+        if granted and _step_covers(self.git, granted, ask, tool, command, place.workdir if place else None):
             key = f"step:{ask.rule or ask.summary}"
             if (task_id, key) not in self._noted:
                 self._noted.add((task_id, key))
@@ -845,6 +868,8 @@ class DecideApproval:
                 continue
             if not step_grants.covers((grant,), other.rule, other.tool, other.command):
                 continue
+            if grant != other.rule and step_grants.is_git_command(other.command):
+                continue  # a bundle's git command: the folder's git is not checked here, so the owner answers it
             other.decide(True)
             if not self.approvals.close(other):
                 continue

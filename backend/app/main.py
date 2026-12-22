@@ -75,6 +75,7 @@ from .work.infrastructure.directories import (
     WorkplaceDirectoryAdapter,
 )
 from .work.infrastructure.division_issues import SqlDivisionIssueRepository
+from .work.infrastructure.git_guard import FileGitGuard
 from .work.infrastructure.github_cli import GitHubCliTracker
 from .work.infrastructure.issues import SqlIssueRepository
 from .work.infrastructure.live import publish_work_to_live
@@ -202,6 +203,7 @@ def create_app(
         members,
         workplaces,
         run_repo,
+        FileGitGuard(),  # 🔑 a bundle's git command only while the folder's git runs nothing of its own
     )
     decide_approval = work.DecideApproval(
         approval_repo, task_repo, ToolAllowlistAdapter(allow_tool), waiter, bus, workflow_repo, run_repo
