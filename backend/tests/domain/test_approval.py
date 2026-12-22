@@ -49,6 +49,8 @@ def test_bash_rule_is_the_exact_command():
         "-rf",
         # shell plumbing: an exact rule for a chain is easy to misjudge
         "npm test && rm -rf /",
+        "npm test & touch b",  # background: runs the second command too
+        "npm test &",
         "npm test; ls",
         "cat a | sh",
         "echo $(whoami)",

@@ -4,7 +4,6 @@ import pytest
 
 from app.shared.domain import Invalid
 from app.work.domain import grants
-from app.work.domain.approval import is_risky
 from app.work.domain.workflow import AUTO_OFF_GRANTS, STEP_GONE, Edge, Node, PublishTarget, Workflow
 from app.work.domain.workflow_run import WorkflowRun
 
@@ -12,63 +11,153 @@ from app.work.domain.workflow_run import WorkflowRun
 def test_the_bundles_are_the_three_in_the_doc():
     assert [k.key for k in grants.KINDS] == ["@git-look", "@git-save", "@mkdir"]
     save = grants.kind("@git-save")
-    assert save is not None and set(grants.kind("@git-look").rules) <= set(save.rules)  # type: ignore[union-attr]
-    assert "Bash(git add:*)" in save.rules and grants.kind("@mkdir").rules == ("Bash(mkdir:*)",)  # type: ignore[union-attr]
+    assert save is not None and set(grants.kind("@git-look").examples) <= set(save.examples)  # type: ignore[union-attr]
+    assert "git add <파일>" in save.examples and grants.kind("@mkdir").examples == ("mkdir -p <폴더>",)  # type: ignore[union-attr]
     assert grants.label("@mkdir") == "📁 폴더 만들기" and grants.label("WebSearch") is None
 
 
-@pytest.mark.parametrize("rule", [r for k in grants.KINDS for r in k.rules])
-def test_no_bundle_rule_is_risky_or_pushes(rule: str):
-    inner = rule[len("Bash(") : -1].removesuffix(":*")
-    assert rule.startswith("Bash(") and not is_risky(inner) and "push" not in rule
-    for word in ("reset", "clean", "rebase", "stash", "rm", "npm", "make", "git switch:", "git branch:"):
-        assert word not in inner.split() and not rule.startswith(f"Bash({word}")
-
-
-def test_expand_unrolls_bundles_once_and_keeps_rules():
-    out = grants.expand(["@git-look", "@git-save", "Bash(npm test)", "Bash(git status)"])
-    assert out.count("Bash(git status)") == 1 and out[-1] == "Bash(npm test)"
-    assert "Bash(git commit -m:*)" in out
+def test_bundles_never_become_claude_rules():
+    """A prefix rule (`Bash(git diff:*)`) would let claude itself allow `git diff --output=x`: only exact rules go."""
+    out = grants.cli_rules(["@git-look", "@git-save", "@mkdir", "Bash(npm test)", "WebSearch", "Bash(npm test)"])
+    assert out == ("Bash(npm test)", "WebSearch")
 
 
 @pytest.mark.parametrize(
     ("command", "kind"),
     [
         ("git status", "@git-look"),
+        ("git status -s --branch", "@git-look"),
         ("git diff --stat", "@git-look"),
+        ("git diff --cached -- docs/a.md", "@git-look"),
+        ("git log --oneline -n 5", "@git-look"),
+        ("git log -3 main..HEAD", "@git-look"),
+        ("git show HEAD~1 --stat", "@git-look"),
         ("git branch --show-current", "@git-look"),
+        ("  git status  ", "@git-look"),
         ("git add docs/a.md", "@git-save"),
+        ("git add -- docs/a.md 글.md", "@git-save"),
+        ("git add .", "@git-save"),
         ("git switch -c auco/fake8", "@git-save"),
+        ("git checkout -b auco/x", "@git-save"),
         ('git commit -m "글 추가, 마무리"', "@git-save"),  # commas are fine: nothing is saved as a rule
+        ('git commit -m "fix(work): 정리" -m "둘째 줄"', "@git-save"),  # parentheses inside quotes
+        ("git commit -m 'push notification fix'", "@git-save"),  # words in the message are just words
+        ('git commit -m "rm old, exec, env, clean up"', "@git-save"),
+        ("git switch -c auco/clean-up", "@git-save"),
+        ("git switch -c auco/env-setup", "@git-save"),
+        ("git switch -c auco/exec-notes", "@git-save"),
+        ("git checkout -b auco/push-docs", "@git-save"),
         ("mkdir -p docs/2026", "@mkdir"),
-        ("git switch main", None),  # may drop changes
-        ("git branch -D x", None),
-        ("git push origin auco/x", None),
-        ("git addx", None),  # whole words only
-        ("git add a && git commit -m x", None),  # chained
-        ("mkdir a; rm -rf b", None),
-        ("git commit -m $(cat msg)", None),
-        ('git commit -m "rm old"', None),  # risky-looking: never
-        ("git log > out.txt", None),
-        ("npm test", None),
-        ("git add a\nrm b", None),
+        ("mkdir a b/c", "@mkdir"),
     ],
 )
-def test_kind_of_only_fits_one_plain_command(command: str, kind: str | None):
+def test_kind_of_fits_the_bundles_grammar(command: str, kind: str):
     assert grants.kind_of(command) == kind
 
 
-def test_covers_matches_exact_rules_and_bundle_prefixes():
-    rules = grants.expand(["@git-save", "Bash(npm test)", "WebFetch(domain:docs.python.org)"])
-    assert grants.covers(rules, "Bash(npm test)", "Bash", "npm test")
-    assert grants.covers(rules, None, "Bash", 'git commit -m "a, b"')
-    assert not grants.covers(rules, "Bash(npm test -- -x)", "Bash", "npm test -- -x")
-    assert not grants.covers(rules, None, "Bash", "git add a && git push")
-    assert grants.covers(rules, "WebFetch(domain:docs.python.org)", "WebFetch")
-    assert not grants.covers(rules, None, "WebFetch")
+@pytest.mark.parametrize(
+    "command",
+    [
+        # chaining, background, pipes, redirects, substitution, escapes
+        "git add a & touch b",
+        "git add a &",
+        "git add a && git commit -m x",
+        "git add a; rm -rf b",
+        "mkdir a; rm -rf b",
+        "git log | head",
+        "git log > out.txt",
+        "git diff < x",
+        "git commit -m $(cat msg)",
+        'git commit -m "costs $5"',
+        "git commit -m `id`",
+        'git commit -m "a\\nb"',
+        'git commit -m "wow!"',
+        "git add a\nrm b",
+        # flags that write, drop work or reach past the folder
+        "git diff --output=x.txt",
+        "git diff --output x.txt",
+        "git log -O order.txt",
+        "git diff --ext-diff",
+        "git log --textconv",
+        "git log --exec=x",
+        "git log -p",
+        "git status --ignored -u",
+        "git status docs",
+        "git switch -c x -f",
+        "git switch -c x --discard-changes",
+        "git switch -f -c x",
+        "git checkout -b x HEAD~3",
+        "git checkout -b -x",
+        "git switch -c ../x",
+        "git switch -c a..b",
+        "git switch -c 'a b'",
+        "git switch main",
+        "git checkout main",
+        "git branch -D x",
+        "git branch",
+        "git commit --amend",
+        "git commit --amend -m x",
+        "git commit -m x --amend",
+        "git commit -F msg.txt",
+        "git commit -c HEAD",
+        "git commit -am x",
+        "git commit -m",
+        "git commit",
+        "git commit -m x file.md",
+        "git commit -m --amend",
+        "git add -f .env",
+        "git add --force .env",
+        "git add -A",
+        "git add",
+        "git add --",
+        "git add ../x",
+        "git add docs/../../x",
+        "git add /etc/passwd",
+        "git add ~/x",
+        "git add docs/~x",
+        "git add '-f'",
+        "git add :/",
+        "git add *",
+        "git add {a,b}",
+        "git diff /etc/passwd x",
+        "git diff ../other",
+        "git -C /tmp status",
+        "GIT_DIR=x git status",
+        "git push origin auco/x",
+        "git addx",
+        "mkdir /abs",
+        "mkdir ../x",
+        "mkdir ~/x",
+        "mkdir -m 777 x",
+        "mkdir",
+        "mkdir -p",
+        "mkdir a -p",
+        "npm test",
+        'git commit -m "unclosed',
+        "git status #",
+        "git status (x)",
+        "git commit -m " + "x" * 1000,
+    ],
+)
+def test_nothing_else_fits_a_bundle(command: str):
+    assert grants.kind_of(command) is None
+    assert not grants.covers(["@git-look", "@git-save", "@mkdir"], None, "Bash", command)
+
+
+def test_covers_matches_exact_rules_and_bundle_grammar():
+    granted = ["@git-save", "Bash(npm test)", "WebFetch(domain:docs.python.org)"]
+    assert grants.covers(granted, "Bash(npm test)", "Bash", "npm test")
+    assert grants.covers(granted, None, "Bash", 'git commit -m "a, b"')
+    assert not grants.covers(granted, "Bash(npm test -- -x)", "Bash", "npm test -- -x")
+    assert not grants.covers(granted, None, "Bash", "git add a && git push")
+    assert not grants.covers(["@mkdir"], None, "Bash", "git add a")  # only the bundles the step has
+    assert not grants.covers(["@git-save"], "@git-save", "Bash", "anything")  # a bundle key is not a request's rule
+    assert grants.covers(granted, "WebFetch(domain:docs.python.org)", "WebFetch")
+    assert not grants.covers(granted, None, "WebFetch")
     assert grants.step_grant("Bash", "Bash(git add a)", "git add a") == "@git-save"
     assert grants.step_grant("Bash", "Bash(npm test)", "npm test") == "Bash(npm test)"
     assert grants.step_grant("Bash", None, "a && b") is None
+    assert grants.step_grant("Bash", "Bash(git add -f .env)", "git add -f .env") == "Bash(git add -f .env)"
 
 
 @pytest.mark.parametrize(
@@ -130,6 +219,12 @@ def test_a_new_employee_on_a_step_does_not_inherit_its_grants():
     # picked anew in the same save → kept
     wf.edit("레시피", [Node.of("a", 6, "{이름} 일", grants=["@git-look"]), wf.nodes[1]], wf.edges)
     assert wf.nodes[0].grants == ("@git-look",)
+
+
+def test_the_same_grants_in_another_order_are_still_dropped_for_a_new_employee():
+    wf = _wf(Node.of("a", 1, "일", grants=["@git-save", "@mkdir"]))
+    wf.edit("레시피", [Node.of("a", 2, "일", grants=["@mkdir", "@git-save"])], ())
+    assert wf.nodes[0].grants == ()
 
 
 def test_changing_grants_takes_auto_publishing_back_to_confirm():

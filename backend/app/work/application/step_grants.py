@@ -24,11 +24,11 @@ class GrantKindView:
     key: str
     label: str
     about: str
-    rules: list[str]  # shown under "자세히" only
+    rules: list[str]  # plain example forms ("git add <파일>"), shown under "자세히" only: not claude rules
 
 
 def list_grant_kinds() -> list[GrantKindView]:
-    return [GrantKindView(k.key, k.label, k.about, list(k.rules)) for k in grants.KINDS]
+    return [GrantKindView(k.key, k.label, k.about, list(k.examples)) for k in grants.KINDS]
 
 
 @dataclass(frozen=True)
@@ -40,7 +40,9 @@ class AskSeen:
     times: int
     answered: str  # the latest one: allowed / denied / timeout (nobody answered, or the run ended first)
     covered: bool  # the step's grants or the employee's "항상 허용" let it through now
-    offer: Optional[dict[str, str]]  # what "늘 허용" would add ({grant, label?}); null when covered or nothing can
+    # what "늘 허용" would add ({grant, label?}); null when covered, nothing can, or the step's employee is no longer
+    # the one who asked (a grant is never handed to another employee)
+    offer: Optional[dict[str, str]]
 
 
 @dataclass(frozen=True)
@@ -96,18 +98,22 @@ class CheckReadiness:
                 continue
             who = self.members.find(node.employee_id) if node.employee_id is not None else None
             bypass = who is not None and who.permission_mode == "bypassPermissions"  # never asks
-            rules: tuple[str, ...] = ()
-            if who is not None:
-                own = () if who.permission_mode in NO_STEP_GRANTS else grants.expand(node.grants)
-                rules = (*who.allowed_tools, *own)
+            own = node.grants if who is not None and who.permission_mode not in NO_STEP_GRANTS else ()
             groups: dict[str, list[ApprovalRequest]] = {}
             for a in mine:
                 groups.setdefault(a.rule or a.summary, []).append(a)
             asks = []
             for same in groups.values():
                 last = same[-1]
-                covered = bypass or grants.covers(rules, last.rule, last.tool, last.command)
-                offer = None if covered else grant_offer(last.tool, last.rule, last.command)
+                # as RequestApproval would answer it today for the step's employee: "항상 허용" counts by its exact
+                # rule, the step's grants as `covers` reads them
+                covered = who is not None and (
+                    bypass
+                    or (last.rule is not None and last.rule in who.allowed_tools)
+                    or grants.covers(own, last.rule, last.tool, last.command)
+                )
+                asker = last.employee_id == node.employee_id and who is not None
+                offer = None if covered or not asker else grant_offer(last.tool, last.rule, last.command)
                 asks.append(AskSeen(last.plain, last.summary, len(same), _answered(last), covered, offer))
             steps.append(StepSeen(node_id, f"{place}. {who.name if who else '직원 없음'}", asks))
         status = "asks" if any(not a.covered for s in steps for a in s.asks) else "ok"

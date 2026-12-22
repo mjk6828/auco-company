@@ -328,15 +328,15 @@ class Workflow:
 
     def edit(self, title: str, nodes: Iterable[Node], edges: Iterable[Edge]) -> None:
         """🔑 a step whose employee changed loses the grants it had (they were given for the old employee): grants
-        sent unchanged are dropped, grants the owner picked anew in the same save stay."""
+        sent unchanged (the same set, in any order) are dropped, grants the owner picked anew in the same save stay."""
         old = self.nodes
         before = {n.id: n for n in old}
-        nodes = tuple(
-            replace(n, grants=())
-            if n.id in before and before[n.id].employee_id != n.employee_id and n.grants == before[n.id].grants
-            else n
-            for n in nodes
-        )
+
+        def unchanged_for_another(n: Node) -> bool:
+            was = before.get(n.id)
+            return was is not None and was.employee_id != n.employee_id and set(n.grants) == set(was.grants)
+
+        nodes = tuple(replace(n, grants=()) if unchanged_for_another(n) else n for n in nodes)
         edges = tuple(edges)
         check_picture(nodes, edges)
         title = _title(title)

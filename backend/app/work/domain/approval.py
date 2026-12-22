@@ -28,7 +28,7 @@ TOO_MANY_MESSAGE = "이 업무에서 승인 요청이 너무 많아요. 지금�
 # It is an exact-match rule, so the bar is: no claude rule syntax, no shell plumbing, nothing destructive.
 # These commands can still be approved once.
 _RULE_SYNTAX = re.compile(r"[()*,\\]|:\*")  # parentheses, wildcards, list separators, escapes in rule syntax
-_SHELL_PLUMBING = re.compile(r";|&&|\|\||\||`|\$\(|\$\{|>|<")  # chaining, pipes, substitution, redirects
+_SHELL_PLUMBING = re.compile(r";|&|\||`|\$\(|\$\{|>|<")  # chaining, background (`&`), pipes, substitution, redirects
 _RISKY = [
     re.compile(p)
     for p in (

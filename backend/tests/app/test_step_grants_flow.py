@@ -3,6 +3,7 @@ dropped for a new employee, never touched by ✨·💬 drafts."""
 
 from __future__ import annotations
 
+from app.work.application.use_cases import STEP_RUN_LATER
 from app.work.domain.grants import ONE_AT_A_TIME
 from app.work.domain.workflow import STEP_GONE
 from tests.fakes import FakeRunner
@@ -16,7 +17,8 @@ from .test_workflow_flow import detail, node, run, save, setup
 def test_grant_kinds_are_listed(api: Api):
     kinds = api.call("GET", "/api/grant-kinds")
     assert [k["key"] for k in kinds] == ["@git-look", "@git-save", "@mkdir"]
-    assert kinds[1]["label"] == "📝 git 새 브랜치에 기록" and "Bash(git add:*)" in kinds[1]["rules"]
+    assert kinds[1]["label"] == "📝 git 새 브랜치에 기록" and "git add <파일>" in kinds[1]["rules"]
+    assert not any(":*" in r for k in kinds for r in k["rules"])  # plain examples, not claude rules
     assert all(k["about"] for k in kinds)
 
 
@@ -82,10 +84,10 @@ def request_of(api: Api, task_id: int):  # type: ignore[no-untyped-def]
 def test_a_steps_grants_go_to_claude_with_the_hint(api: Api):
     office, wf, task = recipe(api, grants=["@mkdir", "Bash(npm test)"])
     req = request_of(api, task["id"])
-    assert req.allowed_tools == ("Bash(mkdir:*)", "Bash(npm test)")
+    assert req.allowed_tools == ("Bash(npm test)",)  # the exact rule only: the bundle is checked by the app
     assert ONE_AT_A_TIME in req.system_prompt
     assert any("🔑 이 단계에서 묻지 않는 일: 📁 폴더 만들기, Bash(npm test)" in s for s in api.logs(task["id"]))
-    # covered requests never ask (a bundle prefix, an exact rule); others do
+    # covered requests never ask (a bundle's grammar, an exact rule); others do
     assert ask(api, task["id"], "mkdir -p docs/a").result(timeout=5).allow
     assert ask(api, task["id"], "npm test").result(timeout=5).allow
     ask(api, task["id"], "mkdir a && rm -rf b")
@@ -111,8 +113,45 @@ def test_an_order_gets_no_hint_and_no_step(api: Api):
 
 
 def test_plan_employees_get_no_step_grants(api: Api):
-    _, _, task = recipe(api, mode="plan", grants=["@mkdir"])
-    assert request_of(api, task["id"]).allowed_tools == ()
+    _, _, task = recipe(api, mode="plan", grants=["@mkdir", "Bash(npm test)"])
+    req = request_of(api, task["id"])
+    assert req.allowed_tools == () and ONE_AT_A_TIME not in req.system_prompt
+
+
+def test_bypass_employees_get_no_one_at_a_time_hint(api: Api):
+    _, _, task = recipe(api, mode="bypassPermissions", grants=["@mkdir"])
+    req = request_of(api, task["id"])
+    assert ONE_AT_A_TIME not in req.system_prompt and req.allowed_tools == ()
+
+
+def test_a_bundle_lets_through_only_what_fits_its_grammar(api: Api):
+    office, _, task = recipe(api, grants=["@git-save"])
+    assert request_of(api, task["id"]).allowed_tools == ()  # nothing for claude to allow by itself
+    assert ask(api, task["id"], "git add a").result(timeout=5).allow
+    assert ask(api, task["id"], "git switch -c auco/clean-up").result(timeout=5).allow
+    sneaky = ask(api, task["id"], "git add a & touch b")
+    [a] = wait_pending(api, office["id"])
+    assert a["summary"] == "Bash: git add a & touch b" and a["step"]["offer"] is None
+    api.call("POST", f"/api/approvals/{a['id']}/decision", json={"allow": False})
+    assert not sneaky.result(timeout=5).allow
+    forced = ask(api, task["id"], "git add -f secret.txt")
+    [b] = wait_pending(api, office["id"])
+    assert b["step"]["offer"] == {"grant": "Bash(git add -f secret.txt)"}  # never the bundle
+    api.call("POST", f"/api/approvals/{b['id']}/decision", json={"allow": False})
+    assert not forced.result(timeout=5).allow
+
+
+def test_remember_step_on_a_decided_request_is_a_conflict(api: Api):
+    office, wf, task = recipe(api)
+    answer = ask(api, task["id"], "git add a")
+    [a] = wait_pending(api, office["id"])
+    url = f"/api/approvals/{a['id']}/decision"
+    api.call("POST", url, json={"allow": True})
+    assert answer.result(timeout=5).allow
+    # even with remember_step's own 400 checks (allow false), a decided request says so first
+    for body in ({"allow": True, "remember_step": True}, {"allow": False, "remember_step": True}):
+        assert api.call("POST", url, 409, json=body)["detail"] == "이미 처리된 승인 요청이에요."
+    assert api.call("GET", f"/api/workflows/{wf['id']}")["nodes"][0]["grants"] == []
 
 
 def test_remember_on_the_step_allows_saves_and_counts_for_the_rest_of_the_run(api: Api):
@@ -173,6 +212,19 @@ def test_a_step_now_given_to_someone_else_is_not_granted(api: Api):
     decided = api.call("POST", f"/api/approvals/{a['id']}/decision", json={"allow": True, "remember_step": True})
     assert "담당이 바뀌어" in decided["note"] and answer.result(timeout=5).allow
     assert api.call("GET", f"/api/workflows/{wf['id']}")["nodes"][0]["grants"] == []
+
+
+def test_a_run_copy_that_can_not_be_saved_is_said(api: Api, monkeypatch):
+    office, wf, task = recipe(api)
+    answer = ask(api, task["id"], "git add a")
+    [a] = wait_pending(api, office["id"])
+    runs = api.c.app.state.request_approval.runs  # type: ignore[attr-defined]  (the one run repository)
+    monkeypatch.setattr(runs, "save", lambda run, expect=None: False)  # every try loses to another save
+    decided = api.call("POST", f"/api/approvals/{a['id']}/decision", json={"allow": True, "remember_step": True})
+    assert decided["status"] == "approved" and decided["note"] == STEP_RUN_LATER
+    assert answer.result(timeout=5).allow
+    assert api.call("GET", f"/api/workflows/{wf['id']}")["nodes"][0]["grants"] == ["@git-save"]
+    assert f"✅ 허용됨 (이 단계에서 늘 허용: 📝 git 새 브랜치에 기록 — {STEP_RUN_LATER})" in api.logs(task["id"])
 
 
 # ---------- 🧪 무인 준비 ----------
@@ -272,3 +324,19 @@ def test_readiness_counts_the_same_ask_across_runs_and_is_ok_once_covered(api: A
     }
     api.call("PUT", f"/api/workflows/{wf['id']}", json=body)
     assert readiness(api, wf)["status"] == "ok"
+
+
+def test_readiness_offers_nothing_for_asks_from_someone_no_longer_on_the_step(api: Api):
+    office, wf, task = recipe(api)
+    answer = ask(api, task["id"], "git add docs/a.md")
+    [a] = wait_pending(api, office["id"])
+    api.call("POST", f"/api/approvals/{a['id']}/decision", json={"allow": True})
+    assert answer.result(timeout=5).allow
+    finish(api, task)
+    other = api.hire(office["id"], "하나")
+    body = {"title": "기록", "nodes": [node("n1", other, "{이름} 기록")], "edges": [], "version": wf["version"]}
+    api.call("PUT", f"/api/workflows/{wf['id']}", json=body)
+    seen = readiness(api, wf)
+    [step] = seen["steps"]
+    assert step["name"] == "1. 하나" and seen["status"] == "asks"
+    assert step["asks"][0]["covered"] is False and step["asks"][0]["offer"] is None
