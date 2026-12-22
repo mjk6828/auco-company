@@ -1,9 +1,11 @@
 import { json, req } from "@/shared/api";
 import type {
   AiWorkflowDraft,
+  GrantKind,
   Publication,
   PublishPreview,
   PublishRecord,
+  Readiness,
   RecipeNow,
   RunDetail,
   RunLook,
@@ -71,4 +73,8 @@ export const workflowApi = {
   /** 🤖 on (only after the app suggested it, else 409) / off (back to 확인 후 올리기). */
   autoPublish: (workflowId: number, on: boolean) =>
     req<Workflow>(`/api/workflows/${workflowId}/auto-publish`, { method: "PUT", body: json({ on }) }),
+  /** 🔑 the bundles the app defines (fixed while the backend runs). */
+  grantKinds: () => req<GrantKind[]>(`/api/grant-kinds`),
+  /** 🧪 where its recent runs asked, step by step, and whether that is covered now. */
+  readiness: (workflowId: number) => req<Readiness>(`/api/workflows/${workflowId}/readiness`),
 };

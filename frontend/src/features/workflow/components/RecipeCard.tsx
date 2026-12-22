@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import { Avatar, type Employee } from "@/features/staff";
 import { workflowApi } from "../api";
+import { useReadiness } from "../hooks/useReadiness";
 import { draftOf, problems } from "../model/graph";
 import { ratingEmoji } from "../model/recipe";
 import { statusLook } from "../model/run";
@@ -57,6 +58,7 @@ export function RecipeCard({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
+  const { readiness } = useReadiness(w.id, w.version);
   const cannot = problems(draftOf(w), employees.map((e) => e.id)).run[0] ?? null;
   const faces = [...new Set(w.nodes.map((n) => n.employee_id))]
     .map((id) => employees.find((e) => e.id === id))
@@ -118,6 +120,14 @@ export function RecipeCard({
         ) : (
           <span className="rounded-full bg-cream px-2 py-0.5 text-ink-soft" title="최근 실행 20개 안에 없어요">
             아직 안 돌렸어요
+          </span>
+        )}
+        {readiness?.status === "asks" && (
+          <span
+            className="rounded-full bg-[#fff3d6] px-2 py-0.5 text-[#b58300]"
+            title="사람이 없을 때 돌리면 거기서 멈출 수 있어요. ⏰ 예약에서 늘 허용할 것을 고를 수 있어요"
+          >
+            🙋 지난 실행에서 물어봄
           </span>
         )}
         <span className="text-ink-soft">

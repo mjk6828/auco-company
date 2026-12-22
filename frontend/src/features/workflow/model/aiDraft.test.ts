@@ -40,7 +40,7 @@ describe("✨ AI draft as the editor's recipe", () => {
   it("takes the picture and look with only their own fields", () => {
     expect(recipeOf(answer)).toEqual({
       title: "소개 글",
-      nodes: [{ id: "n1", employee_id: 3, prompt: "{주제} 써 줘", confirm: true, x: 40, y: 40 }],
+      nodes: [{ id: "n1", employee_id: 3, prompt: "{주제} 써 줘", confirm: true, x: 40, y: 40, grants: [] }],
       edges: [{ source: "n1", target: "n2", when: "", otherwise: false, again: false }],
       about: "주제 하나로 소개 글",
       fields: { 주제: { hint: "무엇에 대해?", example: "캠핑" } },
@@ -68,6 +68,29 @@ describe("✨ AI draft as the editor's recipe", () => {
     expect(revised(before, sneaky).result_format).toBe("blog");
     expect("result_format" in recipeOf(sneaky)).toBe(false);
     expect("result_format" in currentOf({ ...before, nodes: [node("n1", 1, "x")] })).toBe(false);
+  });
+
+  it("🔑 never takes grants from the answer: kept steps keep the owner's, new or reassigned steps get none", () => {
+    const sneaky = {
+      ...answer,
+      nodes: [
+        { id: "n1", employee_id: 3, prompt: "a", confirm: false, x: 0, y: 0, grants: ["Bash(rm -rf /)"] },
+        { id: "n2", employee_id: 5, prompt: "b", confirm: false, x: 0, y: 0, grants: ["@git-save"] },
+        { id: "n3", employee_id: 9, prompt: "c", confirm: false, x: 0, y: 0 },
+      ],
+    } as unknown as AiWorkflowDraft;
+    expect(recipeOf(sneaky).nodes.map((n) => n.grants)).toEqual([[], [], []]);
+    const before: WorkflowDraft = {
+      title: "t",
+      nodes: [
+        { ...node("n1", 3, "a"), grants: ["@git-look"] },
+        { ...node("n3", 4, "c"), grants: ["@mkdir"] },
+      ],
+      edges: [],
+    };
+    const after = revised(before, sneaky);
+    expect(Object.fromEntries(after.nodes.map((n) => [n.id, n.grants]))).toEqual({ n1: ["@git-look"], n2: [], n3: [] });
+    expect("grants" in currentOf(before).nodes[0]).toBe(false);
   });
 
   it("sends the editor's recipe without publish settings, guides only for blanks it has", () => {

@@ -2,7 +2,8 @@
 
 import type { Employee } from "@/features/staff";
 import { MAX_PROMPT, cannotConnect, childrenOf, connect, disconnect, removeNode, setNode } from "../model/graph";
-import type { WorkflowDraft } from "../types";
+import type { GrantKind, Readiness, WorkflowDraft } from "../types";
+import { StepGrants } from "./StepGrants";
 
 /** 살펴보기 (drawing): the picked node's employee, order, ✋ check, and which nodes it hands on to. */
 export function NodeInspector({
@@ -10,6 +11,9 @@ export function NodeInspector({
   nodeId,
   employees,
   problems,
+  kinds = [],
+  readiness = null,
+  cleared = false,
   onChange,
   onDone,
 }: {
@@ -17,6 +21,11 @@ export function NodeInspector({
   nodeId: string;
   employees: Employee[];
   problems: string[];
+  /** 🔑 the app's bundles and what the recipe's runs asked. */
+  kinds?: GrantKind[];
+  readiness?: Readiness | null;
+  /** 🔑 its grants went because its employee changed. */
+  cleared?: boolean;
   onChange: (d: WorkflowDraft) => void;
   onDone: () => void;
 }) {
@@ -86,6 +95,16 @@ export function NodeInspector({
           <span className="block text-[11px] text-ink-soft">끝나면 멈추고, 결과를 본 뒤 ▶ 넘기기를 눌러야 다음 노드가 시작해요.</span>
         </span>
       </label>
+
+      <StepGrants
+        draft={draft}
+        nodeId={node.id}
+        kinds={kinds}
+        readiness={readiness}
+        cleared={cleared}
+        label="이 노드"
+        onChange={onChange}
+      />
 
       <fieldset className="flex flex-col gap-1">
         <legend className="label">다음으로 넘길 노드</legend>

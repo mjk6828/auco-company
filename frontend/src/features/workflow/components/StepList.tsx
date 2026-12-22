@@ -5,7 +5,8 @@ import { type RecipeDiff, changeLabel, promptStart } from "../model/aiDraft";
 import { MAX_ROUNDS, MAX_WHEN, dropEdge, edgeKey, edgeProblems, isConditional, retarget, setWhen, whenOf } from "../model/branch";
 import { MAX_NODES, MAX_PROMPT, setNode } from "../model/graph";
 import { addAgain, againOf, cannotAddAgain, chainOf, insertStep, moveStep, orderOf, removeStep } from "../model/steps";
-import type { WorkflowDraft } from "../types";
+import type { GrantKind, Readiness, WorkflowDraft } from "../types";
+import { StepGrants } from "./StepGrants";
 
 /** 📋 단계 목록: the recipe as step cards, top to bottom in running order. A one-line recipe can be reordered here
  * (↑ ↓ ＋ 🗑, the picture is drawn again) and a card can get ↩ 다시 하기 rows ("이 단계 결과가 [조건]이면 → [앞 단계]부터
@@ -16,10 +17,18 @@ export function StepList({
   employees,
   problems,
   marks = null,
+  kinds = [],
+  readiness = null,
+  cleared = [],
   onChange,
 }: {
   draft: WorkflowDraft;
   employees: Employee[];
+  /** 🔑 the app's bundles and what the recipe's runs asked (for ＋ 허락 더하기). */
+  kinds?: GrantKind[];
+  readiness?: Readiness | null;
+  /** 🔑 steps whose grants went because their employee changed. */
+  cleared?: string[];
   /** Per-step problems (`problems(...).nodes`). */
   problems: Record<string, string[]>;
   marks?: RecipeDiff | null;
@@ -154,6 +163,15 @@ export function StepList({
                   />
                   ✋ 이 단계 끝나면 내가 확인
                 </label>
+                <StepGrants
+                  draft={draft}
+                  nodeId={id}
+                  kinds={kinds}
+                  readiness={readiness}
+                  cleared={cleared.includes(id)}
+                  label={`${i + 1}번째 단계`}
+                  onChange={(next) => onChange(next, id)}
+                />
                 {chain &&
                   againOf(draft, id).map((e) => {
                     const wrong = arrows[edgeKey(e)] ?? [];

@@ -20,6 +20,7 @@ import {
   targetLost,
 } from "../model/publish";
 import type { Publication, PublishPreview, PublishStage, Workflow, WorkflowDraft, WorkflowRun } from "../types";
+import { ReadinessBox } from "./ReadinessBox";
 
 /** A PR address as a link only when it is a github.com pull request (new tab, no opener). */
 function PrLink({ url, children = "PR 보기" }: { url: string | null; children?: React.ReactNode }) {
@@ -91,6 +92,7 @@ export function RecipePublishing({ workflow: w, onSaved }: { workflow: Workflow;
           자동 올리기를 껐어요: {w.auto_off_reason}
         </p>
       )}
+      {record?.auto_ready && w.publish_stage === "confirm" && <ReadinessBox workflow={w} onSaved={onSaved} />}
       {record?.auto_ready && w.publish_stage === "confirm" && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border-2 border-dashed border-[#c9b8ff] bg-[#f6f2ff] px-2 py-1.5">
           <span className="flex-1">{autoSuggestion(record.auto_after)}</span>

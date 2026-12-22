@@ -24,7 +24,8 @@ src/
 │  │                           — office·staff·work를 조립하는 유일한 feature
 │  ├─ staff/                   직원 타입, 채용/수정 다이얼로그, 아바타(Avatar), 외모·모델·권한 프리셋,
 │  │                           📇 직무(useRoles, RoleCardDialog, ✨ AI 초안 useRoleDraft). 직무 목록은 백엔드 `/api/roles`
-│  ├─ work/                    업무 타입, 업무 일지 카드(TaskCard), 🙋 승인 카드(ApprovalCard: 쉬운 말 먼저, 명령은 "자세히", 🌐 이 사이트는 늘 허용), 업무 훅(📥 보고함 `useReports` 포함), 이벤트→말풍선 변환
+│  ├─ work/                    업무 타입, 업무 일지 카드(TaskCard), 🙋 승인 카드(ApprovalCard: 쉬운 말 먼저, 명령은 "자세히", 🌐 이 사이트는 늘 허용,
+│  │                           레시피 단계면 ✅ 허용하고 이 단계에서는 늘 … — model/stepGrant, 서버의 approval.step이 없으면 업무로 미루어 계산), 업무 훅(📥 보고함 `useReports` 포함), 이벤트→말풍선 변환
 │  ├─ divisions/               🏢 본부 보드(DivisionBoard: 본부 이슈 등록·본부 회의록·나누기 안 카드 SplitCard·팀 몫 진행판·본부 보고), model/board, 팀 정보는 /api/offices를 직접 읽음(office에 기대지 않음)
 │  ├─ issues/                  📌 이슈 보드(IssueBoard)·상세·회의록·업무 계획 카드, 🐙 GitHub 가져오기(GitHubImport)·보고 올리기(GitHubReportPost: 미리 보기에서 고친 글만, 경고 문구), ✅ 완료의 GitHub 닫기 체크(기본 꺼짐), model/github: 링크는 github.com 이슈·댓글 주소만 href, 이슈 훅, 보드 계산
 │  ├─ workflow/                📋 레시피(코드 이름은 workflow) 화면(WorkflowStudio: 레시피 카드 RecipeCard·편집·실행 보기),
@@ -41,6 +42,9 @@ src/
 │  │                           바뀐 표시는 model/aiDraft의 diffRecipe로 앱이 비교, ↩ 고치기 전으로는 저장하면 비움, 📤 발행 설정·결과물 모양은 그대로,
 │  │                           결과로 고치기면 "🎁 #N 실행 결과도 함께 보고" — workflow_id·run_id를 같이 보냄),
 │  │                           ScheduleDialog(⏰ 예약), WorkflowBoard(사무실 화이트보드에서 여는 옆 패널)
+│  │                           🔑 단계 허락(StepGrants: 📋 단계 카드·🧩 살펴보기의 "이 단계에서 묻지 않는 일" 칩과 ＋ 허락 더하기 — 묶음과 지난 실행에서 물어본 것만,
+│  │                           model/grants: 담당이 바뀌면 비움 clearMovedGrants, ✨·💬 답은 허락을 안 가져옴 keepGrants, useGrantKinds),
+│  │                           🧪 무인 준비(ReadinessBox: ⏰ 예약 창과 🤖 제안 위, 🔑 늘 허용 고르기는 레시피 저장 — 경고만, useReadiness·readinessSummary, 레시피 카드의 🙋 배지)
 │  └─ skill/                   🧰 스킬 보관함(SkillLibrary: 가져오기·주소로 받기·검토·새 버전), 직원용 SkillPicker
 └─ shared/
    ├─ api/                     HTTP 클라이언트 기반(fetch 래퍼, ApiError, API_URL)
