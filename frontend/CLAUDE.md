@@ -38,7 +38,7 @@ src/
 │  │                           🔀 갈림길(model/branch: 조건·그 밖에·↩ 다시 화살표, 백엔드와 같은 규칙 branchProblems·edgeProblems, tidyBranch, 결과물이 안 갈 수 있는지 mayBeSkipped;
 │  │                           ↩ 화살표는 순서·한 줄·조상 계산에서 빠짐(forward). 🧩 화살표 누르면 EdgeInspector, 앞 노드로 끈 화살표는 조건을 적어야 생김,
 │  │                           조건 말풍선은 글자로만; 실행 보기의 🔀 기록·직접 고르기 model/run의 pathLabel·choiceLine — 앱이 적은 이유는 에이전트 출력이라 글자로만),
-│  │                           DraftDialog(＋ 새 레시피 = ✨ 말로 짜기 / 빈 레시피로 직접), TalkBar(💬 말로 고치기: 편집기의 지금 레시피를 보내고 답은 편집기에만,
+│  │                           DraftDialog(＋ 새 레시피 = ✨ 말로 짜기 → 🙋 질문 많아야 3개(QuestionList, model/askFirst: 답한 것만 보냄, 붙여넣기면 📄 긴 글인지 물음) / 묻지 말고 바로 / 빈 레시피로 직접; 편집기 띠의 "이렇게 반영했어요"는 becauseLines, 글자로만), TalkBar(💬 말로 고치기: 편집기의 지금 레시피를 보내고 답은 편집기에만,
 │  │                           바뀐 표시는 model/aiDraft의 diffRecipe로 앱이 비교, ↩ 고치기 전으로는 저장하면 비움, 📤 발행 설정·결과물 모양은 그대로,
 │  │                           결과로 고치기면 "🎁 #N 실행 결과도 함께 보고" — workflow_id·run_id를 같이 보냄),
 │  │                           ScheduleDialog(⏰ 예약), WorkflowBoard(사무실 화이트보드에서 여는 옆 패널)

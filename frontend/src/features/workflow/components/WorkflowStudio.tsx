@@ -8,7 +8,7 @@ import type { Approval } from "@/features/work";
 import { useRuns } from "../hooks/useRuns";
 import { useSchedules } from "../hooks/useSchedules";
 import { useWorkflows } from "../hooks/useWorkflows";
-import { recipeOf } from "../model/aiDraft";
+import { newRecipeOf } from "../model/aiDraft";
 import { lastRunOf, ratingEmoji } from "../model/recipe";
 import { statusLook } from "../model/run";
 import { schedulesOf } from "../model/schedule";
@@ -16,7 +16,7 @@ import type { WorkflowDraft } from "../types";
 import { DraftDialog } from "./DraftDialog";
 import { RecipeCard } from "./RecipeCard";
 import { RunView } from "./RunView";
-import { WorkflowEditor } from "./WorkflowEditor";
+import { type AskedFirst, WorkflowEditor } from "./WorkflowEditor";
 
 /** 💬 결과로 고치기: the editor opens and asks right away with the owner's words, looking at this run (`n`: a fresh
  * editor for each ask). */
@@ -25,7 +25,7 @@ type Fix = { runId: number; words: string; n: number };
 type View =
   | { kind: "workflow"; id: number; schedules?: boolean; fix?: Fix }
   // `start`: a ✨ AI draft to begin from (each new recipe opens a fresh editor: `n`)
-  | { kind: "new"; start?: WorkflowDraft; advice?: string; n?: number }
+  | { kind: "new"; start?: WorkflowDraft; advice?: string; asked?: AskedFirst; n?: number }
   | { kind: "run"; id: number }
   | null;
 
@@ -150,6 +150,7 @@ export function WorkflowStudio({
             workflow={null}
             initial={shown.start}
             advice={shown.advice}
+            asked={shown.asked}
             employees={employees}
             onDirty={markDirty}
             onSaved={(w) => {
@@ -238,9 +239,9 @@ export function WorkflowStudio({
           officeId={officeId}
           employees={employees.length}
           onClose={() => setDrawing(false)}
-          onDrawn={(d) => {
+          onDrawn={(d, answers, longAsked) => {
             setDrawing(false);
-            go({ kind: "new", start: recipeOf(d), advice: d.advice, n: ++drafts });
+            go({ kind: "new", start: newRecipeOf(d), advice: d.advice, asked: { answers, because: d.because ?? [], longAsked }, n: ++drafts });
           }}
           onBlank={() => {
             setDrawing(false);

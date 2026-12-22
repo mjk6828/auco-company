@@ -7,6 +7,7 @@ import { useGrantKinds } from "../hooks/useGrantKinds";
 import { useReadiness } from "../hooks/useReadiness";
 import { useWorkflowDraft } from "../hooks/useWorkflowDraft";
 import { type LookPart, type RecipeDiff, currentOf, diffRecipe, revised, touchLook, touchStep } from "../model/aiDraft";
+import { becauseLines } from "../model/askFirst";
 import { SKIPPABLE_RESULT, ancestors, edgeKey, edgeProblems, mayBeSkipped, sameEdge } from "../model/branch";
 import { RESULT_FORMATS, formatOf } from "../model/exportResult";
 import { freeSpot } from "../model/geometry";
@@ -30,7 +31,7 @@ import { GRANTS_CLEARED, clearMovedGrants, reassigned } from "../model/grants";
 import { publishProblem } from "../model/publish";
 import { MAX_ABOUT, MAX_EXAMPLE, MAX_HINT, guideOf, recipeBody, withLong } from "../model/recipe";
 import { chainOf, orderOf } from "../model/steps";
-import type { RunLook, Schedule, Workflow, WorkflowDraft, WorkflowEdge, WorkflowRun } from "../types";
+import type { Because, GivenAnswer, RunLook, Schedule, Workflow, WorkflowDraft, WorkflowEdge, WorkflowRun } from "../types";
 import { EdgeInspector } from "./EdgeInspector";
 import { NodeInspector } from "./NodeInspector";
 import { PublishSettings } from "./Publish";
@@ -53,6 +54,9 @@ const SAID_NOTHING: Said = { changes: [], advice: "", run: null };
 /** 💬 the editor just before one 말로 고치기 (↩ goes back to it). */
 type Before = { edits: Edits | null; marks: RecipeDiff | null; said: Said; cleared: string[] };
 
+/** 🙋 what the owner answered before ✨ drafted, and what the draft did with it (agent output: text only). */
+export type AskedFirst = { answers: GivenAnswer[]; because: Because[]; longAsked: boolean };
+
 /** Which mark the owner's own change clears. */
 type Touch = { step: string } | { look: LookPart };
 
@@ -72,6 +76,7 @@ export function WorkflowEditor({
   showSchedules = false,
   initial,
   advice = "",
+  asked,
   fix,
 }: {
   officeId: number;
@@ -94,6 +99,8 @@ export function WorkflowEditor({
   initial?: WorkflowDraft;
   /** The draft's advice (agent output: text only). */
   advice?: string;
+  /** 🙋 the answers the draft was made from. */
+  asked?: AskedFirst;
   /** 💬 결과로 고치기 (a saved recipe only): ask right away with the owner's words, looking at that finished run. */
   fix?: { runId: number; words: string };
 }) {
@@ -351,6 +358,7 @@ export function WorkflowEditor({
         <div className="rounded-2xl border-2 border-dashed border-[#c9b8ff] bg-[#f6f2ff] px-3 py-2 text-sm" role="note">
           <p>✨ AI 초안이에요. 단계를 읽어 보고 고친 뒤 💾 저장해 주세요. 저장하기 전에는 아무것도 실행되지 않아요.</p>
           {advice && <p className="mt-1 text-ink-soft">💡 {advice}</p>}
+          {asked && <Reflected asked={asked} draft={draft} employees={employees} />}
         </div>
       )}
       <TalkBar
@@ -709,5 +717,33 @@ function Changed() {
     <span className="ml-1 text-xs text-[#6b4fd8]" title="💬 말로 고치기에서 바뀌었어요" role="img" aria-label="바뀜">
       ✏️
     </span>
+  );
+}
+
+/** 🙋 "이렇게 반영했어요": each answer and the step that shows it. */
+function Reflected({ asked, draft, employees }: { asked: AskedFirst; draft: WorkflowDraft; employees: Employee[] }) {
+  const lines = becauseLines(asked.because, asked.answers, draft, (id) => employees.find((e) => e.id === id)?.name ?? "담당 없음");
+  const noLong = asked.longAsked && !Object.values(draft.fields ?? {}).some((f) => f.long);
+  if (lines.length === 0 && !noLong) return null;
+  return (
+    <div className="mt-2 border-t-2 border-dashed border-[#c9b8ff] pt-2">
+      {lines.length > 0 && (
+        <>
+          <p className="font-display">🙋 답해 주신 걸 이렇게 반영했어요</p>
+          <ul className="mt-1 flex flex-col gap-1">
+            {lines.map((l) => (
+              <li key={l.kind} className="break-words">
+                <b>{l.answer}</b> → {l.step}: {l.text}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {noLong && (
+        <p className="mt-1 text-[#c24a4a]">
+          📄 긴 글을 넣을 칸을 정하지 못했어요. 📋 레시피 카드의 채울 칸에서 긴 칸을 켜 주세요.
+        </p>
+      )}
+    </div>
   );
 }

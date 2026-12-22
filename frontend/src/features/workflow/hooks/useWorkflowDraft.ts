@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "@/shared/api";
 import { workflowApi } from "../api";
-import type { AiWorkflowDraft, RecipeNow, RunLook } from "../types";
+import type { GivenAnswer, RecipeNow, RunLook } from "../types";
 
 // When a draft was stopped last: the server needs a moment to end that claude run.
 let lastStop = 0;
@@ -25,13 +25,16 @@ export function useWorkflowDraft(officeId: number) {
     [],
   );
 
-  /** ✨ a new recipe from one line. */
-  const draw = (goal: string) => ask((signal) => workflowApi.draft(officeId, goal.trim(), signal));
+  /** 🙋 what to ask before drafting this goal. */
+  const ask = (goal: string) => send((signal) => workflowApi.questions(officeId, goal.trim(), signal));
+  /** ✨ a new recipe from one line (and the owner's answers). */
+  const draw = (goal: string, answers: GivenAnswer[] = [], long = false) =>
+    send((signal) => workflowApi.draft(officeId, goal.trim(), signal, answers, long));
   /** 💬 the editor's recipe changed as asked (`from`: also looking at that finished run). */
   const revise = (words: string, current: RecipeNow, from?: RunLook) =>
-    ask((signal) => workflowApi.revise(officeId, words.trim(), current, signal, from));
+    send((signal) => workflowApi.revise(officeId, words.trim(), current, signal, from));
 
-  async function ask(call: (signal: AbortSignal) => Promise<AiWorkflowDraft>): Promise<AiWorkflowDraft | null> {
+  async function send<T>(call: (signal: AbortSignal) => Promise<T>): Promise<T | null> {
     running.current?.abort();
     const ctrl = new AbortController();
     running.current = ctrl;
@@ -67,5 +70,5 @@ export function useWorkflowDraft(officeId: number) {
     setBusy(false);
   }
 
-  return { busy, error, draw, revise, stop };
+  return { busy, error, ask, draw, revise, stop };
 }

@@ -49,7 +49,11 @@ BY_ANSWER: dict[tuple[str, str], str] = {
     "'## 썸네일 문구', '## 대본'. result_format is 'youtube'.",
     ("use", "report"): "Others read it: the final step starts with the conclusion in a few lines, then the details, "
     "and can be shared as it is.",
-    ("use", "self"): "Only the owner uses it: keep the recipe short and the result easy to act on.",
+    (
+        "use",
+        "self",
+    ): "Only the owner uses it: a result that is easy to act on, no polishing step "
+    "just for looks. Still keep a step that checks the facts.",
     ("owner", "choose"): "The owner wants to decide something. A confirm step only says go or stop and cannot carry "
     "a choice to the next step, so what the owner decides is a blank filled in before the run, with a hint that "
     "'알아서' lets the employee choose; the prompt says what to do for '알아서'.",

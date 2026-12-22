@@ -176,3 +176,11 @@ def test_only_the_owners_word_makes_a_long_blank():
 
 def test_nothing_to_decide_never_drops_the_check_before_something_hard_to_undo():
     assert "hard to undo" in BY_ANSWER["owner", "none"]
+
+
+def test_a_button_that_only_says_something_else_is_left_out():
+    options = [("paste", "붙여넣어요"), ("web", "찾아요"), ("other", "다른 방법이에요")]
+    options += [("other", "그 외"), ("other", "다른 게 더 중요해요")]
+    assert [o.label for o in rq.read(raw(q(options=options)))[0].options] == ["붙여넣어요", "찾아요"]
+    real = q("done", "어떤 글이 좋아요?", (("other", "다른 사람도 읽기 쉽게"), ("other", "짧게")))
+    assert len(rq.read(raw(real))[0].options) == 2

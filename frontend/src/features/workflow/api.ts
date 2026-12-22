@@ -1,6 +1,8 @@
 import { json, req } from "@/shared/api";
 import type {
   AiWorkflowDraft,
+  GivenAnswer,
+  RecipeQuestions,
   GrantKind,
   Publication,
   PublishPreview,
@@ -20,8 +22,15 @@ import type {
 export const workflowApi = {
   list: (officeId: number) => req<Workflow[]>(`/api/offices/${officeId}/workflows`),
   /** ✨ 말로 짜기: a new recipe from one line. Aborting the signal stops the claude run on the server too. Nothing is saved. */
-  draft: (officeId: number, goal: string, signal?: AbortSignal) =>
-    req<AiWorkflowDraft>(`/api/offices/${officeId}/workflows/draft`, { method: "POST", body: json({ goal }), signal }),
+  draft: (officeId: number, goal: string, signal?: AbortSignal, answers: GivenAnswer[] = [], longMaterial = false) =>
+    req<AiWorkflowDraft>(`/api/offices/${officeId}/workflows/draft`, {
+      method: "POST",
+      body: json(answers.length ? { goal, answers, long_material: longMaterial } : { goal }),
+      signal,
+    }),
+  /** 🙋 at most three questions worth asking before ✨ drafts this goal. */
+  questions: (officeId: number, goal: string, signal?: AbortSignal) =>
+    req<RecipeQuestions>(`/api/offices/${officeId}/workflows/draft/questions`, { method: "POST", body: json({ goal }), signal }),
   /** 💬 말로 고치기: the editor's recipe changed as asked (same endpoint, same stopping). Nothing is saved. With
    * `from` (a finished run of that saved recipe) the AI also reads that run's results and rating (else 400). */
   revise: (officeId: number, ask: string, current: RecipeNow, signal?: AbortSignal, from?: RunLook) =>

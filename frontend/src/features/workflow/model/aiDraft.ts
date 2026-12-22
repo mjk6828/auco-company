@@ -1,5 +1,6 @@
 import type { AiWorkflowDraft, RecipeNow, WorkflowDraft } from "../types";
 import { fullEdge, isConditional } from "./branch";
+import { formatOf } from "./exportResult";
 import { MAX_TITLE, blanksOf } from "./graph";
 import { MAX_ABOUT, guideOf } from "./recipe";
 import { keepGrants } from "./grants";
@@ -22,6 +23,11 @@ export function recipeOf(d: AiWorkflowDraft): WorkflowDraft {
     ),
     deliverable: d.deliverable ?? null,
   };
+}
+
+/** ✨ a new recipe: also the 결과물 모양 it suggests (💬 never changes that). */
+export function newRecipeOf(d: AiWorkflowDraft): WorkflowDraft {
+  return { ...recipeOf(d), result_format: formatOf(d.result_format) };
 }
 
 /** 💬 the editor's recipe after the answer: the answer's picture and look, the owner's 📤 settings as they were, and

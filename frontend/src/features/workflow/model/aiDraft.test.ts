@@ -8,6 +8,7 @@ import {
   currentOf,
   diffRecipe,
   goalProblem,
+  newRecipeOf,
   promptStart,
   recipeOf,
   revised,
@@ -240,4 +241,11 @@ describe("📄 긴 칸 through 💬", () => {
     const sent = recipeBody(revised(moved, answer(moved))).fields;
     expect([sent?.가.long, sent?.나.long]).toEqual([false, true]);
   });
+});
+
+it("✨ takes the suggested 결과물 모양, 💬 keeps the editor's", () => {
+  const d = { ...answer, result_format: "blog" } as unknown as AiWorkflowDraft;
+  expect(newRecipeOf(d).result_format).toBe("blog");
+  expect(newRecipeOf({ ...d, result_format: "x" } as unknown as AiWorkflowDraft).result_format).toBe("plain");
+  expect(revised({ ...recipeOf(d), result_format: "youtube" }, d).result_format).toBe("youtube");
 });

@@ -64,6 +64,8 @@ SYSTEM = (
     "Rules:\n"
     "- Never ask what the goal already says, and never ask a question if the recipe would be the same whatever the "
     "answer. Fewer is better; none is fine. Each kind at most once, the most useful first.\n"
+    "- source and risk change a recipe the most: ask them before the others unless the goal already answers them. Work "
+    "that states facts (a review of code, minutes, a plan) has a risk.\n"
     f"- ask: one Korean question in plain, friendly words (해요체, at most {MAX_ASK} characters), about THIS work, "
     f"for someone who knows nothing about software. why: one short Korean line on what the answer changes (at most "
     f"{MAX_WHY} characters).\n"
@@ -200,6 +202,10 @@ def prompt(goal: str, members: Sequence[Member]) -> str:
     return "\n\n".join(parts)
 
 
+# "다른 방법이에요", "기타", "그 외": the app's own 직접 적기 says that already
+_ELSE = re.compile(r"(?:기타|그 ?외|그 ?밖에?|다른 ?(?:것|거|게|방법|방식|곳|용도|점)\S*(?: 더)?(?: \S+)?)[.!]?")
+
+
 def _line(value: Any) -> str:
     return " ".join(visible_text(value).split()) if isinstance(value, str) else ""
 
@@ -219,7 +225,7 @@ def _question(item: Any) -> Question | None:
         label = _line(o.get("label"))[:MAX_LABEL].strip()
         # one button per meaning: only 'other' may come more than once, with other words
         taken = any(x.label == label or (x.value == value and value != OTHER) for x in options)
-        if not label or taken or len(options) >= MAX_OPTIONS:
+        if not label or taken or (value == OTHER and _ELSE.fullmatch(label)) or len(options) >= MAX_OPTIONS:
             continue
         if type(item.get("suggested")) is int and item["suggested"] == i:
             suggested = len(options)

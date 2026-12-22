@@ -298,6 +298,41 @@ export interface AiWorkflowDraft {
   advice: string;
   /** 💬 what it changed, a few short lines (empty for a new draft). */
   changes: string[];
+  /** ✨ the 결과물 모양 it suggests; null for 💬 (the editor keeps its own). */
+  result_format?: ResultFormat | null;
+  /** 🙋 which step shows each answer (empty without answers). */
+  because?: Because[];
+}
+
+/** 🙋 one line of "이렇게 반영했어요" (agent output: text only). */
+export interface Because {
+  kind: string;
+  node_id: string;
+  text: string;
+}
+
+/** 🙋 a question before ✨ drafts (backend work/domain/recipe_questions.py; claude's words: text only). */
+export interface AskedQuestion {
+  kind: string;
+  ask: string;
+  why: string;
+  options: { value: string; label: string }[];
+  /** The place of the suggested option. */
+  suggested: number | null;
+}
+
+export interface RecipeQuestions {
+  questions: AskedQuestion[];
+  /** claude could not make any: these are the app's own. */
+  fallback: boolean;
+}
+
+/** 🙋 an answer sent back with the goal. */
+export interface GivenAnswer {
+  kind: string;
+  value: string;
+  ask: string;
+  text: string;
 }
 
 /** 💬 the recipe in the editor, sent to be changed (`current`; checked like a save). */
