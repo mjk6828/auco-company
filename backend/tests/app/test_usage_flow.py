@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -143,3 +144,27 @@ def test_recording_keeps_the_newest_limits_skips_nothing_used_and_never_breaks(t
     rec2(UsageTag(UsageKind.ORDER), AgentOutcome(AgentEnd.CRASHED, error="x"))  # nothing known: no record
     rec2(UsageTag(UsageKind.ORDER), AgentOutcome(AgentEnd.CANCELLED, usage=UsageNumbers(exact=False)))
     assert log.all() == []
+
+
+def test_a_draft_the_caller_gave_up_on_is_stopped_and_still_counted(tmp_path: Path):
+    runner = _StopsWithUsage(hold=True)
+    log = fresh_log(tmp_path)
+    ask = AskOnce(runner, "haiku", timeout_s=30, record_usage=RecordUsage(log))
+
+    async def go() -> str:
+        job = asyncio.create_task(ask("s", "p", "{}", tag=UsageTag(UsageKind.DRAFT, office_id=3)))
+        for _ in range(500):  # until the fake claude runs
+            if runner.running():
+                break
+            await asyncio.sleep(0.01)  # noqa: ASYNC110
+        workdir = runner.requests[-1].workdir
+        job.cancel()  # the browser left
+        with contextlib.suppress(asyncio.CancelledError):
+            await job
+        return workdir
+
+    workdir = asyncio.run(go())
+    assert not Path(workdir).exists()
+    assert runner.running() == []
+    (rec,) = log.all()
+    assert rec.tag == UsageTag(UsageKind.DRAFT, office_id=3) and rec.numbers.exact is False

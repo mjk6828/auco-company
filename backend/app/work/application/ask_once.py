@@ -63,24 +63,34 @@ class AskOnce:
             json_schema=schema,
         )
         job = asyncio.ensure_future(self.runner.run(request, _ignore, _ignore))
+        timed_out = True
         try:
             await asyncio.wait({job}, timeout=self.timeout_s)
-            if not job.done():
-                # too slow: stop claude and wait a little for its outcome, so what it used so far still counts
-                if self.runner.cancel(request.task_id):
-                    await asyncio.wait({job}, timeout=STOP_WAIT_S)
-                self._count(tag, job)
-                raise Unavailable(TOO_SLOW)
-            self._count(tag, job)
-            outcome = job.result()
+            timed_out = not job.done()
         finally:
-            if not job.done():  # the request itself was cancelled, or claude did not stop: end the run
-                job.cancel()
-                await asyncio.wait({job})
-            shutil.rmtree(workdir, ignore_errors=True)
+            # too slow, or the request itself was cancelled (the browser left): stop claude and wait a little for
+            # its outcome, so what it used so far still counts
+            try:
+                if not job.done():
+                    await self._stop(job, request.task_id)
+                self._count(tag, job)
+            finally:  # even if cancelled again while waiting: never leave the run going or the folder behind
+                if not job.done():
+                    job.cancel()
+                shutil.rmtree(workdir, ignore_errors=True)
+        if timed_out:
+            raise Unavailable(TOO_SLOW)
+        outcome = job.result()
         if outcome.end is not AgentEnd.DONE or not outcome.result:
             raise Unavailable(NO_ANSWER)
         return outcome.result
+
+    async def _stop(self, job: asyncio.Future[AgentOutcome], run_id: int) -> None:
+        if self.runner.cancel(run_id):
+            await asyncio.shield(asyncio.wait({job}, timeout=STOP_WAIT_S))
+        if not job.done():  # not spawned yet, or it did not stop: end the run itself
+            job.cancel()
+            await asyncio.shield(asyncio.wait({job}))
 
     def _count(self, tag: Optional[UsageTag], job: asyncio.Future[AgentOutcome]) -> None:
         if self.record_usage is None or not job.done() or job.cancelled() or job.exception() is not None:
