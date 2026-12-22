@@ -11,7 +11,8 @@ import type { Readiness, WorkflowLiveMessage } from "../types";
  */
 export function useReadiness(id: number | null, version = 0) {
   const [readiness, setReadiness] = useState<(Readiness & { of: number }) | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // kept with the recipe it is about: another recipe's failure is not this one's
+  const [error, setError] = useState<{ of: number; message: string } | null>(null);
   const online = useLiveStatus();
   const seq = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -26,7 +27,7 @@ export function useReadiness(id: number | null, version = 0) {
         setError(null);
       },
       (err: Error) => {
-        if (mine === seq.current) setError(err.message);
+        if (mine === seq.current) setError({ of: id, message: err.message });
       },
     );
   }, [id]);
@@ -54,5 +55,5 @@ export function useReadiness(id: number | null, version = 0) {
   });
 
   const shown = readiness && readiness.of === id ? readiness : null;
-  return { readiness: shown, error, reload: load };
+  return { readiness: shown, error: error && error.of === id ? error.message : null, reload: load };
 }

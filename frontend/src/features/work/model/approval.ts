@@ -28,18 +28,7 @@ export function isClipped(detail: string): boolean {
   return detail.length >= MAX_DETAIL && detail.endsWith("…");
 }
 
-// Characters that render as nothing (or reorder text) yet still run: bidi controls, zero-width, other controls.
-const HIDDEN = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
-
-/** Make invisible characters visible as ⟨U+XXXX⟩, so what the owner reads is what would run. */
-export function revealHidden(text: string): { text: string; hidden: boolean } {
-  let hidden = false;
-  const shown = text.replace(HIDDEN, (ch) => {
-    hidden = true;
-    return `⟨U+${ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟩`;
-  });
-  return { text: shown, hidden };
-}
+export { revealHidden } from "@/shared/text";
 
 /** "9:05" style countdown. */
 export function formatLeft(seconds: number): string {

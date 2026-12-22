@@ -18,6 +18,7 @@ export function StepList({
   problems,
   marks = null,
   kinds = [],
+  kindsError = null,
   readiness = null,
   cleared = [],
   onChange,
@@ -26,6 +27,8 @@ export function StepList({
   employees: Employee[];
   /** 🔑 the app's bundles and what the recipe's runs asked (for ＋ 허락 더하기). */
   kinds?: GrantKind[];
+  /** The bundles could not be loaded (why). */
+  kindsError?: string | null;
   readiness?: Readiness | null;
   /** 🔑 steps whose grants went because their employee changed. */
   cleared?: string[];
@@ -167,6 +170,7 @@ export function StepList({
                   draft={draft}
                   nodeId={id}
                   kinds={kinds}
+                  kindsError={kindsError}
                   readiness={readiness}
                   cleared={cleared.includes(id)}
                   label={`${i + 1}번째 단계`}

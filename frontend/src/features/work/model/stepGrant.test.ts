@@ -1,41 +1,33 @@
 import { describe, expect, it } from "vitest";
-import { bundleOf, stepButtonText, stepRemember } from "./stepGrant";
-
-const wf = { kind: "workflow" as const, node_id: "n3" };
+import { isJoinedCommand, stepButtonText, stepRemember } from "./stepGrant";
 
 describe("🔑 remembering on a recipe step", () => {
-  it("finds the smallest bundle by the first words", () => {
-    expect(bundleOf("git status")?.key).toBe("@git-look");
-    expect(bundleOf("git diff --stat")?.key).toBe("@git-look");
-    expect(bundleOf("git add docs/a.md")?.key).toBe("@git-save");
-    expect(bundleOf("git commit -m 'x'")?.key).toBe("@git-save");
-    expect(bundleOf("mkdir -p out/a")?.key).toBe("@mkdir");
-    expect(bundleOf("git switch main")).toBeNull();
-    expect(bundleOf("git statusx")).toBeNull();
-    expect(bundleOf("mkdirx a")).toBeNull();
-    expect(bundleOf("npm test")).toBeNull();
-  });
-
-  it("takes the backend's word when it has one", () => {
+  it("takes the backend's word", () => {
     const step = { node: "n3", name: "3. 토리", offer: { grant: "@git-save", label: "📝 git 새 브랜치에 기록" } };
-    const r = stepRemember({ tool: "Bash", rule: "Bash(git add a)", detail: "", step });
+    const r = stepRemember({ tool: "Bash", detail: "git add a", step });
     expect(r).toEqual({ kind: "bundle", grant: "@git-save", label: "📝 git 새 브랜치에 기록", step: "이 레시피의 '3. 토리' 단계" });
     expect(stepButtonText(r as never)).toBe("✅ 허용하고, 이 레시피의 '3. 토리' 단계에서는 늘 📝 git 새 브랜치에 기록");
-    expect(stepRemember({ tool: "Bash", rule: null, detail: "git add a && git commit -m x", step: { ...step, offer: null } })).toEqual({ kind: "joined" });
-    expect(stepRemember({ tool: "Write", rule: null, detail: "a > b", step: { ...step, offer: null } })).toBeNull();
-    expect(stepRemember({ tool: "Bash", rule: "Bash(ls)", detail: "", step: null }, wf)).toBeNull();
-    const rule = stepRemember({ tool: "Bash", rule: "Bash(npm test)", detail: "", step: { ...step, name: "", offer: { grant: "Bash(npm test)" } } });
+    const rule = stepRemember({ tool: "Bash", detail: "npm test", step: { ...step, name: "", offer: { grant: "Bash(npm test)" } } });
     expect(stepButtonText(rule as never)).toBe("✅ 허용하고, 이 단계에서는 이 명령 늘 허용");
   });
 
-  it("works it out from the task on a backend without it", () => {
-    expect(stepRemember({ tool: "Bash", rule: "Bash(git add a.md)", detail: "" }, { kind: "order", node_id: null })).toBeNull();
-    expect(stepRemember({ tool: "Bash", rule: "Bash(git add a.md)", detail: "" }, null)).toBeNull();
-    expect(stepRemember({ tool: "Bash", rule: "Bash(git add a.md)", detail: "" }, wf)).toMatchObject({ kind: "bundle", grant: "@git-save" });
-    expect(stepRemember({ tool: "Bash", rule: "Bash(npm test)", detail: "" }, wf)).toEqual({ kind: "rule", grant: "Bash(npm test)", step: "이 단계" });
-    expect(stepRemember({ tool: "WebFetch", rule: "WebFetch(domain:a.com)", detail: "" }, wf)).toMatchObject({ kind: "rule" });
-    expect(stepRemember({ tool: "Bash", rule: null, detail: "mkdir a; cd a" }, wf)).toEqual({ kind: "joined" });
-    expect(stepRemember({ tool: "Bash", rule: null, detail: "rm -rf build" }, wf)).toBeNull();
-    expect(stepRemember({ tool: "Write", rule: null, detail: "x" }, wf)).toBeNull();
+  it("says nothing outside a recipe step or on older requests without a step", () => {
+    expect(stepRemember({ tool: "Bash", detail: "ls", step: null })).toBeNull();
+    expect(stepRemember({ tool: "Bash", detail: "ls" })).toBeNull();
+  });
+
+  it("explains only joined commands when nothing can be remembered", () => {
+    const step = { node: "n3", name: "3. 토리", offer: null };
+    expect(stepRemember({ tool: "Bash", detail: "git add a && git commit -m x", step })).toEqual({ kind: "joined" });
+    expect(stepRemember({ tool: "Bash", detail: "rm -rf build", step })).toBeNull();
+    expect(stepRemember({ tool: "Write", detail: "a > b", step })).toBeNull();
+  });
+
+  it("spots joined shell commands like the backend", () => {
+    expect(isJoinedCommand("Bash", "mkdir a; cd a")).toBe(true);
+    expect(isJoinedCommand("Bash", "cat a | wc -l")).toBe(true);
+    expect(isJoinedCommand("Bash", "echo $(date)")).toBe(true);
+    expect(isJoinedCommand("Bash", "npm test")).toBe(false);
+    expect(isJoinedCommand("Write", "a && b")).toBe(false);
   });
 });

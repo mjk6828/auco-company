@@ -55,6 +55,7 @@ describe("🔑 grants on a step", () => {
     expect(grantLabel("Bash(npm test)", kinds)).toBe("💻 npm test");
     expect(grantLabel("WebFetch(domain:example.com)", kinds)).toBe("🌐 example.com 읽기");
     expect(grantLabel("WebSearch", kinds)).toBe("🔎 웹 검색");
+    expect(grantLabel("Bash(ls \u202Etxt)", kinds)).toBe("💻 ls ⟨U+202E⟩txt");
   });
 
   it("adds once, up to the limit, and removes", () => {
@@ -132,7 +133,30 @@ describe("🧪 readiness", () => {
     expect(offerPicks(r, kinds)).toEqual([
       { node: "n2", step: "2. 토리", grant: "@git-save", label: "📝 git 새 브랜치에 기록", plain: "명령을 실행하려고 해요", summary: "Bash: git add a.md" },
     ]);
-    expect(unrememberable(r)).toBe(1);
+    expect(unrememberable(r)).toEqual({ joined: 0, other: 1 });
+  });
+
+  it("never offers what hides characters, and tells joined commands from the rest", () => {
+    const r: Readiness = {
+      runs_seen: 3,
+      status: "asks",
+      steps: [
+        {
+          node: "n1",
+          name: "1. 토리",
+          asks: [
+            ask({ summary: "Bash: git add \u200Ba.md" }),
+            ask({ offer: { grant: "Bash(npm test\u202E)" }, summary: "Bash: npm test" }),
+            ask({ offer: null, summary: "Bash: git add a && git commit -m x" }),
+            ask({ offer: null, summary: "Bash: rm -rf build" }),
+            ask({ offer: null, summary: "Write: notes.md" }),
+          ],
+        },
+      ],
+    };
+    expect(offerPicks(r, kinds)).toEqual([]);
+    expect(grantChoices(node("n1", 1, ["@git-look", "@git-save", "@mkdir"]), kinds, r)).toEqual([]);
+    expect(unrememberable(r)).toEqual({ joined: 1, other: 4 });
   });
 
   it("adds the picked grants to the saved recipe, skipping steps that are gone", () => {

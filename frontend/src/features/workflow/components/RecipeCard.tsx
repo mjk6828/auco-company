@@ -58,7 +58,10 @@ export function RecipeCard({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
-  const { readiness } = useReadiness(w.id, w.version);
+  // 🧪 only for a recipe that runs with nobody watching (a ⏰ schedule on, or 🤖 자동 올리기): a board of recipes run by
+  // hand does not ask the server once per card
+  const unattended = schedules.some((s) => s.enabled) || w.publish_stage === "auto";
+  const { readiness } = useReadiness(unattended ? w.id : null, w.version);
   const cannot = problems(draftOf(w), employees.map((e) => e.id)).run[0] ?? null;
   const faces = [...new Set(w.nodes.map((n) => n.employee_id))]
     .map((id) => employees.find((e) => e.id === id))

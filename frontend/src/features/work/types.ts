@@ -73,9 +73,10 @@ export interface Approval {
   can_remember: boolean;
   rule: string | null;
   /** 🔑 a recipe step's request: which step, and what "허용하고, 이 단계에서는 늘 …" would remember there (offer null:
-   * nothing can be, e.g. joined commands). null: not a recipe step. Missing on backends without it: see
-   * `model/stepGrant` (the card then works it out from the task). */
+   * nothing can be, e.g. joined commands). null: not a recipe step. See `model/stepGrant`. */
   step?: ApprovalStep | null;
+  /** Only in a decision's answer: allowed, but "이 단계에서는 늘 허용" could not be remembered (why, in Korean). */
+  note?: string;
   status: ApprovalStatus;
   created_at: string;
   expires_at: string;

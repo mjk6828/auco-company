@@ -50,7 +50,7 @@ type Said = { changes: string[]; advice: string; run: number | null };
 const SAID_NOTHING: Said = { changes: [], advice: "", run: null };
 
 /** 💬 the editor just before one 말로 고치기 (↩ goes back to it). */
-type Before = { edits: Edits | null; marks: RecipeDiff | null; said: Said };
+type Before = { edits: Edits | null; marks: RecipeDiff | null; said: Said; cleared: string[] };
 
 /** Which mark the owner's own change clears. */
 type Touch = { step: string } | { look: LookPart };
@@ -122,7 +122,7 @@ export function WorkflowEditor({
   const [prefill, setPrefill] = useState(fix?.words ?? "");
   // 🔑 the app's bundles, what this recipe's runs asked (offered in ＋ 허락 더하기), and the steps whose grants went
   // because their employee changed (until 💾 저장)
-  const { kinds } = useGrantKinds();
+  const { kinds, error: kindsError } = useGrantKinds();
   const { readiness } = useReadiness(workflow?.id ?? null, workflow?.version ?? 0);
   const [cleared, setCleared] = useState<string[]>([]);
 
@@ -167,7 +167,7 @@ export function WorkflowEditor({
   async function ask(words: string): Promise<boolean> {
     const before = draft;
     setPending(null); // a ↩ still waiting for its condition is not part of what goes
-    const back: Before = { edits, marks, said };
+    const back: Before = { edits, marks, said, cleared };
     const from = look ?? undefined;
     const answer = await talk.revise(words, currentOf(before), from);
     if (!answer) return false;
@@ -194,6 +194,7 @@ export function WorkflowEditor({
     setEdits(back.edits);
     setMarks(back.marks);
     setSaid(back.said);
+    setCleared(back.cleared); // the steps whose grants went are back as they were
     setNote(null);
     onDirty?.(back.edits !== null || (workflow === null && initial !== undefined));
   }
@@ -564,6 +565,7 @@ export function WorkflowEditor({
               draft={draft}
               employees={employees}
               kinds={kinds}
+              kindsError={kindsError}
               readiness={readiness}
               cleared={cleared}
               problems={issues.nodes}
@@ -638,6 +640,7 @@ export function WorkflowEditor({
                     employees={employees}
                     problems={issues.nodes[node] ?? []}
                     kinds={kinds}
+                    kindsError={kindsError}
                     readiness={readiness}
                     cleared={cleared.includes(node)}
                     onChange={(d) => change(d, { step: node })}

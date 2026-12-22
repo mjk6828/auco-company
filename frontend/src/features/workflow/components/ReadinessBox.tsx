@@ -41,11 +41,11 @@ export function ReadinessBox({
   const picks = offerPicks(readiness, kinds);
   const stuck = unrememberable(readiness);
   const keyOf = (p: { node: string; grant: string }) => `${p.node}\u0000${p.grant}`;
+  // only what is still offered: after a refetch a ticked ask may be covered or gone
+  const chosen = picks.filter((p) => picked.includes(keyOf(p)));
 
   async function save() {
-    if (sending.current || unsaved) return;
-    const chosen = picks.filter((p) => picked.includes(keyOf(p)));
-    if (!chosen.length) return;
+    if (sending.current || unsaved || !chosen.length) return;
     sending.current = true;
     setBusy(true);
     setNote(null);
@@ -58,7 +58,9 @@ export function ReadinessBox({
       const added = chosen.length - skipped;
       setNote(
         `🔑 ${added}개를 늘 허용했어요. 다음 실행부터 그 단계에서는 묻지 않아요.` +
-          (skipped ? ` ${skipped}개는 단계가 없거나 허락이 꽉 차서 못 넣었어요.` : ""),
+          (skipped ? ` ${skipped}개는 단계가 없거나 허락이 꽉 차서 못 넣었어요.` : "") +
+          // the server turns 🤖 back to confirm when a step's grants change
+          (w.publish_stage === "auto" && saved.publish_stage !== "auto" ? " 🤖 자동 올리기는 확인 후 올리기로 돌아갔어요." : ""),
       );
     } catch (err) {
       setNote((err as Error).message);
@@ -85,9 +87,14 @@ export function ReadinessBox({
               ))}
             </ul>
           )}
-          {summary.state === "asks" && stuck > 0 && (
+          {summary.state === "asks" && stuck.joined > 0 && (
             <p className="text-ink-soft">
-              🧹 {stuck}가지는 명령을 이어 붙여서 기억할 수 없어요. 하나씩 실행하게 지시를 고치면 기억할 수 있어요.
+              🧹 {stuck.joined}가지는 명령을 이어 붙여서 기억할 수 없어요. 하나씩 실행하게 지시를 고치면 기억할 수 있어요.
+            </p>
+          )}
+          {summary.state === "asks" && stuck.other > 0 && (
+            <p className="text-ink-soft">
+              🙋 {stuck.other}가지는 늘 허용으로 기억할 수 없어요(지우기·올리기 같은 명령, 파일 고치기 등). 그때그때 물어봐요.
             </p>
           )}
           {summary.state === "asks" && picks.length > 0 && !picking && (
@@ -104,7 +111,7 @@ export function ReadinessBox({
           {summary.state === "asks" && picks.length > 0 && unsaved && (
             <p className="text-ink-soft">편집기에 저장하지 않은 바뀐 곳이 있어요. 먼저 💾 저장하면 여기서 고를 수 있어요.</p>
           )}
-          {picking && (
+          {picking && picks.length > 0 && (
             <div className="flex flex-col gap-1.5 rounded-xl bg-white p-2">
               <ul className="flex flex-col gap-1">
                 {picks.map((p) => {
@@ -137,7 +144,7 @@ export function ReadinessBox({
                 <button
                   type="button"
                   className="btn btn-primary !px-3 !py-1 text-xs"
-                  disabled={busy || unsaved || picked.length === 0}
+                  disabled={busy || unsaved || chosen.length === 0}
                   onClick={save}
                 >
                   ✅ 고른 것 늘 허용

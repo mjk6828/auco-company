@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { revealHidden } from "@/shared/text";
 import { GRANTS_CLEARED, MAX_GRANTS, addGrant, grantChoices, grantLabel, grantsOf, isBundle, removeGrant } from "../model/grants";
 import type { GrantKind, Readiness, WorkflowDraft } from "../types";
 
@@ -13,6 +14,7 @@ export function StepGrants({
   draft,
   nodeId,
   kinds,
+  kindsError = null,
   readiness,
   cleared = false,
   label,
@@ -21,6 +23,8 @@ export function StepGrants({
   draft: WorkflowDraft;
   nodeId: string;
   kinds: GrantKind[];
+  /** The bundles could not be loaded (why). */
+  kindsError?: string | null;
   readiness: Readiness | null;
   /** Its employee just changed and its grants went. */
   cleared?: boolean;
@@ -36,7 +40,7 @@ export function StepGrants({
   const choices = grantChoices(node, kinds, readiness);
   const bundles = choices.filter((c) => c.from === "bundle");
   const asked = choices.filter((c) => c.from === "asked");
-  const rulesOf = (g: string) => (isBundle(g) ? (kinds.find((k) => k.key === g)?.rules ?? []) : [g]);
+  const rulesOf = (g: string) => (isBundle(g) ? (kinds.find((k) => k.key === g)?.rules ?? []) : [g]).map((r) => revealHidden(r).text);
 
   return (
     <div className="flex flex-col gap-1.5 rounded-xl bg-[#fffaf0] px-3 py-2 text-sm" role="group" aria-label={`${label} 허락`}>
@@ -77,7 +81,12 @@ export function StepGrants({
       {picking && (
         <div className="flex flex-col gap-2 rounded-xl bg-white p-2">
           {full && <p className="text-xs text-ink-soft">허락은 한 단계에 {MAX_GRANTS}개까지예요. 하나를 빼고 더해 주세요.</p>}
-          {kinds.length === 0 && asked.length === 0 && <p className="text-xs text-ink-soft">고를 수 있는 허락을 불러오는 중이에요…</p>}
+          {kindsError ? (
+            <p className="text-xs text-[#c24a4a]">앱이 정한 묶음을 불러오지 못했어요: {kindsError}</p>
+          ) : (
+            kinds.length === 0 &&
+            asked.length === 0 && <p className="text-xs text-ink-soft">고를 수 있는 허락을 불러오는 중이에요…</p>
+          )}
           {bundles.length > 0 && (
             <Choices title="앱이 정한 묶음" choices={bundles} full={full} onPick={(g) => onChange(addGrant(draft, nodeId, g))} />
           )}

@@ -12,6 +12,7 @@ export function NodeInspector({
   employees,
   problems,
   kinds = [],
+  kindsError = null,
   readiness = null,
   cleared = false,
   onChange,
@@ -23,6 +24,8 @@ export function NodeInspector({
   problems: string[];
   /** 🔑 the app's bundles and what the recipe's runs asked. */
   kinds?: GrantKind[];
+  /** The bundles could not be loaded (why). */
+  kindsError?: string | null;
   readiness?: Readiness | null;
   /** 🔑 its grants went because its employee changed. */
   cleared?: boolean;
@@ -100,6 +103,7 @@ export function NodeInspector({
         draft={draft}
         nodeId={node.id}
         kinds={kinds}
+        kindsError={kindsError}
         readiness={readiness}
         cleared={cleared}
         label="이 노드"

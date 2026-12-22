@@ -1,3 +1,4 @@
+import { isJoinedShell, revealHidden } from "@/shared/text";
 import type { GrantKind, Readiness, ReadinessAsk, Workflow, WorkflowDraft, WorkflowNode } from "../types";
 import { draftOf } from "./graph";
 
@@ -15,15 +16,24 @@ export function isBundle(grant: string): boolean {
   return grant.startsWith("@");
 }
 
-/** A grant in words: a bundle's label, else the rule made readable ("💻 npm test", "🌐 example.com 읽기"). */
+/** A grant in words: a bundle's label, else the rule made readable ("💻 npm test", "🌐 example.com 읽기"). A rule
+ * came from what an agent asked: hidden characters show as ⟨U+…⟩. */
 export function grantLabel(grant: string, kinds: GrantKind[]): string {
-  if (isBundle(grant)) return kinds.find((k) => k.key === grant)?.label ?? grant;
+  if (isBundle(grant)) return revealHidden(kinds.find((k) => k.key === grant)?.label ?? grant).text;
   const bash = /^Bash\((.+)\)$/.exec(grant);
-  if (bash) return `💻 ${bash[1]}`;
   const site = /^WebFetch\(domain:(.+)\)$/.exec(grant);
-  if (site) return `🌐 ${site[1]} 읽기`;
-  if (grant === "WebSearch") return "🔎 웹 검색";
-  return grant;
+  const words = bash ? `💻 ${bash[1]}` : site ? `🌐 ${site[1]} 읽기` : grant === "WebSearch" ? "🔎 웹 검색" : grant;
+  return revealHidden(words).text;
+}
+
+/** An offer whose words hide characters (bidi, zero-width…) is never offered: what is shown may not be what runs. */
+function hiddenIn(ask: ReadinessAsk): boolean {
+  return [ask.offer?.grant ?? "", ask.offer?.label ?? "", ask.plain, ask.summary].some((t) => revealHidden(t).hidden);
+}
+
+/** What can be offered for an ask: not covered, something to remember, nothing hidden in it. */
+function offerOf(ask: ReadinessAsk) {
+  return ask.offer && !ask.covered && !hiddenIn(ask) ? ask.offer : null;
 }
 
 /** The step's grants with one more (nothing when it is there already or the step is full). */
@@ -91,14 +101,21 @@ export function grantChoices(node: Pick<WorkflowNode, "id" | "grants">, kinds: G
   const have = grantsOf(node);
   const out: GrantChoice[] = kinds
     .filter((k) => !have.includes(k.key) && !coveredBundle(k, have, kinds))
-    .map((k) => ({ grant: k.key, label: k.label, about: k.about, detail: k.rules, from: "bundle" }));
+    .map((k) => ({
+      grant: k.key,
+      label: revealHidden(k.label).text,
+      about: revealHidden(k.about).text,
+      detail: k.rules.map((r) => revealHidden(r).text),
+      from: "bundle",
+    }));
   const seen = new Set([...have, ...out.map((c) => c.grant)]);
   for (const ask of readiness?.steps.find((s) => s.node === node.id)?.asks ?? []) {
-    if (!ask.offer || ask.covered || seen.has(ask.offer.grant)) continue;
-    seen.add(ask.offer.grant);
+    const offer = offerOf(ask);
+    if (!offer || seen.has(offer.grant)) continue;
+    seen.add(offer.grant);
     out.push({
-      grant: ask.offer.grant,
-      label: ask.offer.label || grantLabel(ask.offer.grant, kinds),
+      grant: offer.grant,
+      label: offer.label || grantLabel(offer.grant, kinds),
       about: ask.plain || ask.summary,
       detail: [ask.summary],
       from: "asked",
@@ -154,21 +171,22 @@ export interface OfferPick {
   summary: string;
 }
 
-/** Every remembered-able ask not covered yet, once per step and grant. */
+/** Every remembered-able ask not covered yet (nothing hidden in it), once per step and grant. */
 export function offerPicks(r: Readiness | null, kinds: GrantKind[]): OfferPick[] {
   const out: OfferPick[] = [];
   const seen = new Set<string>();
   for (const s of r?.steps ?? [])
     for (const a of s.asks) {
-      if (!a.offer || a.covered) continue;
-      const key = `${s.node}\u0000${a.offer.grant}`;
+      const offer = offerOf(a);
+      if (!offer) continue;
+      const key = `${s.node}\u0000${offer.grant}`;
       if (seen.has(key)) continue;
       seen.add(key);
       out.push({
         node: s.node,
         step: s.name,
-        grant: a.offer.grant,
-        label: a.offer.label || grantLabel(a.offer.grant, kinds),
+        grant: offer.grant,
+        label: offer.label || grantLabel(offer.grant, kinds),
         plain: a.plain || a.summary,
         summary: a.summary,
       });
@@ -176,9 +194,18 @@ export function offerPicks(r: Readiness | null, kinds: GrantKind[]): OfferPick[]
   return out;
 }
 
-/** Asks that can't be remembered (joined commands…): the owner should change the step's order instead. */
-export function unrememberable(r: Readiness | null): number {
-  return (r?.steps ?? []).reduce((sum, s) => sum + s.asks.filter((a) => open(a) && !a.offer).length, 0);
+/** Asks still open that 🔑 늘 허용 can't take: `joined` shell commands (running them one at a time would fix it), and
+ * `other` (risky commands, file edits, words with hidden characters…: they are asked each time). */
+export function unrememberable(r: Readiness | null): { joined: number; other: number } {
+  let joined = 0;
+  let other = 0;
+  for (const s of r?.steps ?? [])
+    for (const a of s.asks) {
+      if (!open(a) || offerOf(a)) continue;
+      if (!hiddenIn(a) && a.summary.startsWith("Bash: ") && isJoinedShell(a.summary.slice("Bash: ".length))) joined++;
+      else other++;
+    }
+  return { joined, other };
 }
 
 /** The saved recipe with the picked grants added (steps gone or full are skipped: `skipped` counts them). */

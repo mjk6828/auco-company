@@ -52,7 +52,7 @@ export function ScheduleDialog({
           정한 요일·시각(이 컴퓨터 시간)에 <b>저장된 그림</b>으로 실행해요. 앱이 꺼져 있던 시각은 건너뛰어요.
         </p>
         <p className="rounded-2xl bg-[#fff3d6] px-3 py-2 text-xs">
-          🙋 사람이 없을 때도 실행돼요. 직원이 승인을 물으면 10분 안에 답이 없을 때 그 노드가 실패해요. 앞 실행이 아직 안
+          🙋 사람이 없을 때도 실행돼요. 직원이 승인을 물으면 2시간 안에 답이 없을 때 그 노드가 실패해요. 앞 실행이 아직 안
           끝났으면 그 시각은 건너뛰어요.
         </p>
         <ReadinessBox workflow={workflow} unsaved={unsaved} onSaved={onWorkflowSaved} />
