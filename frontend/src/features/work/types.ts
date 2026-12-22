@@ -72,10 +72,22 @@ export interface Approval {
   /** "이 명령은 항상 허용" is offered (the server decided the rule is safe and exact). */
   can_remember: boolean;
   rule: string | null;
+  /** 🔑 a recipe step's request: which step, and what "허용하고, 이 단계에서는 늘 …" would remember there (offer null:
+   * nothing can be, e.g. joined commands). null: not a recipe step. Missing on backends without it: see
+   * `model/stepGrant` (the card then works it out from the task). */
+  step?: ApprovalStep | null;
   status: ApprovalStatus;
   created_at: string;
   expires_at: string;
   decided_at: string | null;
+}
+
+/** 🔑 the recipe step an approval came from (backend `ApprovalView.step`). */
+export interface ApprovalStep {
+  node: string;
+  /** "3. 토리" (empty when unknown). */
+  name: string;
+  offer: { grant: string; label?: string } | null;
 }
 
 /** Live messages owned by work (see backend hub). */

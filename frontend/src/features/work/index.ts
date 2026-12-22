@@ -12,6 +12,7 @@ export { activeRoutine } from "./model/routine";
 export type {
   Approval,
   ApprovalStatus,
+  ApprovalStep,
   MorningResult,
   Task,
   TaskEvent,

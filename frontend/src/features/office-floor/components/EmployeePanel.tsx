@@ -124,7 +124,14 @@ export function EmployeePanel({
       {approvals.length > 0 && (
         <div className="space-y-2 border-t-2 border-line px-4 pt-3">
           {approvals.map((a) => (
-            <ApprovalCard key={a.id} approval={a} name={employee.name} workdir={workdir} onDecided={onDecided} />
+            <ApprovalCard
+              key={a.id}
+              approval={a}
+              name={employee.name}
+              workdir={workdir}
+              task={tasks.find((t) => t.id === a.task_id) ?? null}
+              onDecided={onDecided}
+            />
           ))}
         </div>
       )}
