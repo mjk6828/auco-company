@@ -9,20 +9,17 @@ Docs: docs/specs/2026-12-19-workflow-draft.md, docs/specs/2026-12-20-talk-recipe
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import Any, Optional
 
 from ...shared.domain import Conflict, Invalid, NotFound
 from ..domain import workflow_draft
-from ..domain.ports import MemberDirectory, RunRepository, TaskRepository, WorkplaceDirectory
+from ..domain.ports import Ask, MemberDirectory, RunRepository, TaskRepository, WorkplaceDirectory
 from ..domain.task import TaskStatus
+from ..domain.usage import UsageKind, UsageTag
 from ..domain.workflow import Workflow
 from ..domain.workflow_run import RunStatus
 from .workflows import EdgeIn, LookIn, NodeIn, _picture, _present
-
-# AskOnce: (system, prompt, json schema) → the answer's JSON text; talk-only, no tools, an empty temporary folder
-Ask = Callable[[str, str, str], Awaitable[str]]
 
 BUSY = "이미 초안을 그리고 있어요. 끝나면 다시 눌러 주세요."
 NOBODY = "먼저 직원을 채용해 주세요. 초안은 이 사무실 직원으로만 그려요."
@@ -111,7 +108,12 @@ class DraftWorkflow:
         if self._busy.locked():
             raise Conflict(BUSY)
         async with self._busy:
-            raw = await self.ask(workflow_draft.SYSTEM, workflow_draft.prompt(checked, team), workflow_draft.SCHEMA)
+            raw = await self.ask(
+                workflow_draft.SYSTEM,
+                workflow_draft.prompt(checked, team),
+                workflow_draft.SCHEMA,
+                tag=UsageTag(UsageKind.DRAFT, office_id=office_id),
+            )
             return _view(workflow_draft.read(raw, team))
 
     def _look(self, office_id: int, workflow_id: Optional[int], run_id: int) -> workflow_draft.RunLook:
@@ -168,5 +170,6 @@ class DraftWorkflow:
             raise Conflict(BUSY)
         async with self._busy:
             prompt = workflow_draft.revise_prompt(checked, wf, team, look)
-            raw = await self.ask(workflow_draft.SYSTEM, prompt, workflow_draft.SCHEMA)
+            tag = UsageTag(UsageKind.DRAFT, office_id=office_id, workflow_id=workflow_id)
+            raw = await self.ask(workflow_draft.SYSTEM, prompt, workflow_draft.SCHEMA, tag=tag)
             return _view(workflow_draft.read(raw, team, wf))

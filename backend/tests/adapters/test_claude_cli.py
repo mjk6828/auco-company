@@ -9,12 +9,14 @@ import json
 import os
 import re
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from app.work.domain.ports import AgentEnd, AgentOutcome, AgentOutput, AgentRequest
 from app.work.domain.task import LogKind
+from app.work.domain.usage import UsageNumbers
 from app.work.infrastructure.claude_cli import ClaudeCliRunner
 
 FAKE = Path(__file__).resolve().parent.parent / "fake_claude.py"
@@ -71,7 +73,27 @@ def scenario(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
 def test_success_reports_result_cost_session_and_diary(fake_bin, tmp_path, monkeypatch, record):
     scenario(monkeypatch, "success")
     outcome, outputs, sessions = run(ClaudeCliRunner(fake_bin), request(tmp_path))
-    assert outcome == AgentOutcome(AgentEnd.DONE, result="최종 보고", cost_usd=0.0123, session_id="fake-session-1")
+    assert (outcome.end, outcome.result, outcome.cost_usd, outcome.session_id) == (
+        AgentEnd.DONE,
+        "최종 보고",
+        0.0123,
+        "fake-session-1",
+    )
+    # 💰 the result line's totals; the model that cost the most
+    assert outcome.usage == UsageNumbers(
+        model="claude-haiku-5-5",
+        input_tokens=8,
+        output_tokens=47,
+        cache_read_tokens=900,
+        cache_write_tokens=900,
+        cost_usd=0.0123,
+        duration_ms=1234,
+        turns=2,
+        exact=True,
+    )
+    assert outcome.limits is not None
+    assert [(w.name, w.used) for w in outcome.limits.windows] == [("five_hour", 0.05), ("seven_day", 0.17)]
+    assert outcome.limits.windows[0].resets_at == datetime.fromtimestamp(1797958800, tz=UTC)
     assert sessions == ["fake-session-1"]
     assert [(o.kind, o.summary) for o in outputs] == [
         (LogKind.TOOL, "Bash: ls -la docs"),  # whitespace collapsed
@@ -179,6 +201,11 @@ def test_cancel_stops_the_process(fake_bin, tmp_path, monkeypatch):
     outcome, stopped, again = asyncio.run(go())
     assert stopped and outcome.end is AgentEnd.CANCELLED
     assert again is False  # nothing left to cancel
+    # 💰 no result line: what the messages had said so far, each message once, no cost
+    assert outcome.usage is not None and outcome.usage.exact is False
+    assert (outcome.usage.input_tokens, outcome.usage.output_tokens, outcome.usage.cache_write_tokens) == (3, 40, 900)
+    assert outcome.usage.cost_usd is None and outcome.usage.model == "claude-haiku-5-5"
+    assert outcome.usage.turns == 1 and (outcome.usage.duration_ms or 0) > 0
 
 
 def test_cancel_unknown_task_is_false(fake_bin):

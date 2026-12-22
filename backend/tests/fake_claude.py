@@ -150,14 +150,33 @@ def main():
     if scenario == "garbage":
         print("not json at all", flush=True)
         emit(["a", "list", "is", "not", "a", "message"])
+    # 💰 like the real CLI: one message per content block, each repeating its message's id and usage
+    first_usage = {
+        "input_tokens": 3,
+        "output_tokens": 40,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 900,
+    }
+    for block in (
+        {"type": "tool_use", "name": "Bash", "input": {"command": "ls   -la\n  docs"}},
+        {"type": "tool_use", "name": "Mystery", "input": {"x": 1}},
+    ):
+        emit(
+            {
+                "type": "assistant",
+                "message": {"id": "msg_1", "model": "claude-haiku-5-5", "usage": first_usage, "content": [block]},
+            }
+        )
     emit(
         {
-            "type": "assistant",
-            "message": {
-                "content": [
-                    {"type": "tool_use", "name": "Bash", "input": {"command": "ls   -la\n  docs"}},
-                    {"type": "tool_use", "name": "Mystery", "input": {"x": 1}},
-                ]
+            "type": "rate_limit_event",
+            "rate_limit_info": {
+                "status": "allowed",
+                "unifiedWindows": {
+                    "five_hour": {"utilization": 0.05, "resetsAt": 1797958800, "status": "allowed"},
+                    "seven_day": {"utilization": 0.17, "resetsAt": 1798236000, "status": "allowed"},
+                    "../bad name": {"utilization": 0.5},
+                },
             },
         }
     )
@@ -181,7 +200,12 @@ def main():
     emit(
         {
             "type": "assistant",
-            "message": {"content": [{"type": "text", "text": "  다 했어요  "}, {"type": "text", "text": "   "}]},
+            "message": {
+                "id": "msg_2",
+                "model": "claude-haiku-5-5",
+                "usage": {"input_tokens": 5, "output_tokens": 7, "cache_read_input_tokens": 900},
+                "content": [{"type": "text", "text": "  다 했어요  "}, {"type": "text", "text": "   "}],
+            },
         }
     )
     if scenario == "error_result":
@@ -198,6 +222,18 @@ def main():
             "result": "최종 보고",
             "session_id": sid,
             "total_cost_usd": 0.0123,
+            "usage": {
+                "input_tokens": 8,
+                "output_tokens": 47,
+                "cache_read_input_tokens": 900,
+                "cache_creation_input_tokens": 900,
+            },
+            "modelUsage": {
+                "claude-haiku-5-5": {"costUSD": 0.012},
+                "claude-tiny-1": {"costUSD": 0.0003},
+            },
+            "duration_ms": 1234,
+            "num_turns": 2,
         }
     )
     return 0

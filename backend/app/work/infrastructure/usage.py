@@ -1,0 +1,107 @@
+"""💰 usage records: one SQL row per claude process (numbers, ids and the model's name only)."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Optional
+
+from sqlmodel import Field, SQLModel, col, delete, select
+
+from ...shared.domain import utcnow
+from ...shared.infrastructure.db import Database
+from ..domain.usage import UsageKind, UsageNumbers, UsageRecord, UsageTag
+
+
+class UsageRow(SQLModel, table=True):
+    __tablename__ = "usage"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    at: datetime = Field(default_factory=utcnow, index=True)
+    kind: str
+    office_id: Optional[int] = Field(default=None, index=True)
+    employee_id: Optional[int] = None
+    task_id: Optional[int] = Field(default=None, index=True)
+    run_id: Optional[int] = Field(default=None, index=True)
+    workflow_id: Optional[int] = None
+    issue_id: Optional[int] = None
+    division_issue_id: Optional[int] = None
+    model: Optional[str] = None
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    cache_read_tokens: Optional[int] = None
+    cache_write_tokens: Optional[int] = None
+    cost_usd: Optional[float] = None
+    duration_ms: Optional[int] = None
+    turns: Optional[int] = None
+    exact: bool = True
+
+
+def _domain(r: UsageRow) -> UsageRecord:
+    return UsageRecord(
+        tag=UsageTag(
+            kind=UsageKind(r.kind),
+            office_id=r.office_id,
+            employee_id=r.employee_id,
+            task_id=r.task_id,
+            run_id=r.run_id,
+            workflow_id=r.workflow_id,
+            issue_id=r.issue_id,
+            division_issue_id=r.division_issue_id,
+        ),
+        numbers=UsageNumbers(
+            model=r.model,
+            input_tokens=r.input_tokens,
+            output_tokens=r.output_tokens,
+            cache_read_tokens=r.cache_read_tokens,
+            cache_write_tokens=r.cache_write_tokens,
+            cost_usd=r.cost_usd,
+            duration_ms=r.duration_ms,
+            turns=r.turns,
+            exact=r.exact,
+        ),
+        at=r.at,
+        id=r.id,
+    )
+
+
+class SqlUsageLog:
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    def add(self, record: UsageRecord) -> UsageRecord:
+        t, n = record.tag, record.numbers
+        with self.db.session() as s:
+            row = UsageRow(
+                at=record.at,
+                kind=t.kind.value,
+                office_id=t.office_id,
+                employee_id=t.employee_id,
+                task_id=t.task_id,
+                run_id=t.run_id,
+                workflow_id=t.workflow_id,
+                issue_id=t.issue_id,
+                division_issue_id=t.division_issue_id,
+                model=n.model,
+                input_tokens=n.input_tokens,
+                output_tokens=n.output_tokens,
+                cache_read_tokens=n.cache_read_tokens,
+                cache_write_tokens=n.cache_write_tokens,
+                cost_usd=n.cost_usd,
+                duration_ms=n.duration_ms,
+                turns=n.turns,
+                exact=n.exact,
+            )
+            s.add(row)
+            s.commit()
+            record.id = row.id
+            return record
+
+    def all(self) -> list[UsageRecord]:
+        """Every record, oldest first (tests and small reads)."""
+        with self.db.session() as s:
+            return [_domain(r) for r in s.exec(select(UsageRow).order_by(col(UsageRow.id))).all()]
+
+    def delete_by_office(self, office_id: int) -> None:
+        with self.db.session() as s:
+            s.exec(delete(UsageRow).where(UsageRow.office_id == office_id))  # type: ignore[call-overload]
+            s.commit()

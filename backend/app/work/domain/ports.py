@@ -13,6 +13,7 @@ from .issue import Issue, IssueStatus, MeetingNote
 from .publication import Publication
 from .schedule import Schedule
 from .task import LogEntry, LogKind, Task, TaskStatus
+from .usage import SubscriptionLimits, UsageNumbers, UsageRecord, UsageTag
 from .workflow import Workflow
 from .workflow_run import RunStatus, WorkflowRun
 
@@ -347,6 +348,8 @@ class AgentOutcome:
     cost_usd: Optional[float] = None
     session_id: Optional[str] = None
     error: Optional[str] = None
+    usage: Optional[UsageNumbers] = None  # 💰 what the process used (also when cancelled: then "at least")
+    limits: Optional[SubscriptionLimits] = None  # 💰 the subscription's windows, if claude reported them
 
 
 @dataclass(frozen=True)
@@ -424,3 +427,17 @@ class PullRequests(Protocol):
     async def open_pull_request(self, workdir: str, repo: str, branch: str, title: str, body: str) -> str:
         """Push the branch (never forced) and open a pull request into the default branch: its URL."""
         ...
+
+
+class UsageLog(Protocol):
+    """💰 one record per claude process."""
+
+    def add(self, record: UsageRecord) -> UsageRecord: ...
+    def delete_by_office(self, office_id: int) -> None: ...
+
+
+class Ask(Protocol):
+    """AskOnce: (system, prompt, json schema) → the answer's JSON text; talk-only, no tools, an empty temporary
+    folder. `tag`: what its 💰 usage counts under."""
+
+    async def __call__(self, system: str, prompt: str, schema: str, tag: Optional[UsageTag] = None) -> str: ...
