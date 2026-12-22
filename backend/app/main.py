@@ -56,6 +56,7 @@ from .work.application import issues as issue_cases
 from .work.application import publish as publish_cases
 from .work.application import run_paths
 from .work.application import schedules as schedule_cases
+from .work.application import usage as usage_cases
 from .work.application import use_cases as work
 from .work.application import workflows as workflow_cases
 from .work.application.ask_once import AskOnce
@@ -87,7 +88,7 @@ from .work.infrastructure.repository import SqlTaskRepository
 from .work.infrastructure.scheduler import Ticker
 from .work.infrastructure.skill_shelf import SkillShelfAdapter
 from .work.infrastructure.tokens import InMemoryRunTokens
-from .work.infrastructure.usage import SqlUsageLog
+from .work.infrastructure.usage import FileUsageAlert, SqlUsageLog
 from .work.infrastructure.workflows import SqlRunRepository, SqlScheduleRepository, SqlWorkflowRepository
 from .work.interface.divisions import DivisionRoutes
 from .work.interface.divisions import build_router as divisions_router
@@ -98,6 +99,7 @@ from .work.interface.mcp import build_mcp
 from .work.interface.publish import build_router as publish_router
 from .work.interface.router import build_router as work_router
 from .work.interface.schedules import build_router as schedules_router
+from .work.interface.usage import build_router as usage_router
 from .work.interface.workflows import build_router as workflows_router
 
 
@@ -303,6 +305,14 @@ def create_app(
     )
     list_runs, get_run = workflow_cases.ListRuns(run_repo), workflow_cases.GetRun(run_repo, task_repo)
     check_readiness = CheckReadiness(workflow_repo, run_repo, approval_repo, members)  # 🧪 무인 준비
+    # ---------- 💰 사용량 ----------
+    usage_alert = FileUsageAlert(settings.data_dir)
+    summarize_usage = usage_cases.SummarizeUsage(
+        usage_log, members, workplaces, workflow_repo, task_repo, usage_alert, record_usage
+    )
+    run_usage = usage_cases.GetRunUsage(usage_log)
+    recipe_usage = usage_cases.ListRecipeUsage(usage_log, workflow_repo, run_repo)
+    set_usage_alert = usage_cases.SetUsageAlert(usage_alert)
     clear_office_workflows = workflow_cases.ClearOfficeWorkflows(workflow_repo, run_repo, task_repo, schedule_repo)
     # ---------- 📤 발행 ----------
     publication_repo = SqlPublicationRepository(db)
@@ -509,6 +519,7 @@ def create_app(
         )
     )
     app.include_router(schedules_router(create_schedule, update_schedule, delete_schedule, list_schedules))
+    app.include_router(usage_router(summarize_usage, run_usage, recipe_usage, set_usage_alert))
     app.include_router(publish_router(preview_publish, publish_run, list_publications, turn_auto))
     app.include_router(live_router(hub))
     app.router.add_route(MCP_PATH, mcp_app, methods=["GET", "POST", "DELETE"], include_in_schema=False)

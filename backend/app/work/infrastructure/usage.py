@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import json
+import os
 from datetime import datetime
+from pathlib import Path
 from typing import Optional
 
 from sqlmodel import Field, SQLModel, col, delete, select
 
 from ...shared.domain import utcnow
 from ...shared.infrastructure.db import Database
-from ..domain.usage import UsageKind, UsageNumbers, UsageRecord, UsageTag
+from ..domain.usage import UsageKind, UsageNumbers, UsageRecord, UsageTag, money
+
+ALERT_FILE = "usage-alert.json"
 
 
 class UsageRow(SQLModel, table=True):
@@ -101,7 +106,41 @@ class SqlUsageLog:
         with self.db.session() as s:
             return [_domain(r) for r in s.exec(select(UsageRow).order_by(col(UsageRow.id))).all()]
 
+    def between(self, start: datetime, end: datetime, office_id: Optional[int] = None) -> list[UsageRecord]:
+        """Records with start <= at < end (of one office, or all), oldest first."""
+        with self.db.session() as s:
+            q = select(UsageRow).where(col(UsageRow.at) >= start, col(UsageRow.at) < end)
+            if office_id is not None:
+                q = q.where(UsageRow.office_id == office_id)
+            return [_domain(r) for r in s.exec(q.order_by(col(UsageRow.id))).all()]
+
+    def for_runs(self, run_ids: list[int]) -> list[UsageRecord]:
+        if not run_ids:
+            return []
+        with self.db.session() as s:
+            q = select(UsageRow).where(col(UsageRow.run_id).in_(run_ids)).order_by(col(UsageRow.id))
+            return [_domain(r) for r in s.exec(q).all()]
+
     def delete_by_office(self, office_id: int) -> None:
         with self.db.session() as s:
             s.exec(delete(UsageRow).where(UsageRow.office_id == office_id))  # type: ignore[call-overload]
             s.commit()
+
+
+class FileUsageAlert:
+    """💰 the daily alert setting: one small JSON file in the data folder (written whole, then moved in place)."""
+
+    def __init__(self, data_dir: Path) -> None:
+        self.path = Path(data_dir) / ALERT_FILE
+
+    def get(self) -> Optional[float]:
+        try:
+            value = json.loads(self.path.read_text("utf-8")).get("daily_usd")
+        except (OSError, ValueError, AttributeError):
+            return None
+        return money(value) or None  # a broken or zero value is "off"
+
+    def set(self, daily_usd: Optional[float]) -> None:
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"daily_usd": daily_usd}), "utf-8")
+        os.replace(tmp, self.path)
