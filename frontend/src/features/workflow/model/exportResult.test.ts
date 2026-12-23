@@ -295,7 +295,27 @@ describe("blogFields", () => {
   });
 });
 
+describe("blogFields: titles written another way", () => {
+  it("takes a title that is a heading, a list item or on the same line", () => {
+    for (const t of ["## 제목\n# 캠핑", "## 제목\n\n## 캠핑", "## 제목: 캠핑", "## 제목\n- 캠핑", "## 제목\n> 캠핑"])
+      expect(blogFields(`${t}\n## 본문\n글`)).toMatchObject({ title: "캠핑", body: "글" });
+  });
+  it("keeps a body that is only the title", () => {
+    expect(blogFields("## 제목\n캠핑\n## 본문\n캠핑")?.body).toBe("캠핑");
+  });
+  it("stays quick on broken fences and brackets", () => {
+    const start = performance.now();
+    blogFields("## 본문\n" + "```x\n".repeat(20000));
+    plainText("[".repeat(100000));
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+});
+
 describe("hashTags", () => {
+  it("leaves rules, fences and marks out", () => {
+    expect(hashTags("#a #b\n\n---")).toBe("#a #b");
+    for (const t of ["`#a` `#b`", "**#a** **#b**", "- #a #b", "```\n#a #b\n```", "#a#b", "1. a\n2. b", "#a, #b"]) expect(hashTags(t), t).toBe("#a #b");
+  });
   it("joins with #, without spaces inside a tag or doubles, at most 30", () => {
     expect(hashTags("홈카페, 원두 추천, #원두추천\n- 핸드드립")).toBe("#홈카페 #원두추천 #핸드드립");
     expect(hashTags("#a #b")).toBe("#a #b");
@@ -314,13 +334,21 @@ describe("tables", () => {
         "<p>앞</p>",
         "<table><tbody><tr><th>내 상황</th><th>가능한 것</th></tr>" +
           '<tr><td><strong>집</strong> &lt;b&gt;x&lt;/b&gt;</td><td><a href="https://a.com" rel="noopener noreferrer">링크</a></td></tr>' +
-          "<tr><td>하나만</td><td></td></tr><tr><td>가</td><td>나</td></tr></tbody></table>",
+          "<tr><td>하나만</td><td></td></tr><tr><td>가</td><td>나 | 다</td></tr></tbody></table>",
         "<p>뒤</p>",
       ].join("\n"),
     );
   });
   it("lose the |---| line in plain text, and keep a written \\|", () => {
     expect(plainText("| a | b |\n|---|---|\n| 1 \\| 2 | |")).toBe("a | b\n1 | 2 | ");
+  });
+  it("end where something else starts, and keep a | inside code and links", () => {
+    const t = "| a | b |\n|---|---|\n| 1 | 2 |\n";
+    expect(plainText(t + "## 준비 | 끝")).toBe("a | b\n1 | 2\n\n준비 | 끝");
+    expect(plainText(t + "- 하나 | 둘")).toBe("a | b\n1 | 2\n\n• 하나 | 둘");
+    expect(blogHtml("| a | b |\n|---|---|\n| `x|y` | [가|나](https://a.com/?q=1|2) |")).toContain(
+      '<td>x|y</td><td><a href="https://a.com/?q=1|2" rel="noopener noreferrer">가|나</a></td>',
+    );
   });
   it("are not made from other lines with |, rules or code", () => {
     expect(blogHtml("가 | 나\n다 | 라")).toBe("<p>가 | 나<br>다 | 라</p>");

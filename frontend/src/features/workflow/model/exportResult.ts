@@ -24,7 +24,7 @@ const NUMBERED = /^\s*(\d{1,3})[.)]\s+(.*)$/;
 const QUOTE = /^\s{0,3}>\s?(.*)$/;
 const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const FENCE = /^\s{0,3}(```|~~~)/;
-const LINK = /\[([^\]\n]+)\]\(([^()\s]+)\)/g;
+const LINK = /\[([^[\]\n]+)\]\(([^()\s]+)\)/g;
 const SAFE_URL = /^https?:\/\/[^\s]+$/i;
 
 type Block =
@@ -39,26 +39,36 @@ function linesOf(md: string): string[] {
   return md.replace(/\r\n?/g, "\n").split("\n");
 }
 
-/** "| a | b |" → ["a", "b"] ("\\|" is a | in the words). null: no | in the line. */
+/** A | that is part of the words: "\|", and any inside `code` or a [link](…). */
+const WORDS_WITH_BAR = /\\\||`[^`\n]+`|\[[^[\]\n]+\]\([^()\s]+\)/g;
+
+/** "| a | b |" → ["a", "b"]. null: no | between cells in the line. */
 function cellsOf(line: string): string[] | null {
-  const parts = line.trim().split(/(?<!\\)\|/);
+  const held = line.trim().replace(WORDS_WITH_BAR, (m) => m.replace(/\\?\|/g, "\u0001"));
+  const parts = held.split("|");
   if (parts.length < 2) return null;
   if (!parts[0].trim()) parts.shift();
   if (parts.length > 1 && !parts[parts.length - 1].trim()) parts.pop();
-  return parts.map((c) => c.replace(/\\\|/g, "|").trim());
+  return parts.map((c) => c.replace(/\u0001/g, "|").trim());
+}
+
+/** A line that starts something else, so it ends a table even without an empty line between. */
+function startsBlock(line: string): boolean {
+  return [HEADING, BULLET, NUMBERED, QUOTE, FENCE, RULE].some((re) => re.test(line));
 }
 
 /** The table that starts at line `at`: a line of cells, then "|---|---|" with as many. Every row gets the first row's
- * number of cells. null: not a table. */
+ * number of cells (what is over goes into the last one: no words are lost). null: not a table. */
 function tableAt(lines: string[], at: number): string[][] | null {
   const head = cellsOf(lines[at]);
   const rule = at + 1 < lines.length ? cellsOf(lines[at + 1]) : null;
   if (!head || rule?.length !== head.length || !rule.every((c) => /^:?-+:?$/.test(c))) return null;
   const rows = [head];
   for (let i = at + 2; i < lines.length; i++) {
-    const row = lines[i].trim() ? cellsOf(lines[i]) : null;
+    const row = lines[i].trim() && !startsBlock(lines[i]) ? cellsOf(lines[i]) : null;
     if (!row) break;
-    rows.push(head.map((_, k) => row[k] ?? ""));
+    const last = head.length - 1;
+    rows.push(head.map((_, k) => (k === last ? row.slice(k).join(" | ") : (row[k] ?? ""))));
   }
   return rows;
 }
@@ -153,18 +163,28 @@ function blogSection(heading: string): string | null {
 /** Which lines are inside a ``` or ~~~ block. A block that is never closed is not one: it must not hide the 칸 after it. */
 function codeLines(lines: string[]): boolean[] {
   const inside = lines.map(() => false);
+  const none: Record<string, number> = {}; // no end from here on for a fence of this mark, this long or longer
   for (let i = 0; i < lines.length; i++) {
     const mark = /^\s{0,3}(`{3,}|~{3,})/.exec(lines[i])?.[1];
-    if (!mark) continue;
-    const end = lines.findIndex((l, k) => {
-      const t = l.trim();
-      return k > i && t.length >= mark.length && t === mark[0].repeat(t.length);
-    });
-    if (end < 0) continue;
+    if (!mark || mark.length >= (none[mark[0]] ?? Infinity)) continue;
+    let end = i + 1;
+    for (; end < lines.length; end++) {
+      const t = lines[end].trim();
+      if (t.length >= mark.length && t === mark[0].repeat(t.length)) break;
+    }
+    if (end === lines.length) {
+      none[mark[0]] = mark.length;
+      continue;
+    }
     inside.fill(true, i, end + 1);
     i = end;
   }
   return inside;
+}
+
+/** "제목: 캠핑" → "캠핑" ("" when it is not that). */
+function titleInline(heading: string): string {
+  return /^[^\p{L}\p{N}]*제목\s*[:：]\s*(\S.*)$/u.exec(plainInline(heading))?.[1].trim() ?? "";
 }
 
 export interface BlogFields {
@@ -192,15 +212,21 @@ export function blogFields(markdown: string): BlogFields | null {
       name = section;
       into = [];
       parts.set(section, into);
-    } else if (h && h[1].length <= 2 && name !== "본문") into = undefined;
+    } else if (h && !parts.has("제목") && !parts.has("본문") && titleInline(h[2])) {
+      name = "제목"; // "## 제목: 캠핑"
+      into = [titleInline(h[2])];
+      parts.set(name, into);
+    } else if (h && name === "제목" && into?.every((l) => !l.trim())) into.push(h[2]); // the title itself as a heading
+    else if (h && h[1].length <= 2 && name !== "본문") into = undefined;
     else into?.push(line);
   });
   const of = (n: string) => (parts.get(n) ?? []).join("\n").trim();
   let body = of("본문");
   if (!body) return null;
-  const bare = (l: string) => plainInline(l.replace(/^\s*#+\s*/, "")).trim();
+  const bare = (l: string) => plainInline(l.replace(/^\s*(?:#+|[-*+>]\s)\s*/, "")).trim();
   const title = bare(of("제목").split("\n", 1)[0]);
-  if (title && bare(body.split("\n", 1)[0]) === title) body = body.split("\n").slice(1).join("\n").trim();
+  const rest = body.split("\n").slice(1).join("\n").trim();
+  if (title && rest && bare(body.split("\n", 1)[0]) === title) body = rest;
   return { title, body, tags: of("태그"), hasCheck: of("올리기 전에 볼 것") !== "" };
 }
 
@@ -209,10 +235,13 @@ export const MAX_BLOG_TAGS = 30;
 
 /** Tags as a blog takes them: "#홈카페 #원두추천" (a tag has no spaces inside, no doubles). */
 export function hashTags(text: string): string {
-  const tags = tagLine(text)
-    .split(", ")
+  const tags = linesOf(text)
+    .filter((l) => !RULE.test(l) && !FENCE.test(l))
+    .map((l) => plainInline(l.replace(/^\s*(?:[-*+•]|\d{1,3}[.)])\s+/, "")).replace(/[*`]/g, ""))
+    .flatMap((l) => l.split(/[,，]|(?<!\S)(?=#)/))
+    .flatMap((t) => (t.trim().startsWith("#") ? t.split("#") : [t])) // "#a#b" too
     .map((t) => t.replace(/[\s#]+/g, ""))
-    .filter(Boolean);
+    .filter((t) => /[\p{L}\p{N}]/u.test(t));
   return [...new Set(tags)].slice(0, MAX_BLOG_TAGS).map((t) => `#${t}`).join(" ");
 }
 

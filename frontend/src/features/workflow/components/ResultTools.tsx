@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   blogFields,
   blogHtml,
@@ -78,7 +78,7 @@ export function ResultTools({
     if (!bad) setTimeout(() => setSaid((s) => (s?.line === line ? null : s)), 6000);
   }
 
-  const blog = format === "blog" ? blogFields(text) : null;
+  const blog = useMemo(() => (format === "blog" ? blogFields(text) : null), [format, text]);
 
   function copyBlog() {
     copyRich(blogHtml(text), plainText(text)).then(
@@ -183,8 +183,8 @@ function CopyRow({
 function BlogPanel({ fields }: { fields: BlogFields }) {
   const [copied, setCopied] = useState<string[]>([]);
   const [note, setNote] = useState<{ line: string; bad: boolean } | null>(null);
-  const body = plainText(fields.body);
-  const tags = hashTags(fields.tags);
+  const body = useMemo(() => plainText(fields.body), [fields]);
+  const tags = useMemo(() => hashTags(fields.tags), [fields]);
 
   function copy(name: string, work: Promise<boolean | void>) {
     work.then(
