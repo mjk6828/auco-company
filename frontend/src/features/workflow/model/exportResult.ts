@@ -24,7 +24,7 @@ const NUMBERED = /^\s*(\d{1,3})[.)]\s+(.*)$/;
 const QUOTE = /^\s{0,3}>\s?(.*)$/;
 const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const FENCE = /^\s{0,3}(```|~~~)/;
-const LINK = /\[([^\]\n]+)\]\(([^()\s]+)\)/g;
+const LINK = /\[([^[\]\n]+)\]\(([^()\s]+)\)/g;
 const SAFE_URL = /^https?:\/\/[^\s]+$/i;
 
 type Block =
@@ -32,10 +32,45 @@ type Block =
   | { kind: "para"; lines: string[] }
   | { kind: "code"; lines: string[] }
   | { kind: "quote"; lines: string[] }
-  | { kind: "list"; ordered: boolean; items: string[] };
+  | { kind: "list"; ordered: boolean; items: string[] }
+  | { kind: "table"; rows: string[][] };
 
 function linesOf(md: string): string[] {
   return md.replace(/\r\n?/g, "\n").split("\n");
+}
+
+/** A | that is part of the words: "\|", and any inside `code` or a [link](…). */
+const WORDS_WITH_BAR = /\\\||`[^`\n]+`|\[[^[\]\n]+\]\([^()\s]+\)/g;
+
+/** "| a | b |" → ["a", "b"]. null: no | between cells in the line. */
+function cellsOf(line: string): string[] | null {
+  const held = line.trim().replace(WORDS_WITH_BAR, (m) => m.replace(/\\?\|/g, "\u0001"));
+  const parts = held.split("|");
+  if (parts.length < 2) return null;
+  if (!parts[0].trim()) parts.shift();
+  if (parts.length > 1 && !parts[parts.length - 1].trim()) parts.pop();
+  return parts.map((c) => c.replace(/\u0001/g, "|").trim());
+}
+
+/** A line that starts something else, so it ends a table even without an empty line between. */
+function startsBlock(line: string): boolean {
+  return [HEADING, BULLET, NUMBERED, QUOTE, FENCE, RULE].some((re) => re.test(line));
+}
+
+/** The table that starts at line `at`: a line of cells, then "|---|---|" with as many. Every row gets the first row's
+ * number of cells (what is over goes into the last one: no words are lost). null: not a table. */
+function tableAt(lines: string[], at: number): string[][] | null {
+  const head = cellsOf(lines[at]);
+  const rule = at + 1 < lines.length ? cellsOf(lines[at + 1]) : null;
+  if (!head || rule?.length !== head.length || !rule.every((c) => /^:?-+:?$/.test(c))) return null;
+  const rows = [head];
+  for (let i = at + 2; i < lines.length; i++) {
+    const row = lines[i].trim() && !startsBlock(lines[i]) ? cellsOf(lines[i]) : null;
+    if (!row) break;
+    const last = head.length - 1;
+    rows.push(head.map((_, k) => (k === last ? row.slice(k).join(" | ") : (row[k] ?? ""))));
+  }
+  return rows;
 }
 
 /** The markdown as blocks (anything it doesn't know is a paragraph line). */
@@ -47,7 +82,9 @@ function blocksOf(md: string): Block[] {
     if (open) out.push(open);
     open = null;
   };
-  for (const line of linesOf(md)) {
+  const lines = linesOf(md);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     if (fenced) {
       if (FENCE.test(line)) {
         out.push(fenced);
@@ -90,6 +127,13 @@ function blocksOf(md: string): Block[] {
       open.items.push(b ? b[1] : n![2]);
       continue;
     }
+    const rows = tableAt(lines, i);
+    if (rows) {
+      close();
+      out.push({ kind: "table", rows });
+      i += rows.length; // the "|---|" line and the rows after the first
+      continue;
+    }
     if (open?.kind !== "para") {
       close();
       open = { kind: "para", lines: [] };
@@ -119,24 +163,43 @@ function blogSection(heading: string): string | null {
 /** Which lines are inside a ``` or ~~~ block. A block that is never closed is not one: it must not hide the 칸 after it. */
 function codeLines(lines: string[]): boolean[] {
   const inside = lines.map(() => false);
+  const none: Record<string, number> = {}; // no end from here on for a fence of this mark, this long or longer
   for (let i = 0; i < lines.length; i++) {
     const mark = /^\s{0,3}(`{3,}|~{3,})/.exec(lines[i])?.[1];
-    if (!mark) continue;
-    const end = lines.findIndex((l, k) => {
-      const t = l.trim();
-      return k > i && t.length >= mark.length && t === mark[0].repeat(t.length);
-    });
-    if (end < 0) continue;
+    if (!mark || mark.length >= (none[mark[0]] ?? Infinity)) continue;
+    let end = i + 1;
+    for (; end < lines.length; end++) {
+      const t = lines[end].trim();
+      if (t.length >= mark.length && t === mark[0].repeat(t.length)) break;
+    }
+    if (end === lines.length) {
+      none[mark[0]] = mark.length;
+      continue;
+    }
     inside.fill(true, i, end + 1);
     i = end;
   }
   return inside;
 }
 
-/** What goes into the post: a result with "## 본문" is only its title, body and tags, without the names of those 칸.
- * The owner's own checklist ("## 올리기 전에 볼 것") and any other "##" part after the tags stay out. A result
- * without "## 본문" is copied whole. */
-export function blogPost(markdown: string): string {
+/** "제목: 캠핑" → "캠핑" ("" when it is not that). */
+function titleInline(heading: string): string {
+  return /^[^\p{L}\p{N}]*제목\s*[:：]\s*(\S.*)$/u.exec(plainInline(heading))?.[1].trim() ?? "";
+}
+
+export interface BlogFields {
+  title: string;
+  /** Markdown, without the title it may start with. */
+  body: string;
+  /** As written; "" when there are none. */
+  tags: string;
+  /** The result has an "올리기 전에 볼 것" 칸 for the owner (never copied). */
+  hasCheck: boolean;
+}
+
+/** The 칸 of a result with "## 본문": the title, body and tags that go into the post. The owner's own checklist
+ * ("## 올리기 전에 볼 것") and any other "##" part after the tags stay out. null: no "## 본문". */
+export function blogFields(markdown: string): BlogFields | null {
   const parts = new Map<string, string[]>();
   let into: string[] | undefined;
   let name = "";
@@ -149,16 +212,37 @@ export function blogPost(markdown: string): string {
       name = section;
       into = [];
       parts.set(section, into);
-    } else if (h && h[1].length <= 2 && name !== "본문") into = undefined;
+    } else if (h && !parts.has("제목") && !parts.has("본문") && titleInline(h[2])) {
+      name = "제목"; // "## 제목: 캠핑"
+      into = [titleInline(h[2])];
+      parts.set(name, into);
+    } else if (h && name === "제목" && into?.every((l) => !l.trim())) into.push(h[2]); // the title itself as a heading
+    else if (h && h[1].length <= 2 && name !== "본문") into = undefined;
     else into?.push(line);
   });
   const of = (n: string) => (parts.get(n) ?? []).join("\n").trim();
   let body = of("본문");
-  if (!body) return markdown;
-  const bare = (l: string) => plainInline(l.replace(/^\s*#+\s*/, "")).trim();
+  if (!body) return null;
+  const bare = (l: string) => plainInline(l.replace(/^\s*(?:#+|[-*+>]\s)\s*/, "")).trim();
   const title = bare(of("제목").split("\n", 1)[0]);
-  if (title && bare(body.split("\n", 1)[0]) === title) body = body.split("\n").slice(1).join("\n").trim();
-  return [title && `# ${title}`, body, of("태그")].filter(Boolean).join("\n\n");
+  const rest = body.split("\n").slice(1).join("\n").trim();
+  if (title && rest && bare(body.split("\n", 1)[0]) === title) body = rest;
+  return { title, body, tags: of("태그"), hasCheck: of("올리기 전에 볼 것") !== "" };
+}
+
+/** Naver takes at most this many tags. */
+export const MAX_BLOG_TAGS = 30;
+
+/** Tags as a blog takes them: "#홈카페 #원두추천" (a tag has no spaces inside, no doubles). */
+export function hashTags(text: string): string {
+  const tags = linesOf(text)
+    .filter((l) => !RULE.test(l) && !FENCE.test(l))
+    .map((l) => plainInline(l.replace(/^\s*(?:[-*+•]|\d{1,3}[.)])\s+/, "")).replace(/[*`]/g, ""))
+    .flatMap((l) => l.split(/[,，]|(?<!\S)(?=#)/))
+    .flatMap((t) => (t.trim().startsWith("#") ? t.split("#") : [t])) // "#a#b" too
+    .map((t) => t.replace(/[\s#]+/g, ""))
+    .filter((t) => /[\p{L}\p{N}]/u.test(t));
+  return [...new Set(tags)].slice(0, MAX_BLOG_TAGS).map((t) => `#${t}`).join(" ");
 }
 
 /** Every character that means something in HTML (text or an attribute value) becomes an entity. */
@@ -196,7 +280,7 @@ function inlineHtml(text: string): string {
 }
 
 /** The 결과물 as HTML for 📝 블로그용 복사 (clipboard `text/html` only): h2/h3, p, strong, em, ul/ol/li, blockquote,
- * br and http(s) links — nothing else. Any HTML in the text comes out as text. */
+ * br, table/tbody/tr/th/td and http(s) links — nothing else. Any HTML in the text comes out as text. */
 export function blogHtml(markdown: string): string {
   return blocksOf(markdown)
     .map((b) => {
@@ -214,6 +298,12 @@ export function blogHtml(markdown: string): string {
         case "list": {
           const tag = b.ordered ? "ol" : "ul";
           return `<${tag}>${b.items.map((i) => `<li>${inlineHtml(i)}</li>`).join("")}</${tag}>`;
+        }
+        case "table": {
+          const [head, ...rows] = b.rows;
+          const tr = (cells: string[], tag: "th" | "td") =>
+            `<tr>${cells.map((c) => `<${tag}>${inlineHtml(c)}</${tag}>`).join("")}</tr>`;
+          return `<table><tbody>${tr(head, "th")}${rows.map((r) => tr(r, "td")).join("")}</tbody></table>`;
         }
       }
     })
@@ -246,6 +336,8 @@ export function plainText(markdown: string): string {
           return b.lines.join("\n");
         case "list":
           return b.items.map((i, k) => `${b.ordered ? `${k + 1}.` : "•"} ${plainInline(i)}`).join("\n");
+        case "table":
+          return b.rows.map((r) => r.map(plainInline).join(" | ")).join("\n");
       }
     })
     .join("\n\n");
