@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { blogHtml, blogPost, charCount, escapeHtml, fileName, formatOf, plainText, tagLine, youtubeFields } from "./exportResult";
+import { blogFields, blogHtml, charCount, escapeHtml, fileName, formatOf, hashTags, plainText, tagLine, youtubeFields } from "./exportResult";
 
 /** Every tag the blog HTML may hold. */
-const ALLOWED = new Set(["h2", "h3", "p", "strong", "em", "ul", "ol", "li", "blockquote", "br", "a"]);
+const ALLOWED = new Set(["h2", "h3", "p", "strong", "em", "ul", "ol", "li", "blockquote", "br", "a", "table", "tbody", "tr", "th", "td"]);
 
 function tagsIn(html: string): string[] {
   return [...html.matchAll(/<\/?([a-zA-Z][\w-]*)/g)].map((m) => m[1].toLowerCase());
@@ -266,27 +266,66 @@ describe("headings keep a # that is part of the words", () => {
 });
 
 
-describe("blogPost", () => {
-  it("copies title, body and tags without section names and the owner's checklist", () => {
+describe("blogFields", () => {
+  const post = (md: string) => {
+    const f = blogFields(md);
+    return f && [f.title, f.body, f.tags];
+  };
+  it("reads title, body and tags, and leaves the owner's checklist out", () => {
     const md = "앞말\n## 제목\n캠핑\n## 본문\n### 준비\n글이에요\n## 태그\n캠핑, 초보\n## 올리기 전에 볼 것\n- 사진";
-    expect(blogPost(md)).toBe("# 캠핑\n\n### 준비\n글이에요\n\n캠핑, 초보");
+    expect(blogFields(md)).toEqual({ title: "캠핑", body: "### 준비\n글이에요", tags: "캠핑, 초보", hasCheck: true });
+    expect(blogFields("## 본문\n글")).toEqual({ title: "", body: "글", tags: "", hasCheck: false });
   });
   it("does not repeat a title the body already starts with", () => {
     for (const first of ["# 캠핑", "**캠핑**", "캠핑"])
-      expect(blogPost(`## 제목\n**캠핑**\n## 본문\n${first}\n글`)).toBe("# 캠핑\n\n글");
+      expect(post(`## 제목\n**캠핑**\n## 본문\n${first}\n글`)).toEqual(["캠핑", "글", ""]);
   });
   it("knows the 칸 with marks around their names, and leaves out what comes after the tags", () => {
-    const post = "# 캠핑\n\n글\n\n태그1";
     for (const check of ["## ✅ 올리기 전에 볼 것", "## 올리기 전에 볼 것 (3개)", "## **올리기 전에 볼 것**:", "## 고친 것"])
-      expect(blogPost(`## 1. 제목\n캠핑\n## 📝 본문:\n글\n## 태그\n태그1\n${check}\n- 금리 확인 필요\n## 참고\n메모`)).toBe(post);
+      expect(post(`## 1. 제목\n캠핑\n## 📝 본문:\n글\n## 태그\n태그1\n${check}\n- 금리 확인 필요\n## 참고\n메모`)).toEqual(["캠핑", "글", "태그1"]);
   });
   it("code blocks: a longer fence and one that is never closed hide no 칸", () => {
-    expect(blogPost("## 본문\n````\n```\n## 태그\n````\n글\n## 올리기 전에 볼 것\n- 메모")).toBe("````\n```\n## 태그\n````\n글");
-    expect(blogPost("## 본문\n```\n글\n## 올리기 전에 볼 것\n- 메모")).toBe("```\n글");
+    expect(post("## 본문\n````\n```\n## 태그\n````\n글\n## 올리기 전에 볼 것\n- 메모")?.[1]).toBe("````\n```\n## 태그\n````\n글");
+    expect(post("## 본문\n```\n글\n## 올리기 전에 볼 것\n- 메모")?.[1]).toBe("```\n글");
   });
-  it("keeps other headings and code in the body, and any other result whole", () => {
-    expect(blogPost("## 본문\n## 준비물\n글\n```\n## 태그\n```\n끝")).toBe("## 준비물\n글\n```\n## 태그\n```\n끝");
-    expect(blogPost("# 글\n본문만")).toBe("# 글\n본문만");
-    expect(blogPost("## 제목\n글\n## 본문\n")).toBe("## 제목\n글\n## 본문\n");
+  it("keeps other headings and code in the body, and knows a result without 본문", () => {
+    expect(post("## 본문\n## 준비물\n글\n```\n## 태그\n```\n끝")?.[1]).toBe("## 준비물\n글\n```\n## 태그\n```\n끝");
+    expect(blogFields("# 글\n본문만")).toBeNull();
+    expect(blogFields("## 제목\n글\n## 본문\n")).toBeNull();
+  });
+});
+
+describe("hashTags", () => {
+  it("joins with #, without spaces inside a tag or doubles, at most 30", () => {
+    expect(hashTags("홈카페, 원두 추천, #원두추천\n- 핸드드립")).toBe("#홈카페 #원두추천 #핸드드립");
+    expect(hashTags("#a #b")).toBe("#a #b");
+    expect(hashTags("")).toBe("");
+    expect(hashTags(Array.from({ length: 40 }, (_, i) => `t${i}`).join(",")).split(" ")).toHaveLength(30);
+  });
+});
+
+describe("tables", () => {
+  const md = "앞\n| 내 상황 | 가능한 것 |\n|---|:--:|\n| **집** <b>x</b> | [링크](https://a.com) |\n| 하나만 |\n| 가 | 나 | 다 |\n\n뒤";
+  it("become fixed table tags, escaped, each row as wide as the first", () => {
+    const html = blogHtml(md);
+    expectSafe(html);
+    expect(html).toBe(
+      [
+        "<p>앞</p>",
+        "<table><tbody><tr><th>내 상황</th><th>가능한 것</th></tr>" +
+          '<tr><td><strong>집</strong> &lt;b&gt;x&lt;/b&gt;</td><td><a href="https://a.com" rel="noopener noreferrer">링크</a></td></tr>' +
+          "<tr><td>하나만</td><td></td></tr><tr><td>가</td><td>나</td></tr></tbody></table>",
+        "<p>뒤</p>",
+      ].join("\n"),
+    );
+  });
+  it("lose the |---| line in plain text, and keep a written \\|", () => {
+    expect(plainText("| a | b |\n|---|---|\n| 1 \\| 2 | |")).toBe("a | b\n1 | 2 | ");
+  });
+  it("are not made from other lines with |, rules or code", () => {
+    expect(blogHtml("가 | 나\n다 | 라")).toBe("<p>가 | 나<br>다 | 라</p>");
+    expect(blogHtml("가 | 나\n---")).toBe("<p>가 | 나</p>");
+    expect(blogHtml("| 가 | 나 |\n|---|")).not.toContain("<table");
+    expect(blogHtml("```\n| a | b |\n|---|---|\n```")).not.toContain("<table");
   });
 });

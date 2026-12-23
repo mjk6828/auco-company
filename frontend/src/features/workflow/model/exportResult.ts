@@ -32,10 +32,35 @@ type Block =
   | { kind: "para"; lines: string[] }
   | { kind: "code"; lines: string[] }
   | { kind: "quote"; lines: string[] }
-  | { kind: "list"; ordered: boolean; items: string[] };
+  | { kind: "list"; ordered: boolean; items: string[] }
+  | { kind: "table"; rows: string[][] };
 
 function linesOf(md: string): string[] {
   return md.replace(/\r\n?/g, "\n").split("\n");
+}
+
+/** "| a | b |" → ["a", "b"] ("\\|" is a | in the words). null: no | in the line. */
+function cellsOf(line: string): string[] | null {
+  const parts = line.trim().split(/(?<!\\)\|/);
+  if (parts.length < 2) return null;
+  if (!parts[0].trim()) parts.shift();
+  if (parts.length > 1 && !parts[parts.length - 1].trim()) parts.pop();
+  return parts.map((c) => c.replace(/\\\|/g, "|").trim());
+}
+
+/** The table that starts at line `at`: a line of cells, then "|---|---|" with as many. Every row gets the first row's
+ * number of cells. null: not a table. */
+function tableAt(lines: string[], at: number): string[][] | null {
+  const head = cellsOf(lines[at]);
+  const rule = at + 1 < lines.length ? cellsOf(lines[at + 1]) : null;
+  if (!head || rule?.length !== head.length || !rule.every((c) => /^:?-+:?$/.test(c))) return null;
+  const rows = [head];
+  for (let i = at + 2; i < lines.length; i++) {
+    const row = lines[i].trim() ? cellsOf(lines[i]) : null;
+    if (!row) break;
+    rows.push(head.map((_, k) => row[k] ?? ""));
+  }
+  return rows;
 }
 
 /** The markdown as blocks (anything it doesn't know is a paragraph line). */
@@ -47,7 +72,9 @@ function blocksOf(md: string): Block[] {
     if (open) out.push(open);
     open = null;
   };
-  for (const line of linesOf(md)) {
+  const lines = linesOf(md);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     if (fenced) {
       if (FENCE.test(line)) {
         out.push(fenced);
@@ -88,6 +115,13 @@ function blocksOf(md: string): Block[] {
         open = { kind: "list", ordered, items: [] };
       }
       open.items.push(b ? b[1] : n![2]);
+      continue;
+    }
+    const rows = tableAt(lines, i);
+    if (rows) {
+      close();
+      out.push({ kind: "table", rows });
+      i += rows.length; // the "|---|" line and the rows after the first
       continue;
     }
     if (open?.kind !== "para") {
@@ -133,10 +167,19 @@ function codeLines(lines: string[]): boolean[] {
   return inside;
 }
 
-/** What goes into the post: a result with "## 본문" is only its title, body and tags, without the names of those 칸.
- * The owner's own checklist ("## 올리기 전에 볼 것") and any other "##" part after the tags stay out. A result
- * without "## 본문" is copied whole. */
-export function blogPost(markdown: string): string {
+export interface BlogFields {
+  title: string;
+  /** Markdown, without the title it may start with. */
+  body: string;
+  /** As written; "" when there are none. */
+  tags: string;
+  /** The result has an "올리기 전에 볼 것" 칸 for the owner (never copied). */
+  hasCheck: boolean;
+}
+
+/** The 칸 of a result with "## 본문": the title, body and tags that go into the post. The owner's own checklist
+ * ("## 올리기 전에 볼 것") and any other "##" part after the tags stay out. null: no "## 본문". */
+export function blogFields(markdown: string): BlogFields | null {
   const parts = new Map<string, string[]>();
   let into: string[] | undefined;
   let name = "";
@@ -154,11 +197,23 @@ export function blogPost(markdown: string): string {
   });
   const of = (n: string) => (parts.get(n) ?? []).join("\n").trim();
   let body = of("본문");
-  if (!body) return markdown;
+  if (!body) return null;
   const bare = (l: string) => plainInline(l.replace(/^\s*#+\s*/, "")).trim();
   const title = bare(of("제목").split("\n", 1)[0]);
   if (title && bare(body.split("\n", 1)[0]) === title) body = body.split("\n").slice(1).join("\n").trim();
-  return [title && `# ${title}`, body, of("태그")].filter(Boolean).join("\n\n");
+  return { title, body, tags: of("태그"), hasCheck: of("올리기 전에 볼 것") !== "" };
+}
+
+/** Naver takes at most this many tags. */
+export const MAX_BLOG_TAGS = 30;
+
+/** Tags as a blog takes them: "#홈카페 #원두추천" (a tag has no spaces inside, no doubles). */
+export function hashTags(text: string): string {
+  const tags = tagLine(text)
+    .split(", ")
+    .map((t) => t.replace(/[\s#]+/g, ""))
+    .filter(Boolean);
+  return [...new Set(tags)].slice(0, MAX_BLOG_TAGS).map((t) => `#${t}`).join(" ");
 }
 
 /** Every character that means something in HTML (text or an attribute value) becomes an entity. */
@@ -196,7 +251,7 @@ function inlineHtml(text: string): string {
 }
 
 /** The 결과물 as HTML for 📝 블로그용 복사 (clipboard `text/html` only): h2/h3, p, strong, em, ul/ol/li, blockquote,
- * br and http(s) links — nothing else. Any HTML in the text comes out as text. */
+ * br, table/tbody/tr/th/td and http(s) links — nothing else. Any HTML in the text comes out as text. */
 export function blogHtml(markdown: string): string {
   return blocksOf(markdown)
     .map((b) => {
@@ -214,6 +269,12 @@ export function blogHtml(markdown: string): string {
         case "list": {
           const tag = b.ordered ? "ol" : "ul";
           return `<${tag}>${b.items.map((i) => `<li>${inlineHtml(i)}</li>`).join("")}</${tag}>`;
+        }
+        case "table": {
+          const [head, ...rows] = b.rows;
+          const tr = (cells: string[], tag: "th" | "td") =>
+            `<tr>${cells.map((c) => `<${tag}>${inlineHtml(c)}</${tag}>`).join("")}</tr>`;
+          return `<table><tbody>${tr(head, "th")}${rows.map((r) => tr(r, "td")).join("")}</tbody></table>`;
         }
       }
     })
@@ -246,6 +307,8 @@ export function plainText(markdown: string): string {
           return b.lines.join("\n");
         case "list":
           return b.items.map((i, k) => `${b.ordered ? `${k + 1}.` : "•"} ${plainInline(i)}`).join("\n");
+        case "table":
+          return b.rows.map((r) => r.map(plainInline).join(" | ")).join("\n");
       }
     })
     .join("\n\n");
