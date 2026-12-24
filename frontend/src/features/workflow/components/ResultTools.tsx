@@ -3,10 +3,10 @@
 import { useMemo, useState } from "react";
 import {
   blogFields,
+  blogCopy,
   blogHtml,
   charCount,
   fileName,
-  hashTags,
   plainText,
   youtubeFields,
   type BlogFields,
@@ -178,13 +178,12 @@ function CopyRow({
   );
 }
 
-/** 📝 제목·본문·태그 for the blog's write page, each with 복사, and a link that opens the page. A 칸 stays marked as
+/** 📝 제목 and 본문(with the tags at its end) for the blog's write page, each with 복사, and a link that opens the page. A 칸 stays marked as
  * copied: the owner goes back and forth between two windows. */
 function BlogPanel({ fields }: { fields: BlogFields }) {
   const [copied, setCopied] = useState<string[]>([]);
   const [note, setNote] = useState<{ line: string; bad: boolean } | null>(null);
-  const body = useMemo(() => plainText(fields.body), [fields]);
-  const tags = useMemo(() => hashTags(fields.tags), [fields]);
+  const { html, plain, tags } = useMemo(() => blogCopy(fields), [fields]);
 
   function copy(name: string, work: Promise<boolean | void>) {
     work.then(
@@ -221,21 +220,17 @@ function BlogPanel({ fields }: { fields: BlogFields }) {
         />
       )}
       <CopyRow
-        name={fields.title ? "2. 본문" : "1. 본문"}
-        preview={body}
-        count={`${charCount(body)}자`}
+        name={`${fields.title ? 2 : 1}. 본문${tags && "·태그"}`}
+        preview={plain}
+        count={`${charCount(plain)}자`}
         copied={copied.includes("body")}
         hint="소제목·굵게·목록·표·인용·링크를 살려서 복사해요(다른 꾸밈과 HTML은 글자로)"
-        onCopy={() => copy("body", copyRich(blogHtml(fields.body), body))}
+        onCopy={() => copy("body", copyRich(html, plain))}
       />
       {tags && (
-        <CopyRow
-          name={fields.title ? "3. 태그" : "2. 태그"}
-          preview={tags}
-          count={`${tags.split(" ").length}개`}
-          copied={copied.includes("tags")}
-          onCopy={() => copy("tags", copyText(tags))}
-        />
+        <p className="break-words text-xs text-ink-soft">
+          🏷️ 글 끝에 태그 {tags.split(" ").length}개가 붙고, 네이버가 발행 창의 태그로 옮겨 줘요: {tags}
+        </p>
       )}
       <p className={`text-sm empty:hidden ${note?.bad ? "text-[#d14b4b]" : "text-ink-soft"}`} role="status">
         {note?.line ?? ""}
