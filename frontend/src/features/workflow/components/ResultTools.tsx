@@ -3,11 +3,10 @@
 import { useMemo, useState } from "react";
 import {
   blogFields,
+  blogCopy,
   blogHtml,
-  bodyWithTags,
   charCount,
   fileName,
-  hashTags,
   plainText,
   youtubeFields,
   type BlogFields,
@@ -184,9 +183,7 @@ function CopyRow({
 function BlogPanel({ fields }: { fields: BlogFields }) {
   const [copied, setCopied] = useState<string[]>([]);
   const [note, setNote] = useState<{ line: string; bad: boolean } | null>(null);
-  const post = useMemo(() => bodyWithTags(fields), [fields]);
-  const body = useMemo(() => plainText(post), [post]);
-  const tags = useMemo(() => hashTags(fields.tags), [fields]);
+  const { html, plain, tags } = useMemo(() => blogCopy(fields), [fields]);
 
   function copy(name: string, work: Promise<boolean | void>) {
     work.then(
@@ -224,15 +221,15 @@ function BlogPanel({ fields }: { fields: BlogFields }) {
       )}
       <CopyRow
         name={`${fields.title ? 2 : 1}. 본문${tags && "·태그"}`}
-        preview={body}
-        count={`${charCount(body)}자`}
+        preview={plain}
+        count={`${charCount(plain)}자`}
         copied={copied.includes("body")}
         hint="소제목·굵게·목록·표·인용·링크를 살려서 복사해요(다른 꾸밈과 HTML은 글자로)"
-        onCopy={() => copy("body", copyRich(blogHtml(post), body))}
+        onCopy={() => copy("body", copyRich(html, plain))}
       />
       {tags && (
-        <p className="text-xs text-ink-soft">
-          🏷️ 태그 {tags.split(" ").length}개는 글 끝에 #태그로 붙어요. 네이버가 발행 창의 태그로 옮겨 주니 따로 넣지 않아도 돼요.
+        <p className="break-words text-xs text-ink-soft">
+          🏷️ 글 끝에 태그 {tags.split(" ").length}개가 붙고, 네이버가 발행 창의 태그로 옮겨 줘요: {tags}
         </p>
       )}
       <p className={`text-sm empty:hidden ${note?.bad ? "text-[#d14b4b]" : "text-ink-soft"}`} role="status">

@@ -230,26 +230,35 @@ export function blogFields(markdown: string): BlogFields | null {
   return { title, body, tags: of("태그"), hasCheck: of("올리기 전에 볼 것") !== "" };
 }
 
-/** The body as it is pasted: with the tags as its last paragraph. Naver's editor makes them the post's tags; its tag
- * box itself takes only one at a time. */
-export function bodyWithTags(fields: BlogFields): string {
-  const tags = hashTags(fields.tags);
-  return tags ? `${fields.body}\n\n${tags}` : fields.body;
-}
-
 /** Naver takes at most this many tags. */
 export const MAX_BLOG_TAGS = 30;
 
-/** Tags as a blog takes them: "#홈카페 #원두추천" (a tag has no spaces inside, no doubles). */
+/** Tags as a blog takes them: "#홈카페 #원두추천" (letters, numbers and _ only, no doubles). These go into the post, so
+ * words around them stay out: when some lines have #tags the others are notes, and "추천 태그:" is a label. */
 export function hashTags(text: string): string {
-  const tags = linesOf(text)
+  const lines = linesOf(text.normalize("NFC"))
     .filter((l) => !RULE.test(l) && !FENCE.test(l))
-    .map((l) => plainInline(l.replace(/^\s*(?:[-*+•]|\d{1,3}[.)])\s+/, "")).replace(/[*`]/g, ""))
-    .flatMap((l) => l.split(/[,，]|(?<!\S)(?=#)/))
-    .flatMap((t) => (t.trim().startsWith("#") ? t.split("#") : [t])) // "#a#b" too
-    .map((t) => t.replace(/[\s#]+/g, ""))
-    .filter((t) => /[\p{L}\p{N}]/u.test(t));
+    .map((l) => l.replace(/^\s*(?:[-*+•]|\d{1,3}[.)])\s+/, "").replace(LINK, "$1").replace(/[*`]/g, ""));
+  const marked = lines.filter((l) => HASH_TAG.test(l));
+  const tags = (marked.length ? marked : lines)
+    .flatMap((l) => l.replace(/^[^,，#:：]*[:：]/, "").split(/[,，]/))
+    .flatMap((t) => (t.includes("#") ? (t.match(/#[\p{L}\p{N}_]+/gu) ?? []) : [t]))
+    .map((t) => t.replace(/[^\p{L}\p{N}_]/gu, "").replace(/^_+|_+$/g, ""))
+    .filter((t) => /[\p{L}\p{N}]/u.test(t) && t !== "없음");
   return [...new Set(tags)].slice(0, MAX_BLOG_TAGS).map((t) => `#${t}`).join(" ");
+}
+
+const HASH_TAG = /#[\p{L}\p{N}]/u;
+
+/** The body as it is pasted: with the tags as its last paragraph (put on after the markdown is read, so nothing in the
+ * body can change them). Naver's editor makes them the post's tags; its tag box itself takes only one at a time. */
+export function blogCopy(fields: BlogFields): { html: string; plain: string; tags: string } {
+  const tags = hashTags(fields.tags);
+  const html = blogHtml(fields.body);
+  const plain = plainText(fields.body);
+  const last = plain.trimEnd().split("\n").at(-1)?.trim() ?? "";
+  if (!tags || last === tags) return { html, plain, tags };
+  return { html: `${html}\n${EMPTY_LINE}\n<p>${escapeHtml(tags)}</p>`, plain: `${plain}\n\n${tags}`, tags };
 }
 
 /** Every character that means something in HTML (text or an attribute value) becomes an entity. */
@@ -294,9 +303,10 @@ export function blogHtml(markdown: string): string {
   const blocks = blocksOf(markdown);
   return blocks
     .map((b, i) => {
-      // a table has its own space around it
-      const gap = i > 0 && b.kind !== "table" && blocks[i - 1].kind !== "table" ? `${EMPTY_LINE}\n` : "";
-      return gap + blockHtml(b);
+      const before = blocks[i - 1]?.kind;
+      // a table has its own space around it, and a list with other items inside comes as several lists
+      const close = !before || b.kind === "table" || before === "table" || (b.kind === "list" && before === "list");
+      return (close ? "" : `${EMPTY_LINE}\n`) + blockHtml(b);
     })
     .join("\n");
 }

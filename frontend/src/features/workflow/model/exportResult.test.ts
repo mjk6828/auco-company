@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blogFields, blogHtml, bodyWithTags, charCount, escapeHtml, fileName, formatOf, hashTags, plainText, tagLine, youtubeFields } from "./exportResult";
+import { blogCopy, blogFields, blogHtml, charCount, escapeHtml, fileName, formatOf, hashTags, plainText, tagLine, youtubeFields } from "./exportResult";
 
 /** Every tag the blog HTML may hold. */
 const ALLOWED = new Set(["h2", "h3", "p", "strong", "em", "ul", "ol", "li", "blockquote", "br", "a", "table", "tbody", "tr", "th", "td", "span"]);
@@ -119,6 +119,10 @@ describe("blogHtml", () => {
   it("handles Windows line ends and empty input", () => {
     expect(blogHtml("가\r\n\r\n나")).toBe("<p>가</p>\n<p><br></p>\n<p>나</p>");
     expect(blogHtml("")).toBe("");
+  });
+
+  it("keeps the parts of a nested list together", () => {
+    expect(blogHtml("1. a\n   - x\n2. b")).not.toContain("<br>");
   });
 
   it("leaves lone stars and underscores in words alone", () => {
@@ -319,21 +323,35 @@ describe("blogFields: titles written another way", () => {
   });
 });
 
-describe("bodyWithTags", () => {
-  it("puts the tags in a paragraph of their own after the body", () => {
-    const f = { title: "", body: "| a | b |\n|---|---|\n| 1 | 2 |", tags: "가, 나 다", hasCheck: false };
-    expect(blogHtml(bodyWithTags(f))).toMatch(/<\/table>\n<p>#가 #나다<\/p>$/);
-    expect(bodyWithTags({ ...f, tags: "" })).toBe(f.body);
+describe("blogCopy", () => {
+  const f = (body: string, tags: string) => ({ title: "", body, tags, hasCheck: false });
+  it("puts the tags in a paragraph of their own, whatever the body ends with", () => {
+    for (const body of ["글", "| a | b |\n|---|---|\n| 1 | 2 |", "> 인용", "- 목록", "```\nnpm i"]) {
+      const c = blogCopy(f(body, "가, 나 다, a__b, c__d"));
+      expectSafe(c.html);
+      expect(c.html).toMatch(/\n<p><br><\/p>\n<p>#가 #나다 #a__b #c__d<\/p>$/);
+      expect(c.plain).toMatch(/\n\n#가 #나다 #a__b #c__d$/);
+    }
+  });
+  it("adds nothing without tags, or when the body already ends with them", () => {
+    expect(blogCopy(f("글", ""))).toEqual({ html: "<p>글</p>", plain: "글", tags: "" });
+    expect(blogCopy(f("글\n\n#가 #나", "가, 나")).plain).toBe("글\n\n#가 #나");
   });
 });
 
 describe("hashTags", () => {
+  it("keeps notes and signs out of the post", () => {
+    expect(hashTags("추천 태그예요:\n#홈카페 #원두 (총 2개)\n\n네이버 태그 칸에 넣어 주세요.")).toBe("#홈카페 #원두");
+    expect(hashTags("추천 태그: 홈카페, 원두.")).toBe("#홈카페 #원두");
+    expect(hashTags("없음")).toBe("");
+    expect(hashTags("Q&A, 가/나, 2027년")).toBe("#QA #가나 #2027년");
+  });
   it("leaves rules, fences and marks out", () => {
     expect(hashTags("#a #b\n\n---")).toBe("#a #b");
     for (const t of ["`#a` `#b`", "**#a** **#b**", "- #a #b", "```\n#a #b\n```", "#a#b", "1. a\n2. b", "#a, #b"]) expect(hashTags(t), t).toBe("#a #b");
   });
   it("joins with #, without spaces inside a tag or doubles, at most 30", () => {
-    expect(hashTags("홈카페, 원두 추천, #원두추천\n- 핸드드립")).toBe("#홈카페 #원두추천 #핸드드립");
+    expect(hashTags("홈카페, 원두 추천, 원두추천\n- 핸드드립")).toBe("#홈카페 #원두추천 #핸드드립");
     expect(hashTags("#a #b")).toBe("#a #b");
     expect(hashTags("")).toBe("");
     expect(hashTags(Array.from({ length: 40 }, (_, i) => `t${i}`).join(",")).split(" ")).toHaveLength(30);
