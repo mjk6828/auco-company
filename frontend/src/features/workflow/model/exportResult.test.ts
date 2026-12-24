@@ -1,8 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { blogFields, blogHtml, charCount, escapeHtml, fileName, formatOf, hashTags, plainText, tagLine, youtubeFields } from "./exportResult";
+import { blogFields, blogHtml, bodyWithTags, charCount, escapeHtml, fileName, formatOf, hashTags, plainText, tagLine, youtubeFields } from "./exportResult";
 
 /** Every tag the blog HTML may hold. */
-const ALLOWED = new Set(["h2", "h3", "p", "strong", "em", "ul", "ol", "li", "blockquote", "br", "a", "table", "tbody", "tr", "th", "td"]);
+const ALLOWED = new Set(["h2", "h3", "p", "strong", "em", "ul", "ol", "li", "blockquote", "br", "a", "table", "tbody", "tr", "th", "td", "span"]);
+
+/** The only other attributes: constants. */
+const CELL = 'style="border:1px solid #d5d5d5"';
+const TABLE = 'table border="1" style="border-collapse:collapse"';
+const STYLES = new Set([`td ${CELL}`, `th ${CELL}`, TABLE, 'span style="font-size:21pt"', 'span style="font-size:19pt"']);
+const GAP = "<p><br></p>";
+const h2 = (t: string) => `<h2><span style="font-size:21pt"><strong>${t}</strong></span></h2>`;
+const h3 = (t: string) => `<h3><span style="font-size:19pt"><strong>${t}</strong></span></h3>`;
 
 function tagsIn(html: string): string[] {
   return [...html.matchAll(/<\/?([a-zA-Z][\w-]*)/g)].map((m) => m[1].toLowerCase());
@@ -13,7 +21,7 @@ function expectSafe(html: string) {
   for (const t of tagsIn(html)) expect(ALLOWED.has(t), `tag <${t}> in ${html}`).toBe(true);
   for (const m of html.matchAll(/<([a-z0-9]+)([^>]*)>/g)) {
     const attrs = m[2].trim();
-    if (!attrs) continue;
+    if (!attrs || STYLES.has(`${m[1]} ${attrs}`)) continue;
     expect(m[1]).toBe("a");
     expect(attrs).toMatch(/^href="https?:\/\/[^"<>]*" rel="noopener noreferrer"$/);
   }
@@ -47,14 +55,14 @@ describe("blogHtml", () => {
     ].join("\n");
     expect(blogHtml(md)).toBe(
       [
-        "<h2>캠핑 초보 가이드</h2>",
+        h2("캠핑 초보 가이드"),
         "<p>처음 가는 캠핑, <strong>이것만</strong> 챙기세요.<br>둘째 줄이에요.</p>",
-        "<h2>준비물</h2>",
+        h2("준비물"),
         "<ul><li>텐트</li><li><em>침낭</em></li></ul>",
-        "<h3>순서</h3>",
+        h3("순서"),
         "<ol><li>자리 잡기</li><li>텐트 치기</li></ol>",
         "<blockquote>날씨를 꼭 확인해요</blockquote>",
-      ].join("\n"),
+      ].join(`\n${GAP}\n`),
     );
   });
 
@@ -96,20 +104,20 @@ describe("blogHtml", () => {
     const html = blogHtml("## **굵은** 제목 <i>기울임</i> ##\n- [링크 **굵게**](http://a.com)");
     expect(html).toBe(
       [
-        "<h2><strong>굵은</strong> 제목 &lt;i&gt;기울임&lt;/i&gt;</h2>",
+        h2("<strong>굵은</strong> 제목 &lt;i&gt;기울임&lt;/i&gt;"),
         '<ul><li><a href="http://a.com" rel="noopener noreferrer">링크 <strong>굵게</strong></a></li></ul>',
-      ].join("\n"),
+      ].join(`\n${GAP}\n`),
     );
     expectSafe(blogHtml("# <svg onload=alert(1)> **[x](javascript:alert(1))**"));
   });
 
   it("keeps code blocks as plain lines and drops rules", () => {
     const html = blogHtml("```\n<b>코드</b> **그대로**\n```\n---\n끝");
-    expect(html).toBe("<p>&lt;b&gt;코드&lt;/b&gt; **그대로**</p>\n<p>끝</p>");
+    expect(html).toBe("<p>&lt;b&gt;코드&lt;/b&gt; **그대로**</p>\n<p><br></p>\n<p>끝</p>");
   });
 
   it("handles Windows line ends and empty input", () => {
-    expect(blogHtml("가\r\n\r\n나")).toBe("<p>가</p>\n<p>나</p>");
+    expect(blogHtml("가\r\n\r\n나")).toBe("<p>가</p>\n<p><br></p>\n<p>나</p>");
     expect(blogHtml("")).toBe("");
   });
 
@@ -259,8 +267,8 @@ describe("formatOf", () => {
 
 describe("headings keep a # that is part of the words", () => {
   it("strips only a spaced closing sequence", () => {
-    expect(blogHtml("## 언어: C#")).toContain("<h2>언어: C#</h2>");
-    expect(blogHtml("## 제목 ##")).toContain("<h2>제목</h2>");
+    expect(blogHtml("## 언어: C#")).toContain(h2("언어: C#"));
+    expect(blogHtml("## 제목 ##")).toContain(h2("제목"));
     expect(plainText("## 언어: C#")).toBe("언어: C#");
   });
 });
@@ -311,6 +319,14 @@ describe("blogFields: titles written another way", () => {
   });
 });
 
+describe("bodyWithTags", () => {
+  it("puts the tags in a paragraph of their own after the body", () => {
+    const f = { title: "", body: "| a | b |\n|---|---|\n| 1 | 2 |", tags: "가, 나 다", hasCheck: false };
+    expect(blogHtml(bodyWithTags(f))).toMatch(/<\/table>\n<p>#가 #나다<\/p>$/);
+    expect(bodyWithTags({ ...f, tags: "" })).toBe(f.body);
+  });
+});
+
 describe("hashTags", () => {
   it("leaves rules, fences and marks out", () => {
     expect(hashTags("#a #b\n\n---")).toBe("#a #b");
@@ -332,9 +348,9 @@ describe("tables", () => {
     expect(html).toBe(
       [
         "<p>앞</p>",
-        "<table><tbody><tr><th>내 상황</th><th>가능한 것</th></tr>" +
-          '<tr><td><strong>집</strong> &lt;b&gt;x&lt;/b&gt;</td><td><a href="https://a.com" rel="noopener noreferrer">링크</a></td></tr>' +
-          "<tr><td>하나만</td><td></td></tr><tr><td>가</td><td>나 | 다</td></tr></tbody></table>",
+        `<${TABLE}><tbody><tr><th ${CELL}>내 상황</th><th ${CELL}>가능한 것</th></tr>` +
+          `<tr><td ${CELL}><strong>집</strong> &lt;b&gt;x&lt;/b&gt;</td><td ${CELL}><a href="https://a.com" rel="noopener noreferrer">링크</a></td></tr>` +
+          `<tr><td ${CELL}>하나만</td><td ${CELL}></td></tr><tr><td ${CELL}>가</td><td ${CELL}>나 | 다</td></tr></tbody></table>`,
         "<p>뒤</p>",
       ].join("\n"),
     );
@@ -347,7 +363,7 @@ describe("tables", () => {
     expect(plainText(t + "## 준비 | 끝")).toBe("a | b\n1 | 2\n\n준비 | 끝");
     expect(plainText(t + "- 하나 | 둘")).toBe("a | b\n1 | 2\n\n• 하나 | 둘");
     expect(blogHtml("| a | b |\n|---|---|\n| `x|y` | [가|나](https://a.com/?q=1|2) |")).toContain(
-      '<td>x|y</td><td><a href="https://a.com/?q=1|2" rel="noopener noreferrer">가|나</a></td>',
+      `<td ${CELL}>x|y</td><td ${CELL}><a href="https://a.com/?q=1|2" rel="noopener noreferrer">가|나</a></td>`,
     );
   });
   it("are not made from other lines with |, rules or code", () => {

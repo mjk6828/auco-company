@@ -230,6 +230,13 @@ export function blogFields(markdown: string): BlogFields | null {
   return { title, body, tags: of("태그"), hasCheck: of("올리기 전에 볼 것") !== "" };
 }
 
+/** The body as it is pasted: with the tags as its last paragraph. Naver's editor makes them the post's tags; its tag
+ * box itself takes only one at a time. */
+export function bodyWithTags(fields: BlogFields): string {
+  const tags = hashTags(fields.tags);
+  return tags ? `${fields.body}\n\n${tags}` : fields.body;
+}
+
 /** Naver takes at most this many tags. */
 export const MAX_BLOG_TAGS = 30;
 
@@ -280,34 +287,47 @@ function inlineHtml(text: string): string {
 }
 
 /** The 결과물 as HTML for 📝 블로그용 복사 (clipboard `text/html` only): h2/h3, p, strong, em, ul/ol/li, blockquote,
- * br, table/tbody/tr/th/td and http(s) links — nothing else. Any HTML in the text comes out as text. */
+ * br, table/tbody/tr/th/td, span and http(s) links — nothing else. Any HTML in the text comes out as text.
+ * The styles are the constants below: Naver's editor drops the size of h2/h3, the space between paragraphs and the
+ * lines of a table unless they are spelled out (docs/specs/2026-12-23-naver-blog.md). */
 export function blogHtml(markdown: string): string {
-  return blocksOf(markdown)
-    .map((b) => {
-      switch (b.kind) {
-        case "heading": {
-          const tag = b.level <= 2 ? "h2" : "h3";
-          return `<${tag}>${inlineHtml(b.text)}</${tag}>`;
-        }
-        case "para":
-          return `<p>${b.lines.map(inlineHtml).join("<br>")}</p>`;
-        case "code":
-          return `<p>${b.lines.map(escapeHtml).join("<br>")}</p>`;
-        case "quote":
-          return `<blockquote>${b.lines.map(inlineHtml).join("<br>")}</blockquote>`;
-        case "list": {
-          const tag = b.ordered ? "ol" : "ul";
-          return `<${tag}>${b.items.map((i) => `<li>${inlineHtml(i)}</li>`).join("")}</${tag}>`;
-        }
-        case "table": {
-          const [head, ...rows] = b.rows;
-          const tr = (cells: string[], tag: "th" | "td") =>
-            `<tr>${cells.map((c) => `<${tag}>${inlineHtml(c)}</${tag}>`).join("")}</tr>`;
-          return `<table><tbody>${tr(head, "th")}${rows.map((r) => tr(r, "td")).join("")}</tbody></table>`;
-        }
-      }
+  const blocks = blocksOf(markdown);
+  return blocks
+    .map((b, i) => {
+      // a table has its own space around it
+      const gap = i > 0 && b.kind !== "table" && blocks[i - 1].kind !== "table" ? `${EMPTY_LINE}\n` : "";
+      return gap + blockHtml(b);
     })
     .join("\n");
+}
+
+const EMPTY_LINE = "<p><br></p>";
+const CELL = 'style="border:1px solid #d5d5d5"';
+
+function blockHtml(b: Block): string {
+  switch (b.kind) {
+    case "heading": {
+      const tag = b.level <= 2 ? "h2" : "h3";
+      const size = b.level <= 2 ? "21pt" : "19pt";
+      return `<${tag}><span style="font-size:${size}"><strong>${inlineHtml(b.text)}</strong></span></${tag}>`;
+    }
+    case "para":
+      return `<p>${b.lines.map(inlineHtml).join("<br>")}</p>`;
+    case "code":
+      return `<p>${b.lines.map(escapeHtml).join("<br>")}</p>`;
+    case "quote":
+      return `<blockquote>${b.lines.map(inlineHtml).join("<br>")}</blockquote>`;
+    case "list": {
+      const tag = b.ordered ? "ol" : "ul";
+      return `<${tag}>${b.items.map((i) => `<li>${inlineHtml(i)}</li>`).join("")}</${tag}>`;
+    }
+    case "table": {
+      const [head, ...rows] = b.rows;
+      const tr = (cells: string[], tag: "th" | "td") =>
+        `<tr>${cells.map((c) => `<${tag} ${CELL}>${inlineHtml(c)}</${tag}>`).join("")}</tr>`;
+      return `<table border="1" style="border-collapse:collapse"><tbody>${tr(head, "th")}${rows.map((r) => tr(r, "td")).join("")}</tbody></table>`;
+    }
+  }
 }
 
 // ---------- 꾸밈 뺀 글 ----------
