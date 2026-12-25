@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { blogCopy, blogFields, blogHtml, charCount, escapeHtml, fileName, formatOf, hashTags, plainText, tagLine, youtubeFields } from "./exportResult";
+import { blogFields, blogHtml, blogPieces, charCount, escapeHtml, fileName, formatOf, hashTags, plainText, tagLine, youtubeFields } from "./exportResult";
+import type { BlogPiece } from "./exportResult";
 
 /** Every tag the blog HTML may hold. */
-const ALLOWED = new Set(["h2", "h3", "p", "strong", "em", "ul", "ol", "li", "blockquote", "br", "a", "table", "tbody", "tr", "th", "td", "span"]);
+const ALLOWED = new Set(["h2", "h3", "p", "strong", "em", "ul", "ol", "li", "blockquote", "br", "a", "table", "tbody", "tr", "th", "td", "span", "hr"]);
 
 /** The only other attributes: constants. */
 const CELL = 'style="border:1px solid #d5d5d5"';
 const TABLE = 'table border="1" style="border-collapse:collapse"';
-const STYLES = new Set([`td ${CELL}`, `th ${CELL}`, TABLE, 'span style="font-size:21pt"', 'span style="font-size:19pt"']);
+const STYLES = new Set([`td ${CELL}`, `th ${CELL}`, TABLE, 'span style="font-size:21pt"', 'span style="font-size:19pt"', 'span style="font-size:19px;color:#1f7a55"', 'span style="font-size:19px"', 'span style="font-size:16px;color:#1f7a55"', 'span style="font-size:13px;color:#666666"', 'p style="text-align:center"']);
 const GAP = "<p><br></p>";
 const h2 = (t: string) => `<h2><span style="font-size:21pt"><strong>${t}</strong></span></h2>`;
 const h3 = (t: string) => `<h3><span style="font-size:19pt"><strong>${t}</strong></span></h3>`;
@@ -323,19 +324,21 @@ describe("blogFields: titles written another way", () => {
   });
 });
 
-describe("blogCopy", () => {
+describe("blogPieces: tags", () => {
   const f = (body: string, tags: string) => ({ title: "", body, tags, hasCheck: false });
   it("puts the tags in a paragraph of their own, whatever the body ends with", () => {
     for (const body of ["글", "| a | b |\n|---|---|\n| 1 | 2 |", "> 인용", "- 목록", "```\nnpm i"]) {
-      const c = blogCopy(f(body, "가, 나 다, a__b, c__d"));
+      const { pieces } = blogPieces(f(body, "가, 나 다, a__b, c__d"));
+      expect(pieces).toHaveLength(1);
+      const c = pieces[0] as Extract<BlogPiece, { kind: "text" }>;
       expectSafe(c.html);
       expect(c.html).toMatch(/\n<p><br><\/p>\n<p>#가 #나다 #a__b #c__d<\/p>$/);
       expect(c.plain).toMatch(/\n\n#가 #나다 #a__b #c__d$/);
     }
   });
   it("adds nothing without tags, or when the body already ends with them", () => {
-    expect(blogCopy(f("글", ""))).toEqual({ html: "<p>글</p>", plain: "글", tags: "" });
-    expect(blogCopy(f("글\n\n#가 #나", "가, 나")).plain).toBe("글\n\n#가 #나");
+    expect(blogPieces(f("글", ""))).toEqual({ pieces: [{ kind: "text", html: "<p>글</p>", plain: "글", start: "글" }], tags: "", problems: [] });
+    expect(blogPieces(f("글\n\n#가 #나", "가, 나")).pieces).toMatchObject([{ plain: "글\n\n#가 #나" }]);
   });
 });
 
@@ -389,5 +392,77 @@ describe("tables", () => {
     expect(blogHtml("가 | 나\n---")).toBe("<p>가 | 나</p>");
     expect(blogHtml("| 가 | 나 |\n|---|")).not.toContain("<table");
     expect(blogHtml("```\n| a | b |\n|---|---|\n```")).not.toContain("<table");
+  });
+});
+
+describe("blogPieces: pictures and the look", () => {
+  const f = (body: string, tags = "") => ({ title: "2027년 최저임금", body, tags, hasCheck: false });
+  const cover = "```카드\n모양: 표지\n제목: 2027년 최저임금\n크게: 1만700원\n설명: 표지 <b>설명</b>\n```";
+  const bars = "```카드\n모양: 막대\n제목: 오르는 돈\n- 40시간 | 18240 | +18,240원\n- 20시간 | 9120 | +9,120원\n출처: 고시\n```";
+  const shape = (b: ReturnType<typeof blogPieces>) => b.pieces.map((p) => (p.kind === "image" ? `그림${p.n}` : p.plain.replace(/\n+/g, "/")));
+
+  it("cuts the words where a picture goes, with its caption first in the words after it", () => {
+    const b = blogPieces(f(`처음 1만700원\n\n${cover}\n\n### 1. 하나\n가운데 18,240 9,120 40 20\n${bars}\n끝`, "가, 나"));
+    expect(shape(b)).toEqual(["처음 1만700원", "그림1", "표지 <b>설명</b>/1. 하나/가운데 18,240 9,120 40 20", "그림2", "오르는 돈/끝/#가 #나"]);
+    expect(b.problems).toEqual([]);
+    for (const p of b.pieces) if (p.kind === "text") expectSafe(p.html);
+    expect(b.pieces[1]).toMatchObject({ warnings: [] });
+    expect(b.pieces[2]).toMatchObject({ start: expect.stringMatching(/^1\. 하나/) });
+    expect(b.pieces[3]).toMatchObject({ warnings: [], index: 1 });
+  });
+  it("puts the caption and tags after a picture that ends the post, and between two pictures", () => {
+    expect(shape(blogPieces(f(`${cover}\n${bars}`, "가")))).toEqual(["그림1", "표지 <b>설명</b>", "그림2", "오르는 돈/#가"]);
+  });
+  it("leaves out only the card that can't be drawn", () => {
+    const bad = "```카드\n모양: 막대\n제목: 가\n- 가 | 많이\n- 나 | 2\n출처: 다\n```";
+    const b = blogPieces(f(`앞\n\n${bad}\n\n뒤\n\n${cover}`));
+    expect(shape(b)).toEqual(["앞/뒤", "그림2", "표지 <b>설명</b>"]);
+    expect(b.problems).toEqual(["만들지 못한 그림 1: 막대의 숫자가 이상해요"]);
+    expect(blogPieces(f(`앞\n${cover}`), () => "글이 너무 길어요").problems).toEqual(["만들지 못한 그림 1: 글이 너무 길어요"]);
+  });
+  it("draws four at most and says so", () => {
+    const b = blogPieces(f(Array(6).fill(cover).join("\n")));
+    expect(b.pieces.filter((p) => p.kind === "image")).toHaveLength(4);
+    expect(b.problems).toEqual([5, 6].map((n) => `만들지 못한 그림 ${n}: 그림은 4장까지 만들어요`));
+  });
+  it("a card that is never closed doesn't hide the words after it", () => {
+    const open = cover.replace(/\n```$/, "");
+    expect(shape(blogPieces(f(`앞\n${open}\n\n뒤`)))).toEqual(["앞", "그림1", "표지 <b>설명</b>/뒤"]);
+    expect(shape(blogPieces(f(`${open}\n\n사이\n${bars}`)))).toEqual(["그림1", "표지 <b>설명</b>/사이", "그림2", "오르는 돈"]);
+    const start = performance.now();
+    blogPieces(f("```카드\n가".repeat(20000)));
+    blogPieces(f("```카드\n" + "가\n\n".repeat(20000)));
+    expect(performance.now() - start).toBeLessThan(1500);
+  });
+  it("a forgotten end loses no words when another ``` comes later", () => {
+    const open = cover.replace(/\n```$/, "");
+    for (const later of ["```bash\nls\n```", "```\nls\n```"]) {
+      const b = blogPieces(f(`${open}\n\n중요한 문장\n\n${later}\n\n끝`));
+      expect(shape(b)).toEqual(["그림1", "표지 <b>설명</b>/중요한 문장/ls/끝"]);
+    }
+    expect(blogFields(`## 본문\n${open}\n\n뒤 문장\n\n## 태그\n\`\`\`\n가, 나\n\`\`\``)).toMatchObject({ tags: expect.stringContaining("가, 나"), body: expect.stringMatching(/뒤 문장$/) });
+  });
+  it("takes the shape from the opening line too", () => {
+    expect(blogPieces(f("```카드 표지\n제목: 가\n```")).pieces[0]).toMatchObject({ kind: "image", card: { kind: "cover", title: "가" } });
+  });
+  it("drops a line that only parts the 칸 or touches a picture", () => {
+    const b = blogPieces(f(`---\n글\n\n---\n\n${cover}\n---\n\n${cover}\n\n---`, "가"));
+    expect(shape(b)).toEqual(["글", "그림1", "표지 <b>설명</b>", "그림2", "표지 <b>설명</b>/#가"]);
+    for (const p of b.pieces) if (p.kind === "text") expect(p.html).not.toContain("<hr>");
+  });
+  it("makes the bold first line under a heading green, and only there", () => {
+    const html = (body: string) => (blogPieces(f(body)).pieces[0] as Extract<BlogPiece, { kind: "text" }>).html;
+    const green = (t: string) => `<span style="font-size:16px;color:#1f7a55"><strong>${t}</strong></span>`;
+    expect(html("**처음**\n다음")).toBe(`<p>${green("처음")}<br>다음</p>`);
+    expect(html("### 1. 소제목\n**핵심**\n\n**아님**")).toBe(
+      `<p><span style="font-size:19px;color:#1f7a55"><strong>▌</strong></span><span style="font-size:19px"><strong> 1. 소제목</strong></span></p>\n<p><br></p>\n<p>${green("핵심")}</p>\n<p><br></p>\n<p><strong>아님</strong></p>`,
+    );
+    expect(html("**일부**만")).toBe("<p><strong>일부</strong>만</p>");
+    expect(html("가\n\n---\n\n나")).toBe("<p>가</p>\n<hr>\n<p><br></p>\n<p>나</p>");
+    expect(html(`글\n\n${"### <img src=x onerror=alert(1)>"}`)).not.toContain("<img");
+  });
+  it("is one line of words where there are no pictures", () => {
+    expect(plainText(`앞\n${cover}\n뒤`)).toBe("앞\n\n[그림: 표지 <b>설명</b>]\n\n뒤");
+    expect(blogHtml(cover)).toBe("<p>[그림: 표지 &lt;b&gt;설명&lt;/b&gt;]</p>");
   });
 });

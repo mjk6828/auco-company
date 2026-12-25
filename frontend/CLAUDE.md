@@ -30,7 +30,7 @@ src/
 │  ├─ issues/                  📌 이슈 보드(IssueBoard)·상세·회의록·업무 계획 카드, 🐙 GitHub 가져오기(GitHubImport)·보고 올리기(GitHubReportPost: 미리 보기에서 고친 글만, 경고 문구), ✅ 완료의 GitHub 닫기 체크(기본 꺼짐), model/github: 링크는 github.com 이슈·댓글 주소만 href, 이슈 훅, 보드 계산
 │  ├─ workflow/                📋 레시피(코드 이름은 workflow) 화면(WorkflowStudio: 레시피 카드 RecipeCard·편집·실행 보기),
 │  │                           실행 보기(RunView: 단계 목록, 그림은 "자세히", 🎁 결과물 카드·📋 복사·👍✏️👎 평가·💬 이 결과로 레시피 고치기(편집기를 열고 그 실행을 보며 바로 고치기,
-│  │                           레시피가 지워진 실행엔 없음), 결과물 모양별 ResultTools: 📝 블로그 칸별 복사(제목·태그를 끝에 붙인 본문, 네이버 글쓰기 열기 링크는 상수 주소만; "## 본문"이 없으면 통째로 블로그용 복사)·📺 유튜브 칸별 복사·⬇️ 파일 저장, model/exportResult), WorkflowCanvas(SVG 화살표 + 노드 카드,
+│  │                           레시피가 지워진 실행엔 없음), 결과물 모양별 ResultTools: 📝 블로그 차례로 복사(BlogPanel: 제목 → 글·🎨 그림 조각 → 태그를 끝에 붙인 마지막 글, 네이버 글쓰기 열기 링크는 상수 주소만; 그림은 직원이 ```카드에 쓴 글·숫자를 앱이 canvas에 글자로만 그림 — model/blogCard 읽기·숫자 대조·배치, model/cardArt 원본 그림, components/blogCardImage; "## 본문"이 없으면 통째로 블로그용 복사)·📺 유튜브 칸별 복사·⬇️ 파일 저장, model/exportResult), WorkflowCanvas(SVG 화살표 + 노드 카드,
 │  │                           📤 발행(components/Publish: 결과물 카드의 📤 올리기 미리 보기 — sticky Modal, 본문은 textarea 글만, PR 링크는 github.com PR 주소만 href —,
 │  │                           레시피 카드의 발행 기록·🤖 제안·"자동 올리기를 껐어요", 편집 화면의 발행 단계·브랜치 칸; model/publish, usePublications·usePublishPreview),
 │  │                           포인터 이벤트로 끌기·잇기), model/graph·geometry·run·schedule·aiDraft·publish·steps·recipe(단계 순서·결과물 노드·칸 안내·평가)·exportResult(블로그용 HTML·꾸밈 뺀 글·유튜브 칸·파일 이름), useWorkflows·useRuns·useRunDetail·useSchedules·useWorkflowDraft,
@@ -81,7 +81,7 @@ features/<name>/
 
 ## 코드 규칙
 
-- 에이전트가 만든 글(말풍선, 업무 일지, 보고서, 레시피 결과물, 승인 요청의 명령 원문과 쉬운 말)과 남이 쓴 스킬(SKILL.md, 설명, 파일 이름)은 텍스트로만 렌더링한다. HTML이나, 마크다운을 HTML로 바꾼 결과를 넣지 않는다. 예외는 📝 블로그용 복사뿐이다: `workflow/model/exportResult`의 `blogHtml`이 글 전체를 먼저 이스케이프한 뒤 정해진 태그(h2·h3·p·strong·em·ul·ol·li·blockquote·br·table·tbody·tr·th·td·span, 속성은 상수 스타일뿐, http(s) 링크만 `<a>`)만 만들고, 그 HTML은 클립보드에만 넣고 화면에는 그리지 않는다.
+- 에이전트가 만든 글(말풍선, 업무 일지, 보고서, 레시피 결과물, 승인 요청의 명령 원문과 쉬운 말)과 남이 쓴 스킬(SKILL.md, 설명, 파일 이름)은 텍스트로만 렌더링한다. HTML이나, 마크다운을 HTML로 바꾼 결과를 넣지 않는다. 예외는 📝 블로그용 복사뿐이다: `workflow/model/exportResult`의 `blogHtml`·`blogPieces`가 글 전체를 먼저 이스케이프한 뒤 정해진 태그(h2·h3·p·strong·em·ul·ol·li·blockquote·br·table·tbody·tr·th·td·span·hr, 속성은 상수 스타일뿐, http(s) 링크만 `<a>`)만 만들고, 그 HTML은 클립보드에만 넣고 화면에는 그리지 않는다.
 - `any`를 쓰지 않는다. 바깥에서 온 값은 `unknown`으로 받아 좁힌다.
 - lint의 `react-hooks/set-state-in-effect`를 지킨다. 대상이 바뀔 때 상태를 초기화하려면 effect 대신 `key`로 컴포넌트를 다시 만든다(`office-floor`의 `EmployeePanel`, `work`의 `useEmployeeTasks` 참고).
 - **맵 위 캐릭터는 감독(`office-floor/hooks/useDirector.ts`의 `Stage`)만 움직인다.** `Walker`는 받은 위치·자세·말풍선을 그리기만 한다.
