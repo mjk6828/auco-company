@@ -47,6 +47,12 @@ export function addGrant(d: WorkflowDraft, nodeId: string, grant: string): Workf
   };
 }
 
+/** The grant on every step that can take it (someone on it, room left, not there yet), like the approval card's
+ * "모든 단계에서 늘 허용". */
+export function addGrantToAll(d: WorkflowDraft, grant: string): WorkflowDraft {
+  return d.nodes.filter((n) => n.employee_id !== null).reduce((next, n) => addGrant(next, n.id, grant), d);
+}
+
 export function removeGrant(d: WorkflowDraft, nodeId: string, grant: string): WorkflowDraft {
   return { ...d, nodes: d.nodes.map((n) => (n.id === nodeId ? { ...n, grants: grantsOf(n).filter((g) => g !== grant) } : n)) };
 }
@@ -87,6 +93,8 @@ export interface GrantChoice {
   /** Rules (a bundle) or the asked command (an offer), shown under 자세히. */
   detail: string[];
   from: "bundle" | "asked";
+  /** May be given to every step at once. */
+  all?: boolean;
 }
 
 /** A bundle whose every rule the step already has through its other bundles adds nothing. */
@@ -107,6 +115,7 @@ export function grantChoices(node: Pick<WorkflowNode, "id" | "grants">, kinds: G
       about: revealHidden(k.about).text,
       detail: k.rules.map((r) => revealHidden(r).text),
       from: "bundle",
+      all: k.all === true,
     }));
   const seen = new Set([...have, ...out.map((c) => c.grant)]);
   for (const ask of readiness?.steps.find((s) => s.node === node.id)?.asks ?? []) {
@@ -152,12 +161,13 @@ export function readinessSummary(r: Readiness | null): ReadinessSummary {
   if (r.status === "asks" && lines.length)
     return { state: "asks", title: `지난 ${r.runs_seen}번 실행에서 승인을 물었어요. 사람이 없으면 거기서 멈춰요.`, lines };
   const anyAsked = r.steps.some((s) => s.asks.length > 0);
+  const maybe = r.steps.some((s) => s.asks.some((a) => a.maybe));
   return {
     state: "ok",
     title: anyAsked
       ? `✅ 지난 ${r.runs_seen}번 실행에서 물었던 것은 이제 묻지 않아요.`
       : `✅ 지난 ${r.runs_seen}번 실행에서 아무것도 묻지 않았어요.`,
-    lines: [],
+    lines: maybe ? ["🌐 웹 페이지는 주소에 따라 물을 수 있어요. 검색 결과에 없던 주소는 물어봐요."] : [],
   };
 }
 

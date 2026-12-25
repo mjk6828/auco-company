@@ -17,6 +17,7 @@ from .test_workflow_flow import detail, node, run, save, setup
 def test_grant_kinds_are_listed(api: Api):
     kinds = api.call("GET", "/api/grant-kinds")
     assert [k["key"] for k in kinds][:3] == ["@git-look", "@git-save", "@mkdir"] and len(kinds) == 6
+    assert [k["all"] for k in kinds] == [False] * 3 + [True] * 3
     assert kinds[1]["label"] == "📝 git 새 브랜치에 기록" and "git add <파일>" in kinds[1]["rules"]
     assert not any(":*" in r for k in kinds for r in k["rules"])  # plain examples, not claude rules
     assert all(k["about"] for k in kinds)

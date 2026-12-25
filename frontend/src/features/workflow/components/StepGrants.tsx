@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { revealHidden } from "@/shared/text";
-import { GRANTS_CLEARED, MAX_GRANTS, addGrant, grantChoices, grantLabel, grantsOf, isBundle, removeGrant } from "../model/grants";
+import { GRANTS_CLEARED, MAX_GRANTS, addGrant, addGrantToAll, grantChoices, grantLabel, grantsOf, isBundle, removeGrant } from "../model/grants";
 import type { GrantKind, Readiness, WorkflowDraft } from "../types";
 
 /**
@@ -88,7 +88,13 @@ export function StepGrants({
             asked.length === 0 && <p className="text-xs text-ink-soft">고를 수 있는 허락을 불러오는 중이에요…</p>
           )}
           {bundles.length > 0 && (
-            <Choices title="앱이 정한 묶음" choices={bundles} full={full} onPick={(g) => onChange(addGrant(draft, nodeId, g))} />
+            <Choices
+              title="앱이 정한 묶음"
+              choices={bundles}
+              full={full}
+              onPick={(g) => onChange(addGrant(draft, nodeId, g))}
+              onPickAll={draft.nodes.length > 1 ? (g) => onChange(addGrantToAll(draft, g)) : undefined}
+            />
           )}
           {asked.length > 0 && (
             <Choices title="지난 실행에서 물어본 것" choices={asked} full={full} onPick={(g) => onChange(addGrant(draft, nodeId, g))} />
@@ -110,11 +116,14 @@ function Choices({
   choices,
   full,
   onPick,
+  onPickAll,
 }: {
   title: string;
   choices: ReturnType<typeof grantChoices>;
   full: boolean;
   onPick: (grant: string) => void;
+  /** Every step at once (only choices with `all`). */
+  onPickAll?: (grant: string) => void;
 }) {
   return (
     <div className="flex flex-col gap-1">
@@ -143,6 +152,16 @@ function Choices({
             >
               ＋ 더하기
             </button>
+            {onPickAll && c.all && (
+              <button
+                type="button"
+                className="btn btn-ghost !px-2 !py-0.5 text-xs"
+                aria-label={`${c.label} 모든 단계에 더하기`}
+                onClick={() => onPickAll(c.grant)}
+              >
+                모든 단계에
+              </button>
+            )}
           </li>
         ))}
       </ul>

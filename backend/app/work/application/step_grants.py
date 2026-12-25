@@ -25,10 +25,11 @@ class GrantKindView:
     label: str
     about: str
     rules: list[str]  # plain example forms ("git add <파일>"), shown under "자세히" only: not claude rules
+    all: bool = False  # may be given to every step at once (the editor's "모든 단계에")
 
 
 def list_grant_kinds() -> list[GrantKindView]:
-    return [GrantKindView(k.key, k.label, k.about, list(k.examples)) for k in grants.KINDS]
+    return [GrantKindView(k.key, k.label, k.about, list(k.examples), k.key in grants.FOR_ALL_STEPS) for k in grants.KINDS]
 
 
 @dataclass(frozen=True)

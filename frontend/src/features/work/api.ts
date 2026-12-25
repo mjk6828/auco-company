@@ -16,4 +16,7 @@ export const workApi = {
   /** 🔑 allow, and remember it on the recipe step the request came from (only that step of that recipe). */
   allowOnStep: (approvalId: number) =>
     req<Approval>(`/api/approvals/${approvalId}/decision`, { method: "POST", body: json({ allow: true, remember_step: true }) }),
+  /** 🔑 the same for every step of that recipe (only what `offer.all` says may be). */
+  allowOnAllSteps: (approvalId: number) =>
+    req<Approval>(`/api/approvals/${approvalId}/decision`, { method: "POST", body: json({ allow: true, remember_all: true }) }),
 };
