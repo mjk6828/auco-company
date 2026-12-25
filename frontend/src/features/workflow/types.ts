@@ -13,6 +13,9 @@ export interface WorkflowNode {
    * `WebFetch(domain:x)`, `WebSearch`). Only the owner adds them (editor chips, the approval card); ✨/💬 answers never
    * carry them. Missing on older backends and in AI answers: none. */
   grants?: string[];
+  /** 🙋 끝나면 내가 고르기: the owner picks one thing from the result, told to every step after (always with `confirm`).
+   * Only the owner turns it on; ✨/💬 answers never carry it. */
+  choose?: boolean;
 }
 
 /** 🔑 one bundle the app defines (`GET /api/grant-kinds`, backend work/domain/grants.py). */
@@ -231,6 +234,15 @@ export interface WorkflowRun {
   choices?: PathChoice[];
   /** 🔀 steps waiting for a path. */
   choosing?: Choosing[];
+  /** 🙋 step → what the owner picked (`own`: their words, else agent output: text only). */
+  picks?: Record<string, { name: string; own: boolean }>;
+}
+
+/** 🙋 a step waiting for the owner's pick, and what its report (`task_id`) offers (agent output: text only). */
+export interface ToPick {
+  node: string;
+  task_id: number;
+  offers: { name: string; why: string }[];
 }
 
 /** 🎁 one finished result on the shelf. */
@@ -256,6 +268,7 @@ export interface RunDetail {
   run: WorkflowRun;
   /** Every task the run made, oldest first (a retried node has more than one). Results are agent output. */
   tasks: Task[];
+  to_pick?: ToPick[];
 }
 
 /** ⏰ a workflow's schedule (backend work/application/schedules.py `ScheduleView`). Times: this computer's. */

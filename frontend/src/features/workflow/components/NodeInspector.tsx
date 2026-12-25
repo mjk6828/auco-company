@@ -3,6 +3,7 @@
 import type { Employee } from "@/features/staff";
 import { MAX_PROMPT, cannotConnect, childrenOf, connect, disconnect, removeNode, setNode } from "../model/graph";
 import type { GrantKind, Readiness, WorkflowDraft } from "../types";
+import { ChooseBox } from "./PickCard";
 import { StepGrants } from "./StepGrants";
 
 /** 살펴보기 (drawing): the picked node's employee, order, ✋ check, and which nodes it hands on to. */
@@ -91,13 +92,14 @@ export function NodeInspector({
           type="checkbox"
           className="mt-1"
           checked={node.confirm}
-          onChange={(e) => onChange(setNode(draft, node.id, { confirm: e.target.checked }))}
+          onChange={(e) => onChange(setNode(draft, node.id, { confirm: e.target.checked, choose: false }))}
         />
         <span>
           ✋ 넘기기 전에 내가 확인
           <span className="block text-[11px] text-ink-soft">끝나면 멈추고, 결과를 본 뒤 ▶ 넘기기를 눌러야 다음 노드가 시작해요.</span>
         </span>
       </label>
+      {node.confirm && <ChooseBox node={node} onChange={(choose) => onChange(setNode(draft, node.id, { choose }))} />}
 
       <StepGrants
         draft={draft}

@@ -30,7 +30,7 @@ class _Line(NamedTuple):
     fence: Optional[str]  # inside ```: the word after it ("" when none)
 
 
-def _plain(line: str) -> str:
+def plain_line(line: str) -> str:
     """One line without its markdown marks, or invisible characters."""
     text = _MARKS.sub("", _LINK.sub(r"\1", _LEAD.sub("", line)))
     text = "".join(" " if c.isspace() else c for c in text if c.isspace() or unicodedata.category(c)[0] != "C")
@@ -47,7 +47,7 @@ def _lines(result: str) -> list[_Line]:
             fence = mark[1].lower() if fence is None else None
             continue
         head = _HEADING.match(line)
-        text = _plain(head[2] if head else line)
+        text = plain_line(head[2] if head else line)
         if fence != "카드" and any(c.isalnum() for c in text):
             out.append(_Line(text, len(head[1]) if head else 0, fence))
     return out

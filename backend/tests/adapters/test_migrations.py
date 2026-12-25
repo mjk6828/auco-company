@@ -34,7 +34,7 @@ TABLES = {
     "usage",
     "alembic_version",
 }
-HEAD = "0021"
+HEAD = "0022"
 
 
 def head(db: Database) -> str:
@@ -620,3 +620,21 @@ def test_0021_turns_earlier_task_costs_into_usage_records_and_downgrade_drops_th
     ]
     alembic(db, command.downgrade, "0020")
     assert "usage" not in inspect(db.engine).get_table_names()
+
+
+def test_0022_gives_earlier_runs_no_picks(tmp_path: Path):
+    db = Database(tmp_path)
+    alembic(db, command.upgrade, "0021")
+    with db.engine.begin() as c:
+        c.execute(
+            text(
+                "insert into workflow_run (id, office_id, title, nodes, edges, inputs, states, status, version,"
+                " created_at, updated_at) values (1, 1, '글', '[]', '[]', '{}', '{}', 'done', 1, '2026-01-01',"
+                " '2026-01-01')"
+            )
+        )
+    alembic(db, command.upgrade, "head")
+    with db.engine.connect() as c:
+        assert c.execute(text("select picks from workflow_run")).scalar_one() == "{}"
+    alembic(db, command.downgrade, "0021")
+    assert "picks" not in {c["name"] for c in inspect(db.engine).get_columns("workflow_run")}

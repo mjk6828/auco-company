@@ -15,7 +15,7 @@ from ...shared.infrastructure.db import Database
 from ..domain import grants as step_grants
 from ..domain.schedule import Schedule, checked
 from ..domain.workflow import PUBLISH_STAGES, RESULT_FORMATS, Edge, FieldHint, Node, PublishTarget, Workflow
-from ..domain.workflow_run import NodeState, Rating, RunStatus, WorkflowRun
+from ..domain.workflow_run import NodeState, Pick, Rating, RunStatus, WorkflowRun
 
 log = logging.getLogger(__name__)
 
@@ -62,6 +62,7 @@ class WorkflowRunRow(SQLModel, table=True):
     rating: Optional[str] = None
     rounds: str = Field(default="{}", sa_column_kwargs={"server_default": "{}"})  # JSON {"a>b": times ↩ taken}
     choices: str = Field(default="[]", sa_column_kwargs={"server_default": "[]"})  # JSON list of 🔀 picks
+    picks: str = Field(default="{}", sa_column_kwargs={"server_default": "{}"})  # JSON {step: 🙋 {text, name, own}}
 
 
 class ScheduleRow(SQLModel, table=True):
@@ -99,6 +100,8 @@ def _nodes_json(nodes: tuple[Node, ...]) -> str:
         }
         if n.grants:
             d["grants"] = list(n.grants)
+        if n.choose:
+            d["choose"] = True
         out.append(d)
     return json.dumps(out, ensure_ascii=False)
 
@@ -131,6 +134,7 @@ def _nodes(raw: str) -> tuple[Node, ...]:
                 int(n["x"]),
                 int(n["y"]),
                 _grants(n.get("grants")),
+                n.get("choose") is True,
             )
         )
     return tuple(out)
@@ -204,6 +208,14 @@ def _choices(raw: Optional[str]) -> list[dict[str, Any]]:
     return [c for c in data if isinstance(c, dict) and isinstance(c.get("node"), str)] if isinstance(data, list) else []
 
 
+def _picks(raw: Optional[str]) -> dict[str, Pick]:
+    try:
+        data = json.loads(raw or "{}")
+        return {str(k): Pick(str(v["text"]), str(v["name"]), v.get("own") is True) for k, v in data.items()}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
 def _fields_json(fields: dict[str, FieldHint]) -> str:
     data = {k: {"hint": v.hint, "example": v.example, **({"long": True} if v.long else {})} for k, v in fields.items()}
     return json.dumps(data, ensure_ascii=False)
@@ -269,6 +281,7 @@ def _run(r: WorkflowRunRow) -> WorkflowRun:
         rating=_rating(r.rating),
         rounds=_rounds(r.rounds),
         choices=_choices(r.choices),
+        picked=_picks(r.picks),
         version=r.version,
         created_at=r.created_at,
         updated_at=r.updated_at,
@@ -335,6 +348,9 @@ def _write_run(r: WorkflowRunRow, x: WorkflowRun) -> None:
     r.status, r.failure, r.schedule_id = x.status.value, x.failure, x.schedule_id
     r.deliverable, r.rating = x.deliverable, x.rating.value if x.rating else None
     r.rounds, r.choices = json.dumps(x.rounds), json.dumps(x.choices, ensure_ascii=False)
+    r.picks = json.dumps(
+        {k: {"text": p.text, "name": p.name, "own": p.own} for k, p in x.picked.items()}, ensure_ascii=False
+    )
     r.created_at, r.updated_at = x.created_at, x.updated_at
 
 
@@ -474,6 +490,22 @@ class SqlRunRepository:
         with self.db.session() as s:
             s.exec(delete(WorkflowRunRow).where(col(WorkflowRunRow.office_id) == office_id))  # type: ignore[call-overload]
             s.commit()
+
+    def list_unfinished(self, workflow_id: int) -> list[WorkflowRun]:
+        live = [RunStatus.RUNNING.value, RunStatus.WAITING.value, RunStatus.FAILED.value]
+        with self.db.session() as s:
+            q = select(WorkflowRunRow).where(
+                WorkflowRunRow.workflow_id == workflow_id, col(WorkflowRunRow.status).in_(live)
+            )
+            return _readable(s.exec(q).all(), _run)
+
+    def count_unfinished(self, workflow_id: int) -> int:
+        live = [RunStatus.RUNNING.value, RunStatus.WAITING.value, RunStatus.FAILED.value]
+        with self.db.session() as s:
+            q = select(WorkflowRunRow.id).where(
+                WorkflowRunRow.workflow_id == workflow_id, col(WorkflowRunRow.status).in_(live)
+            )
+            return len(s.exec(q).all())
 
     def unfinished(self, workflow_id: int) -> bool:
         live = [RunStatus.RUNNING.value, RunStatus.WAITING.value, RunStatus.FAILED.value]

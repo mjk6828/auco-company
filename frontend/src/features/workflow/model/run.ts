@@ -13,10 +13,13 @@ export const RUN_STATUS: Record<RunStatus, { label: string; cls: string }> = {
 };
 
 /** The status chip: a run waiting only for a 🔀 pick says so instead of ✋ 확인 기다림. */
-export function statusLook(r: Pick<WorkflowRun, "status" | "states" | "choosing">): { label: string; cls: string } {
+export function statusLook(r: Pick<WorkflowRun, "status" | "states" | "choosing"> & { nodes?: WorkflowRun["nodes"] }): { label: string; cls: string } {
   const picking = (r.choosing ?? []).some((c) => c.by === "owner");
   if (r.status === "waiting" && picking && !Object.values(r.states).includes("waiting")) {
     return { label: "🙋 길 골라 주세요", cls: RUN_STATUS.waiting.cls };
+  }
+  if (r.status === "waiting" && !picking && (r.nodes ?? []).some((n) => n.choose && r.states[n.id] === "waiting")) {
+    return { label: "🙋 골라 주세요", cls: RUN_STATUS.waiting.cls };
   }
   return RUN_STATUS[r.status];
 }

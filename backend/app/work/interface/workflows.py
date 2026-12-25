@@ -15,6 +15,7 @@ from ..application.step_grants import CheckReadiness, list_grant_kinds
 from ..application.workflow_draft import CurrentIn, DraftWorkflow
 from ..application.workflows import (
     CancelRun,
+    ChoiceIn,
     CreateWorkflow,
     DeleteWorkflow,
     EdgeIn,
@@ -53,6 +54,7 @@ class NodeBody(BaseModel):
     # 🔑 단계 허락: left out keeps a saved step's own (a new step has none), [] clears. Bundle keys or rules an
     # approval card makes only (the domain checks every one)
     grants: Optional[list[str]] = Field(default=None, max_length=MAX_GRANTS_IN)
+    choose: Optional[bool] = None  # 🙋 the owner picks one thing from the result, left out: as saved
 
 
 class EdgeBody(BaseModel):
@@ -68,6 +70,14 @@ class PathBody(BaseModel):
 
     source: Optional[str] = Field(default=None, max_length=40)  # the step (as in the path); must be the URL's
     target: Optional[str] = Field(max_length=40)
+
+
+class HandOffBody(BaseModel):
+    """🙋 on a step that asks for a pick: `choice` (1-based, of the report of `task_id`) or the owner's own `text`."""
+
+    choice: Optional[int] = Field(default=None, ge=1, le=100)
+    task_id: Optional[int] = None
+    text: str = Field(default="", max_length=1000)
 
 
 class PublishToBody(BaseModel):
@@ -119,7 +129,16 @@ def _look(body: WorkflowBody) -> LookIn:
 def _picture(body: WorkflowBody) -> tuple[list[NodeIn], list[EdgeIn]]:
     return (
         [
-            NodeIn(n.id, n.employee_id, n.prompt, n.confirm, n.x, n.y, None if n.grants is None else tuple(n.grants))
+            NodeIn(
+                n.id,
+                n.employee_id,
+                n.prompt,
+                n.confirm,
+                n.x,
+                n.y,
+                None if n.grants is None else tuple(n.grants),
+                n.choose,
+            )
             for n in body.nodes
         ],
         [_edge(e) for e in body.edges],
@@ -269,9 +288,12 @@ def build_router(
         return asdict(get_run(run_id))
 
     @r.post("/runs/{run_id}/nodes/{node_id}/hand-off")
-    async def hand_off_(run_id: int, node_id: str) -> dict[str, Any]:
-        """▶ 넘기기: the owner saw the node's result; the nodes after it may start."""
-        return asdict(await hand_off(run_id, node_id))
+    async def hand_off_(run_id: int, node_id: str, body: Optional[HandOffBody] = None) -> dict[str, Any]:
+        """▶ 넘기기: the owner saw the node's result (🙋 and picked from it); the nodes after it may start."""
+        choice = None
+        if body and (body.choice is not None or body.text.strip()):
+            choice = ChoiceIn(body.choice, body.task_id, body.text)
+        return asdict(await hand_off(run_id, node_id, choice))
 
     @r.post("/runs/{run_id}/paths/{node_id}")
     async def pick_(run_id: int, node_id: str, body: PathBody) -> dict[str, Any]:

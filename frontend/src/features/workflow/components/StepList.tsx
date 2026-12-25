@@ -6,6 +6,7 @@ import { MAX_ROUNDS, MAX_WHEN, dropEdge, edgeKey, edgeProblems, isConditional, r
 import { MAX_NODES, MAX_PROMPT, setNode } from "../model/graph";
 import { addAgain, againOf, cannotAddAgain, chainOf, insertStep, moveStep, orderOf, removeStep } from "../model/steps";
 import type { GrantKind, Readiness, WorkflowDraft } from "../types";
+import { ChooseBox } from "./PickCard";
 import { StepGrants } from "./StepGrants";
 
 /** 📋 단계 목록: the recipe as step cards, top to bottom in running order. A one-line recipe can be reordered here
@@ -162,10 +163,11 @@ export function StepList({
                   <input
                     type="checkbox"
                     checked={n.confirm}
-                    onChange={(e) => onChange(setNode(draft, id, { confirm: e.target.checked }), id)}
+                    onChange={(e) => onChange(setNode(draft, id, { confirm: e.target.checked, choose: false }), id)}
                   />
                   ✋ 이 단계 끝나면 내가 확인
                 </label>
+                {n.confirm && <ChooseBox node={n} onChange={(choose) => onChange(setNode(draft, id, { choose }), id)} />}
                 <StepGrants
                   draft={draft}
                   nodeId={id}
