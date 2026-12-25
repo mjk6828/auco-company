@@ -148,6 +148,15 @@ class SqlTaskRepository:
             q = select(TaskRow).where(TaskRow.run_id == run_id).order_by(col(TaskRow.id))
             return [_task(r) for r in s.exec(q).all()]
 
+    def results_of_runs(self, run_ids: list[int]) -> dict[tuple[int, str], str]:
+        with self.db.session() as s:
+            q = (
+                select(TaskRow.run_id, TaskRow.node_id, TaskRow.result)
+                .where(col(TaskRow.run_id).in_(run_ids), col(TaskRow.node_id).is_not(None))
+                .order_by(col(TaskRow.id))
+            )
+            return {(run, node): result or "" for run, node, result in s.exec(q).all()}  # type: ignore[misc]
+
     def list_reports(self, office_id: int, limit: int) -> list[Task]:
         with self.db.session() as s:
             q = (

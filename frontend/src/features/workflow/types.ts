@@ -233,6 +233,25 @@ export interface WorkflowRun {
   choosing?: Choosing[];
 }
 
+/** 🎁 one finished result on the shelf. */
+export interface ResultItem {
+  run_id: number;
+  /** Read from the result (agent output: text only). */
+  title: string;
+  recipe: string;
+  /** null: the recipe was deleted since. */
+  workflow_id: number | null;
+  scheduled: boolean;
+  rating: RunRating | null;
+  created_at: string;
+}
+
+export interface ResultPage {
+  items: ResultItem[];
+  /** Send as `before` for what follows (null: that was all). */
+  next: number | null;
+}
+
 export interface RunDetail {
   run: WorkflowRun;
   /** Every task the run made, oldest first (a retried node has more than one). Results are agent output. */

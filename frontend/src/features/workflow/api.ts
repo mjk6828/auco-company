@@ -9,6 +9,7 @@ import type {
   PublishRecord,
   Readiness,
   RecipeNow,
+  ResultPage,
   RunDetail,
   RunLook,
   RunRating,
@@ -49,6 +50,11 @@ export const workflowApi = {
   start: (id: number, inputs: Record<string, string>) =>
     req<WorkflowRun>(`/api/workflows/${id}/runs`, { method: "POST", body: json({ inputs }) }),
   runs: (officeId: number) => req<WorkflowRun[]>(`/api/offices/${officeId}/runs`),
+  /** 🎁 결과물 보관함: finished results by title, newest first, a page at a time. */
+  results: (officeId: number, q: string, before?: number) => {
+    const params = new URLSearchParams({ ...(q && { q }), ...(before && { before: String(before) }) });
+    return req<ResultPage>(`/api/offices/${officeId}/results?${params}`);
+  },
   run: (id: number) => req<RunDetail>(`/api/runs/${id}`),
   /** ▶ 넘기기 (after the owner looked at a ✋ node's result). */
   handOff: (runId: number, nodeId: string) =>

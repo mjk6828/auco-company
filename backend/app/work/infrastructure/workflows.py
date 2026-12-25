@@ -447,6 +447,15 @@ class SqlRunRepository:
             )
             return _readable(s.exec(q).all(), _run)
 
+    def list_done(self, office_id: int, before: Optional[int], limit: int) -> list[WorkflowRun]:
+        with self.db.session() as s:
+            q = select(WorkflowRunRow).where(
+                WorkflowRunRow.office_id == office_id, WorkflowRunRow.status == RunStatus.DONE.value
+            )
+            if before is not None:
+                q = q.where(col(WorkflowRunRow.id) < before)
+            return _readable(s.exec(q.order_by(col(WorkflowRunRow.id).desc()).limit(limit)).all(), _run)
+
     def list_by_status(self, *status: RunStatus) -> list[WorkflowRun]:
         with self.db.session() as s:
             q = select(WorkflowRunRow).where(col(WorkflowRunRow.status).in_([x.value for x in status]))
