@@ -42,7 +42,7 @@ src/
 │  │                           바뀐 표시는 model/aiDraft의 diffRecipe로 앱이 비교, ↩ 고치기 전으로는 저장하면 비움, 📤 발행 설정·결과물 모양은 그대로,
 │  │                           결과로 고치기면 "🎁 #N 실행 결과도 함께 보고" — workflow_id·run_id를 같이 보냄),
 │  │                           ScheduleDialog(⏰ 예약), WorkflowBoard(사무실 화이트보드에서 여는 옆 패널)
-│  │                           🔑 단계 허락(StepGrants: 📋 단계 카드·🧩 살펴보기의 "이 단계에서 묻지 않는 일" 칩과 ＋ 허락 더하기 — 묶음과 지난 실행에서 물어본 것만,
+│  │                           🔑 단계 허락(StepGrants: 📋 단계 카드·🧩 살펴보기의 "이 단계에서 묻지 않는 일" 칩과 ＋ 허락 더하기 — 묶음과 지난 실행에서 물어본 것만, 읽기 묶음(`all`)은 "모든 단계에" addGrantToAll,
 │  │                           model/grants: 담당이 바뀌면 비움 clearMovedGrants, ✨·💬 답은 허락을 안 가져옴 keepGrants, useGrantKinds),
 │  │                           🧪 무인 준비(ReadinessBox: ⏰ 예약 창과 🤖 제안 위, 🔑 늘 허용 고르기는 레시피 저장 — 경고만, 안 보이는 문자가 든 요청은 고르지 않음, useReadiness·readinessSummary, 레시피 카드의 🙋 배지는 켠 예약이나 🤖 자동 올리기가 있는 레시피만 불러옴)
 │  ├─ usage/                   💰 사용량(숫자·우리 이름표만, 에이전트 글 없음): 사무실·로비 머리의 칩(UsageChip, 하루 알림이 넘으면 ⚠️·🔔 켠 브라우저엔 하루 한 번 알림)과 창(UsageDialog: 기간·🔋 구독 한도·하루 막대·나눠 보기·많이 쓴 5개·⚙️ 알림),

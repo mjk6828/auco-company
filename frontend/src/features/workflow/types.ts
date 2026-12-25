@@ -23,6 +23,8 @@ export interface GrantKind {
   about: string;
   /** What it opens (shown under 자세히 only). */
   rules: string[];
+  /** May be given to every step at once (it only reads). */
+  all?: boolean;
 }
 
 /** 🔑 what a past ask can be remembered as on its step (a bundle, with its label, or the exact rule). */
@@ -40,6 +42,8 @@ export interface ReadinessAsk {
   answered: "allowed" | "denied" | "timeout";
   /** The step's grants or the employee's 항상 허용 cover it now: it won't ask again. */
   covered: boolean;
+  /** 🌐 covered only if a search finds that page again (another address would ask). */
+  maybe?: boolean;
   /** null: it can't be remembered (e.g. commands joined with &&). */
   offer: GrantOffer | null;
 }

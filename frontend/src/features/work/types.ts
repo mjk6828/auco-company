@@ -88,7 +88,10 @@ export interface ApprovalStep {
   node: string;
   /** "3. 토리" (empty when unknown). */
   name: string;
-  offer: { grant: string; label?: string } | null;
+  /** `all`: may also be given to every step of the recipe (🌐·🏛️·📂, which only read). */
+  offer: { grant: string; label?: string; all?: boolean } | null;
+  /** 🌐 a web address the app did not see in this run's searches: the employee may have made it up. */
+  unseen?: boolean;
 }
 
 /** Live messages owned by work (see backend hub). */

@@ -66,6 +66,7 @@ from .work.application.workflow_draft import DRAFT_TIMEOUT_S as WORKFLOW_DRAFT_T
 from .work.application.workflow_draft import QUESTIONS_TIMEOUT_S, DraftWorkflow
 from .work.domain import path_choice
 from .work.domain.events import AgentSessionSeen, IssueChanged, RunChanged, TaskChanged, TaskFinished, TaskStarted
+from .work.domain.found_pages import FoundPages
 from .work.domain.ports import AgentRunner, IssueTracker, PullRequests
 from .work.domain.task import TaskStatus
 from .work.domain.usage import UsageKind
@@ -78,6 +79,7 @@ from .work.infrastructure.directories import (
     WorkplaceDirectoryAdapter,
 )
 from .work.infrastructure.division_issues import SqlDivisionIssueRepository
+from .work.infrastructure.folder_guard import RealFolderGuard
 from .work.infrastructure.git_guard import FileGitGuard
 from .work.infrastructure.github_cli import GitHubCliTracker
 from .work.infrastructure.issues import SqlIssueRepository
@@ -189,8 +191,18 @@ def create_app(
     members, workplaces = MemberDirectoryAdapter(get_employee, list_employees), WorkplaceDirectoryAdapter(get_office)
     tokens = InMemoryRunTokens()
     workflow_repo, run_repo, schedule_repo = SqlWorkflowRepository(db), SqlRunRepository(db), SqlScheduleRepository(db)
+    found_pages = FoundPages()  # 🌐 the addresses each recipe run's searches found (in memory only)
     run_task = work.RunTask(
-        task_repo, members, workplaces, runner, bus, tokens, skill_shelf, run_repo, record_usage=record_usage
+        task_repo,
+        members,
+        workplaces,
+        runner,
+        bus,
+        tokens,
+        skill_shelf,
+        run_repo,
+        record_usage=record_usage,
+        found=found_pages,
     )
     queue = AsyncioTaskQueue(run_task)
     assign = work.AssignTask(task_repo, members, queue, bus)
@@ -204,6 +216,7 @@ def create_app(
         work.CheckAgent(runner),
     )
     approval_repo, waiter = SqlApprovalRepository(db), AsyncioApprovalWaiter()
+    look_at = work.LookAt(found_pages, approval_repo, run_repo, workplaces, RealFolderGuard(), members)
     request_approval = work.RequestApproval(
         approval_repo,
         task_repo,
@@ -214,11 +227,12 @@ def create_app(
         workplaces,
         run_repo,
         FileGitGuard(),  # 🔑 a bundle's git command only while the folder's git runs nothing of its own
+        look_at,
     )
     decide_approval = work.DecideApproval(
-        approval_repo, task_repo, ToolAllowlistAdapter(allow_tool), waiter, bus, workflow_repo, run_repo
+        approval_repo, task_repo, ToolAllowlistAdapter(allow_tool), waiter, bus, workflow_repo, run_repo, look_at
     )
-    list_approvals = work.ListApprovals(approval_repo)
+    list_approvals = work.ListApprovals(approval_repo, look_at)
     close_task_approvals = work.CloseTaskApprovals(approval_repo, waiter, bus)
     mcp_server, mcp_app = build_mcp(request_approval, tokens)
     issue_repo = SqlIssueRepository(db)
@@ -305,7 +319,7 @@ def create_app(
         ),
     )
     list_runs, get_run = workflow_cases.ListRuns(run_repo), workflow_cases.GetRun(run_repo, task_repo)
-    check_readiness = CheckReadiness(workflow_repo, run_repo, approval_repo, members)  # 🧪 무인 준비
+    check_readiness = CheckReadiness(workflow_repo, run_repo, approval_repo, members, look_at)  # 🧪 무인 준비
     # ---------- 💰 사용량 ----------
     usage_alert = FileUsageAlert(settings.data_dir)
     summarize_usage = usage_cases.SummarizeUsage(
@@ -398,7 +412,7 @@ def create_app(
     bus.subscribe(RunChanged, react_to_runs)  # 📤 🤖 automatic publishing, and 👎 turning it off
     bus.subscribe(RunChanged, choose_paths)  # 🔀 a done 갈림길 step: the app picks its path
     publish_staff_to_live(bus, hub, skill_library)
-    publish_work_to_live(bus, hub)
+    publish_work_to_live(bus, hub, list_approvals)
     publish_skills_to_live(bus, hub)
 
     # ---------- app ----------

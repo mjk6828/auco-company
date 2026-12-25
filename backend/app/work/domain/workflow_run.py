@@ -22,7 +22,7 @@ from typing import Any, Optional
 from ...shared.domain import Conflict, Invalid, iso, utcnow
 from ...shared.prompt_blocks import visible_text
 from . import grants as step_grants
-from .workflow import Edge, Node, Workflow, between, forward, is_branch, parents, topological
+from .workflow import STEP_GONE, Edge, Node, Workflow, between, forward, is_branch, parents, topological
 
 MAX_FAILURE = 300
 MAX_ROUNDS = 2  # ↩ times one 다시 arrow may be taken in a run
@@ -392,6 +392,27 @@ class WorkflowRun:
             return False
         more = step_grants.checked((*node.grants, grant))
         self.nodes = tuple(replace(n, grants=more) if n.id == node_id else n for n in self.nodes)
+        self._touch()
+        return True
+
+    def grant_all(self, node_id: str, grant: str) -> bool:
+        """🔑 "이 레시피의 모든 단계에서 늘 허용", pressed for `node_id`: that step (refused when it has no room), and
+        every other one with someone on it and room for it. False if none changed."""
+        grant = step_grants.check(grant)
+        if grant not in step_grants.FOR_ALL_STEPS:
+            raise Invalid("이 허락은 단계마다 따로 더해 주세요.")
+
+        def takes(n: Node) -> bool:
+            return n.employee_id is not None and grant not in n.grants and len(n.grants) < step_grants.MAX_GRANTS
+
+        asking = next((n for n in self.nodes if n.id == node_id), None)
+        if asking is None:
+            raise Invalid(STEP_GONE)
+        if grant not in asking.grants and not takes(asking):
+            raise Invalid(f"단계마다 허락은 {step_grants.MAX_GRANTS}개까지 둘 수 있어요.")
+        if not any(takes(n) for n in self.nodes):
+            return False
+        self.nodes = tuple(replace(n, grants=(*n.grants, grant)) if takes(n) else n for n in self.nodes)
         self._touch()
         return True
 

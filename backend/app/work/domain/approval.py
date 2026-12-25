@@ -293,6 +293,13 @@ class ApprovalRequest:
         return self.detail
 
     @property
+    def url(self) -> Optional[str]:
+        """A web page request's address as asked (None for other tools, or when it was too long to keep whole)."""
+        if self.tool != "WebFetch" or len(self.detail) >= MAX_DETAIL:
+            return None
+        return self.detail
+
+    @property
     def allowed(self) -> bool:
         return self.status is ApprovalStatus.APPROVED
 

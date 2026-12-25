@@ -16,6 +16,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Optional
 
 from ..domain.briefing import SKILL_PLUGIN
+from ..domain.found_pages import search_pages
 from ..domain.ports import AgentEnd, AgentInfo, AgentOutcome, AgentOutput, AgentRequest, SkillMount
 from ..domain.task import LogKind
 from ..domain.usage import PartialUsage, from_result, money, read_limits
@@ -90,6 +91,33 @@ def _outputs(msg: dict[str, Any], skills: frozenset[str] = frozenset()) -> list[
                     content = " ".join(c.get("text", "") for c in content if isinstance(c, dict))
                 out.append(AgentOutput(LogKind.TOOL_RESULT, "⚠ " + _short(content or "도구 실행 실패", 200)))
     return out
+
+
+class SearchReader:
+    """🌐 The addresses this run's own WebSearch calls found. Only the CLI's structured result of a call named
+    WebSearch counts, never words: a page read by WebFetch, or a query the agent wrote, may say "Links: […]"."""
+
+    def __init__(self) -> None:
+        self._calls: set[str] = set()
+
+    def read(self, msg: dict[str, Any]) -> tuple[str, ...]:
+        blocks = _blocks(msg)
+        if msg.get("type") == "assistant":
+            for b in blocks:
+                if b.get("type") == "tool_use" and b.get("name") == "WebSearch" and isinstance(b.get("id"), str):
+                    self._calls.add(b["id"])
+            return ()
+        if msg.get("type") != "user":
+            return ()
+        answers = [b for b in blocks if b.get("type") == "tool_result"]
+        # the structured result belongs to the message: only when it answers exactly one call is it clear which
+        if len(answers) != 1 or answers[0].get("is_error"):
+            return ()
+        call = answers[0].get("tool_use_id")
+        if not isinstance(call, str) or call not in self._calls:
+            return ()
+        self._calls.discard(call)
+        return search_pages(msg.get("tool_use_result"))
 
 
 def missing_skills(init: dict[str, Any], mounts: tuple[SkillMount, ...]) -> list[str]:
@@ -284,6 +312,7 @@ class ClaudeCliRunner:
             spoke = False
             partial, limits, started = PartialUsage(), None, time.monotonic()  # 💰
             skill_slugs = frozenset(m.slug for m in request.skills)
+            searches = SearchReader()
             async for raw in proc.stdout:
                 try:
                     msg = json.loads(raw.decode("utf-8", "replace"))
@@ -308,6 +337,9 @@ class ClaudeCliRunner:
                 spoke = spoke or msg.get("type") == "assistant"
                 for out in _outputs(msg, skill_slugs):
                     await on_output(out)
+                pages = searches.read(msg)
+                if pages:
+                    await on_output(AgentOutput(LogKind.SYSTEM, "", pages))
             await proc.wait()
             stderr = (await stderr_reader).decode("utf-8", "replace")
         finally:

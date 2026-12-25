@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { ApiError } from "@/shared/api";
 import { workApi } from "../api";
 import { formatLeft, isClipped, isSiteRule, plainLine, revealHidden, riskHints, secondsLeft, toolLabel } from "../model/approval";
-import { JOINED_NOTE, stepButtonText, stepRemember } from "../model/stepGrant";
+import { JOINED_NOTE, UNSEEN_NOTE, allStepsButtonText, stepButtonText, stepRemember } from "../model/stepGrant";
 import type { Approval } from "../types";
 
 function useNow(ms: number) {
@@ -50,13 +50,14 @@ export function ApprovalCard({
   const site = isSiteRule(approval.rule);
   // 🔑 a recipe step's request: remember it on that step only (never when hidden characters are in what was asked)
   const onStep = shown.hidden || plain.hidden ? null : stepRemember(approval);
+  const onAll = onStep && allStepsButtonText(onStep);
 
-  async function decide(allow: boolean, remember = false, rememberStep = false) {
+  async function decide(allow: boolean, remember = false, rememberOn: "step" | "all" | null = null) {
     setBusy(true);
     setError(null);
     try {
-      if (rememberStep) {
-        const answer = await workApi.allowOnStep(approval.id);
+      if (rememberOn && onStep && onStep.kind !== "joined") {
+        const answer = await (rememberOn === "all" ? workApi.allowOnAllSteps : workApi.allowOnStep)(approval.id, onStep.grant);
         onDecided(approval.id, answer.note || undefined);
         return;
       }
@@ -131,6 +132,8 @@ export function ApprovalCard({
         </ul>
       )}
 
+      {approval.step?.unseen && <p className="mt-2 rounded-xl bg-[#fff0e6] px-3 py-1.5 text-xs text-[#b5542b]">{UNSEEN_NOTE}</p>}
+
       <div className="mt-3 flex flex-wrap gap-2">
         <button type="button" className="btn btn-primary flex-1 !py-1.5 !text-sm" disabled={busy || expired} onClick={() => decide(true)}>
           ✅ 허용
@@ -144,10 +147,21 @@ export function ApprovalCard({
           type="button"
           className="btn btn-ghost mt-2 w-full !py-1.5 text-left !text-sm"
           disabled={busy || expired}
-          onClick={() => decide(true, false, true)}
+          onClick={() => decide(true, false, "step")}
           title="이 레시피의 이 단계를 돌릴 때만 묻지 않아요. 다른 업무·다른 단계에서는 그대로 물어요. 레시피 편집기의 🔑 줄에서 뺄 수 있어요. 🤖 자동 올리기를 켠 레시피는 확인 후 올리기로 돌아가요."
         >
           {stepButtonText(onStep)}
+        </button>
+      )}
+      {onAll && (
+        <button
+          type="button"
+          className="btn btn-ghost mt-2 w-full !py-1.5 text-left !text-sm"
+          disabled={busy || expired}
+          onClick={() => decide(true, false, "all")}
+          title="이 레시피의 모든 단계에서 묻지 않아요. 다른 업무에서는 그대로 물어요. 레시피 편집기의 🔑 줄에서 단계마다 뺄 수 있어요. 🤖 자동 올리기를 켠 레시피는 확인 후 올리기로 돌아가요."
+        >
+          {onAll}
         </button>
       )}
       {onStep?.kind === "joined" && <p className="mt-2 text-[11px] text-ink-soft">🧹 {JOINED_NOTE}</p>}

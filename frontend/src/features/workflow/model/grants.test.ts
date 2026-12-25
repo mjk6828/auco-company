@@ -3,6 +3,7 @@ import type { GrantKind, Readiness, Workflow, WorkflowDraft, WorkflowNode } from
 import {
   MAX_GRANTS,
   addGrant,
+  addGrantToAll,
   clearMovedGrants,
   grantChoices,
   grantLabel,
@@ -174,5 +175,22 @@ describe("🧪 readiness", () => {
     ]);
     expect(d.nodes[0].grants).toEqual(["@mkdir", "@git-save"]);
     expect(skipped).toBe(1);
+  });
+});
+
+describe("🌐 reading bundles", () => {
+  it("adds one to every step with someone on it and room for it", () => {
+    const full = Array.from({ length: MAX_GRANTS }, (_, i) => `Bash(npm run t${i})`);
+    const next = addGrantToAll(draft([node("a", 1), node("b", null), node("c", 2, full), node("d", 2, ["@web-found"])]), "@web-found");
+    expect(next.nodes.map((n) => n.grants ?? [])).toEqual([["@web-found"], [], full, ["@web-found"]]);
+  });
+  it("says which bundles may go to every step", () => {
+    const web: GrantKind = { key: "@web-found", label: "🌐 찾은 페이지 읽기", about: "읽기", rules: ["주소 그대로"], all: true };
+    expect(grantChoices(node("a", 1), [...kinds, web], null).map((c) => c.all)).toEqual([false, false, false, true]);
+  });
+  it("tells that a found page may still ask", () => {
+    const asks = [ask({ summary: "WebFetch: https://a.com/1", covered: true, maybe: true, offer: null })];
+    const r: Readiness = { runs_seen: 1, status: "ok", steps: [{ node: "a", name: "1. 토리", asks }] };
+    expect(readinessSummary(r)).toMatchObject({ state: "ok", lines: [expect.stringContaining("검색 결과에 없던 주소")] });
   });
 });
