@@ -139,10 +139,15 @@ export function cardWarnings(card: Card, post: string): string[] {
   const strange = [...new Set([card.top, card.title, ...parts].flatMap(numbersIn))].filter((n) => !known.has(n) && !isDifference(n, known));
   if (strange.length) out.push(`본문에 없는 숫자예요: ${strange.slice(0, 5).map((n) => n.toLocaleString("ko-KR")).join(" · ")}`);
   if (card.kind === "bars") {
-    const off = card.bars.filter((b) => {
+    // the value may be in 만원 and the words in 억원, so what counts is that all bars have the same step between them
+    const steps = card.bars.flatMap((b) => {
       const said = numbersIn(b.label);
-      return said.length === 1 && Math.abs(said[0] - b.value) > 1e-9;
+      return said.length === 1 && (b.value > 0 || said[0] > 0) ? [{ name: b.name, step: said[0] / b.value }] : [];
     });
+    const same = (a: number, b: number) => a === b || Math.abs(a - b) <= 0.02 * Math.max(a, b);
+    const agree = (x: number) => steps.filter((s) => same(s.step, x)).length;
+    const most = Math.max(0, ...steps.map((s) => agree(s.step)));
+    const off = most > 1 ? steps.filter((s) => agree(s.step) < most) : steps.length > 1 ? steps : [];
     if (off.length) out.push(`막대 길이와 적힌 숫자가 달라요: ${off.map((b) => b.name).join(" · ")}`);
   }
   return out;

@@ -73,8 +73,13 @@ describe("numbers", () => {
     expect(cardWarnings(card(BARS), "40 20 14 495,360원 513,600원 247,680원 256,800원")).toEqual([]);
     expect(cardWarnings(card("모양: 표지\n제목: 30명"), "50명 20명")).toEqual(["본문에 없는 숫자예요: 30"]);
   });
+  it("takes values in another unit than the words", () => {
+    const c = "모양: 막대\n제목: 가\n- 기존 | 30000 | 3억원\n- 변경 | 40000 | 4억원\n출처: 나";
+    expect(cardWarnings(card(c), "3억원에서 4억원")).toEqual([]);
+    expect(cardWarnings(card(c.replace("40000", "50000")), "3억원에서 4억원")).toEqual(["막대 길이와 적힌 숫자가 달라요: 기존 · 변경"]);
+  });
   it("tells of a bar whose words say another number", () => {
-    expect(cardWarnings(card(BARS.replace("+18,240원", "+81,240원")), "40 20 14 81,240 9,120")).toEqual(["막대 길이와 적힌 숫자가 달라요: 주 40시간"]);
+    expect(cardWarnings(card(BARS.replace("+18,240원", "+81,240원").replace("0 | 그대로", "5320 | +5,320원")), "40 20 14 81,240 9,120 5,320")).toEqual(["막대 길이와 적힌 숫자가 달라요: 주 40시간"]);
     expect(cardWarnings(card(BARS.replace("18240", "18000").replace("+18,240원", "1만 8천원")), "18,000 40 20 14 9120")).toEqual([]);
   });
 });
