@@ -107,7 +107,7 @@ export function BlogPanel({ fields, fileTitle, date }: { fields: BlogFields; fil
             <CopyRow
               key={i}
               name={nameOf(s, i)}
-              preview={s.kind === "title" ? s.text : s.plain}
+              preview={s.kind === "title" ? s.text : s.start}
               count={`${charCount(s.kind === "title" ? s.text : s.plain)}자`}
               copied={copied.includes(i)}
               hint={s.kind === "text" ? "소제목·굵게·목록·표·인용·링크를 살려서 복사해요(다른 꾸밈과 HTML은 글자로)" : undefined}

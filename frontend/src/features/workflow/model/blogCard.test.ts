@@ -69,6 +69,10 @@ describe("numbers", () => {
     expect(cardWarnings(card(COVER), "2027년 1월 1일부터 10,700원")).toEqual([]);
     expect(cardWarnings(card(BARS), "40시간 20시간 14시간 9,120원")).toEqual(["본문에 없는 숫자예요: 18,240"]);
   });
+  it("knows a difference of two numbers of the post, unless it is small", () => {
+    expect(cardWarnings(card(BARS), "40 20 14 495,360원 513,600원 247,680원 256,800원")).toEqual([]);
+    expect(cardWarnings(card("모양: 표지\n제목: 30명"), "50명 20명")).toEqual(["본문에 없는 숫자예요: 30"]);
+  });
   it("tells of a bar whose words say another number", () => {
     expect(cardWarnings(card(BARS.replace("+18,240원", "+81,240원")), "40 20 14 81,240 9,120")).toEqual(["막대 길이와 적힌 숫자가 달라요: 주 40시간"]);
     expect(cardWarnings(card(BARS.replace("18240", "18000").replace("+18,240원", "1만 8천원")), "18,000 40 20 14 9120")).toEqual([]);

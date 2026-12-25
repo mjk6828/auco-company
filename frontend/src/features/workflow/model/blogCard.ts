@@ -121,6 +121,11 @@ export function numbersIn(text: string): number[] {
   return out;
 }
 
+/** How much one number of the post is over another ("얼마나 오를까"). Not for small ones: those come out by chance. */
+function isDifference(n: number, known: Set<number>): boolean {
+  return n >= 1000 && known.size <= 500 && [...known].some((k) => known.has(k + n));
+}
+
 /** What the owner should look at before using the picture (it is still drawn). `post`: the title and body in words. */
 export function cardWarnings(card: Card, post: string): string[] {
   const out: string[] = [];
@@ -131,7 +136,7 @@ export function cardWarnings(card: Card, post: string): string[] {
       : card.kind === "bars"
         ? card.bars.flatMap((b) => [b.name, b.label])
         : [...card.items, card.all, card.otherwise];
-  const strange = [...new Set([card.top, card.title, ...parts].flatMap(numbersIn))].filter((n) => !known.has(n));
+  const strange = [...new Set([card.top, card.title, ...parts].flatMap(numbersIn))].filter((n) => !known.has(n) && !isDifference(n, known));
   if (strange.length) out.push(`본문에 없는 숫자예요: ${strange.slice(0, 5).map((n) => n.toLocaleString("ko-KR")).join(" · ")}`);
   if (card.kind === "bars") {
     const off = card.bars.filter((b) => {
@@ -165,9 +170,9 @@ const INK = "#3d3a50";
 const SOFT = "#6f6b80";
 const GREEN = "#1f7a55";
 const LOOKS = [
-  { back: "#d9f0e3", tag: "#ffffff", tagInk: "#7a4a12", soft: "#fff3d6" },
-  { back: "#fff8ec", tag: "#ffd9a8", tagInk: "#7a4a12", soft: "#d9f0e3" },
-  { back: "#eef0ff", tag: "#d5d9ff", tagInk: "#34397a", soft: "#d9f0e3" },
+  { back: "#d9f0e3", tag: "#ffffff", tagInk: "#7a4a12" },
+  { back: "#fff8ec", tag: "#ffd9a8", tagInk: "#7a4a12" },
+  { back: "#eef0ff", tag: "#d5d9ff", tagInk: "#34397a" },
 ];
 
 class TooLong extends Error {}
@@ -275,7 +280,7 @@ export function layoutCard(card: Card, index: number, measure: Measure): Layout 
         const t = fit(item, "bold", 38, inner - 164, 2);
         const h = Math.max(122, t.height + 48);
         box(pad, y, inner, h, "#ffffff");
-        shapes.push({ kind: "box", x: pad + 34, y: y + h / 2 - 33, w: 66, h: 66, r: 33, fill: look.tag });
+        shapes.push({ kind: "box", x: pad + 34, y: y + h / 2 - 33, w: 66, h: 66, r: 33, fill: look.back });
         shapes.push({ kind: "text", x: pad + 67, y: y + h / 2, text: String(i + 1), font: "display", size: 38, color: look.tagInk, align: "center" });
         put(t, "bold", pad + 130, y + (h - t.height) / 2, INK);
         y += h + 20;

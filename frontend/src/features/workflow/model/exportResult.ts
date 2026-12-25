@@ -277,7 +277,8 @@ const HASH_TAG = /#[\p{L}\p{N}]/u;
 
 /** One thing to paste, in order. */
 export type BlogPiece =
-  | { kind: "text"; html: string; plain: string }
+  /** `start`: its first words after a caption. */
+  | { kind: "text"; html: string; plain: string; start: string }
   | { kind: "image"; n: number; card: Card; index: number; warnings: string[] };
 
 export interface BlogPieces {
@@ -313,6 +314,7 @@ export function blogPieces(fields: BlogFields, cannotDraw: (card: Card, index: n
       kind: "text",
       html: html.filter(Boolean).join(`\n${EMPTY_LINE}\n`),
       plain: [caption, plainOf(run), endTags].filter(Boolean).join("\n\n"),
+      start: plainOf(run) || endTags || caption,
     });
     if (run.length) opening = run.at(-1)?.kind === "heading";
     run = [];

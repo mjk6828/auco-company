@@ -337,7 +337,7 @@ describe("blogPieces: tags", () => {
     }
   });
   it("adds nothing without tags, or when the body already ends with them", () => {
-    expect(blogPieces(f("글", ""))).toEqual({ pieces: [{ kind: "text", html: "<p>글</p>", plain: "글" }], tags: "", problems: [] });
+    expect(blogPieces(f("글", ""))).toEqual({ pieces: [{ kind: "text", html: "<p>글</p>", plain: "글", start: "글" }], tags: "", problems: [] });
     expect(blogPieces(f("글\n\n#가 #나", "가, 나")).pieces).toMatchObject([{ plain: "글\n\n#가 #나" }]);
   });
 });
@@ -407,6 +407,7 @@ describe("blogPieces: pictures and the look", () => {
     expect(b.problems).toEqual([]);
     for (const p of b.pieces) if (p.kind === "text") expectSafe(p.html);
     expect(b.pieces[1]).toMatchObject({ warnings: [] });
+    expect(b.pieces[2]).toMatchObject({ start: expect.stringMatching(/^1\. 하나/) });
     expect(b.pieces[3]).toMatchObject({ warnings: [], index: 1 });
   });
   it("puts the caption and tags after a picture that ends the post, and between two pictures", () => {
