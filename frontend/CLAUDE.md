@@ -81,7 +81,7 @@ features/<name>/
 
 ## 코드 규칙
 
-- 에이전트가 만든 글(말풍선, 업무 일지, 보고서, 레시피 결과물, 승인 요청의 명령 원문과 쉬운 말)과 남이 쓴 스킬(SKILL.md, 설명, 파일 이름)은 텍스트로만 렌더링한다. HTML이나, 마크다운을 HTML로 바꾼 결과를 넣지 않는다. 예외는 📝 블로그용 복사뿐이다: `workflow/model/exportResult`의 `blogHtml`이 글 전체를 먼저 이스케이프한 뒤 정해진 태그(h2·h3·p·strong·em·ul·ol·li·blockquote·br·table·tbody·tr·th·td·span, 속성은 상수 스타일뿐, http(s) 링크만 `<a>`)만 만들고, 그 HTML은 클립보드에만 넣고 화면에는 그리지 않는다.
+- 에이전트가 만든 글(말풍선, 업무 일지, 보고서, 레시피 결과물, 승인 요청의 명령 원문과 쉬운 말)과 남이 쓴 스킬(SKILL.md, 설명, 파일 이름)은 텍스트로만 렌더링한다. HTML이나, 마크다운을 HTML로 바꾼 결과를 넣지 않는다. 예외는 📝 블로그용 복사뿐이다: `workflow/model/exportResult`의 `blogHtml`·`blogPieces`가 글 전체를 먼저 이스케이프한 뒤 정해진 태그(h2·h3·p·strong·em·ul·ol·li·blockquote·br·table·tbody·tr·th·td·span·hr, 속성은 상수 스타일뿐, http(s) 링크만 `<a>`)만 만들고, 그 HTML은 클립보드에만 넣고 화면에는 그리지 않는다.
 - `any`를 쓰지 않는다. 바깥에서 온 값은 `unknown`으로 받아 좁힌다.
 - lint의 `react-hooks/set-state-in-effect`를 지킨다. 대상이 바뀔 때 상태를 초기화하려면 effect 대신 `key`로 컴포넌트를 다시 만든다(`office-floor`의 `EmployeePanel`, `work`의 `useEmployeeTasks` 참고).
 - **맵 위 캐릭터는 감독(`office-floor/hooks/useDirector.ts`의 `Stage`)만 움직인다.** `Walker`는 받은 위치·자세·말풍선을 그리기만 한다.

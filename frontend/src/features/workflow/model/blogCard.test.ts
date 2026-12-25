@@ -50,6 +50,12 @@ describe("readCard", () => {
     expect(problem(`${COVER}\n${"가: 나\n".repeat(30)}`)).toBe("내용이 너무 길어요");
     expect(problem(`모양: 표지\n제목: ${"가".repeat(1001)}`)).toBe("내용이 너무 길어요");
   });
+  it("goes on with a line that has no name, and never drops one", () => {
+    expect(card(`${BARS}\n세금 빼기 전: 금액이에요`)).toMatchObject({ source: "고용노동부 고시 금액으로 계산 세금 빼기 전: 금액이에요" });
+    expect(card(BARS.replace("- 주 40시간", "-주 40시간"))).toMatchObject({ bars: [{ name: "주 40시간" }, {}, {}] });
+    expect(problem("뭔가 있어요\n모양: 표지\n제목: 가")).toBe("알 수 없는 줄이 있어요");
+    expect(problem("모양: 표지\n제목: 가\n제목: 나")).toBe("'제목'이 두 번 나와요");
+  });
   it("gives all its words to a screen reader", () => {
     expect(cardWords(card(BARS))).toContain("주 40시간 +18,240원");
     expect(cardWords(card(CONDITIONS))).toContain("모두 맞으면 9,630원부터");
@@ -61,6 +67,13 @@ describe("numbers", () => {
     expect(numbersIn("1만700원 10,700원 2억 3,000만원 1억2000만 3.7% 5조")).toEqual([10700, 10700, 230000000, 120000000, 3.7, 5e12]);
     expect(numbersIn("1월 1일, 40시간 20시간")).toEqual([1, 1, 40, 20]);
     expect(numbersIn("1만 원, 700원")).toEqual([10000, 700]);
+  });
+  it("is sharp with fractions and doesn't join years", () => {
+    expect(numbersIn("2.3억, 0.07만 2025,2026 1만7백원")).toEqual([230000000, 700, 2025, 2026, 10700]);
+  });
+  it("checks the caption, and a value whose words have no number", () => {
+    expect(cardWarnings(card("모양: 표지\n제목: 가\n설명: 999명"), "")).toEqual(["본문에 없는 숫자예요: 999"]);
+    expect(cardWarnings(card("모양: 막대\n제목: 가\n- 서울 | 999 | 많음\n- 부산 | 2 | 적음\n출처: 나"), "2")).toEqual(["본문에 없는 숫자예요: 999"]);
   });
   it("reads 천 and 천만 too", () => {
     expect(numbersIn("1만 8천원, 3천만원, 1억 5천만원, 2만 700원")).toEqual([18000, 3e7, 1.5e8, 20700]);
@@ -121,6 +134,10 @@ describe("layoutCard", () => {
     for (const w of ["1년", "계약했나요?", "9,630원부터", "10,700원", "제5조"]) expect(said).toContain(w);
     expect(layoutCard(card(COVER.replace("2027년 최저임금", "가나다 ".repeat(60))), 0, measure).problem).toBe("글이 너무 길어 다 들어가지 않아요");
     expect(layoutCard(card(BARS.replace("+18,240원", "가".repeat(30))), 0, measure).problem).toBe("글이 너무 길어 다 들어가지 않아요");
+  });
+  it("makes a full cover smaller instead of refusing it", () => {
+    const full = "모양: 표지\n위: 1월 1일부터\n제목: 청년 월세 지원 신청 방법과 대상 정리\n크게: 월 20만원\n아래: 최대 12개월까지 받을 수 있어요 그리고 조금 더 긴 줄이에요";
+    inside(draw(card(full)));
   });
   it("is square for a cover, with the drawing under the words", () => {
     const l = draw(card(COVER));

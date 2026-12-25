@@ -434,6 +434,22 @@ describe("blogPieces: pictures and the look", () => {
     blogPieces(f("```카드\n" + "가\n\n".repeat(20000)));
     expect(performance.now() - start).toBeLessThan(1500);
   });
+  it("a forgotten end loses no words when another ``` comes later", () => {
+    const open = cover.replace(/\n```$/, "");
+    for (const later of ["```bash\nls\n```", "```\nls\n```"]) {
+      const b = blogPieces(f(`${open}\n\n중요한 문장\n\n${later}\n\n끝`));
+      expect(shape(b)).toEqual(["그림1", "표지 <b>설명</b>/중요한 문장/ls/끝"]);
+    }
+    expect(blogFields(`## 본문\n${open}\n\n뒤 문장\n\n## 태그\n\`\`\`\n가, 나\n\`\`\``)).toMatchObject({ tags: expect.stringContaining("가, 나"), body: expect.stringMatching(/뒤 문장$/) });
+  });
+  it("takes the shape from the opening line too", () => {
+    expect(blogPieces(f("```카드 표지\n제목: 가\n```")).pieces[0]).toMatchObject({ kind: "image", card: { kind: "cover", title: "가" } });
+  });
+  it("drops a line that only parts the 칸 or touches a picture", () => {
+    const b = blogPieces(f(`---\n글\n\n---\n\n${cover}\n---\n\n${cover}\n\n---`, "가"));
+    expect(shape(b)).toEqual(["글", "그림1", "표지 <b>설명</b>", "그림2", "표지 <b>설명</b>/#가"]);
+    for (const p of b.pieces) if (p.kind === "text") expect(p.html).not.toContain("<hr>");
+  });
   it("makes the bold first line under a heading green, and only there", () => {
     const html = (body: string) => (blogPieces(f(body)).pieces[0] as Extract<BlogPiece, { kind: "text" }>).html;
     const green = (t: string) => `<span style="font-size:16px;color:#1f7a55"><strong>${t}</strong></span>`;

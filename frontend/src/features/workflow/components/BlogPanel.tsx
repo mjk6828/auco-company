@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CARD_WIDTH, cardWords, layoutCard, type Card, type Layout } from "../model/blogCard";
 import { blogPieces, charCount, fileName, type BlogFields, type BlogPiece } from "../model/exportResult";
-import { cardPng, drawCard, lettersOf, loadCardFonts, type CardFonts } from "./blogCardImage";
+import { cardPng, drawCard, loadCardFonts, type CardFonts } from "./blogCardImage";
 import { FAILED, copyImage, copyRich, copyText, download } from "./clipboard";
 import { CopyRow } from "./CopyRow";
 
@@ -14,8 +14,8 @@ type Step = { kind: "title"; text: string } | BlogPiece;
  * takes them only apart), each with 복사, and one button that copies the next. A piece stays marked as copied: the owner
  * goes back and forth between two windows. */
 export function BlogPanel({ fields, fileTitle, date }: { fields: BlogFields; fileTitle: string; date: Date | null }) {
-  const cards = useMemo(() => blogPieces(fields).pieces.flatMap((p) => (p.kind === "image" ? [p.card] : [])), [fields]);
-  const fonts = useCardFonts(cards);
+  const cards = useMemo(() => blogPieces(fields).pieces.some((p) => p.kind === "image"), [fields]);
+  const fonts = useCardFonts(cards ? fields.body : "");
   const { pieces, tags, problems } = useMemo(
     () => blogPieces(fields, (card, i) => fonts && layoutCard(card, i, fonts.measure).problem),
     [fields, fonts],
@@ -26,10 +26,11 @@ export function BlogPanel({ fields, fileTitle, date }: { fields: BlogFields; fil
 
   const steps: Step[] = [...(fields.title ? [{ kind: "title" as const, text: fields.title }] : []), ...pieces];
   const pictures = steps.some((s) => s.kind === "image");
-  const waiting = cards.length > 0 && !fonts;
+  const waiting = cards && !fonts;
   const nameOf = (s: Step, i: number) =>
     `${i + 1}. ${s.kind === "title" ? "제목" : s.kind === "image" ? `그림 ${s.n}` : pictures ? "글" : `본문${tags && "·태그"}`}`;
-  const next = steps.findIndex((_, i) => i > last && !copied.includes(i));
+  const left = steps.map((_, i) => i).filter((i) => !copied.includes(i));
+  const next = left.find((i) => i > last) ?? left[0] ?? -1;
 
   function copy(i: number) {
     const s = steps[i];
@@ -117,7 +118,10 @@ export function BlogPanel({ fields, fileTitle, date }: { fields: BlogFields; fil
         )
       )}
       {!waiting && pictures && (
-        <button type="button" className="btn btn-primary !py-1 text-sm" onClick={() => copy(next < 0 ? 0 : next)}>
+        <button type="button" className="btn btn-primary !py-1 text-sm" onClick={() => {
+          if (next < 0) setCopied([]);
+          copy(Math.max(0, next));
+        }}>
           {next < 0 ? "다 복사했어요 · 처음부터 다시" : `다음 것 복사: ${nameOf(steps[next], next)}`}
         </button>
       )}
@@ -134,16 +138,17 @@ export function BlogPanel({ fields, fileTitle, date }: { fields: BlogFields; fil
   );
 }
 
-function useCardFonts(cards: Card[]): CardFonts | null {
+/** `text`: all the letters the pictures may need ("" no pictures). */
+function useCardFonts(text: string): CardFonts | null {
   const [fonts, setFonts] = useState<CardFonts | null>(null);
   useEffect(() => {
-    if (!cards.length) return;
+    if (!text) return;
     let live = true;
-    loadCardFonts(lettersOf(cards)).then((f) => live && setFonts(f));
+    loadCardFonts(text).then((f) => live && setFonts(f));
     return () => {
       live = false;
     };
-  }, [cards]);
+  }, [text]);
   return fonts;
 }
 

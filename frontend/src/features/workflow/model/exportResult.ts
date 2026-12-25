@@ -3,7 +3,7 @@
  * a few fixed tags. It is never put on screen. */
 
 import type { ResultFormat } from "../types";
-import { MAX_CARDS, cardWarnings, readCard, type Card } from "./blogCard";
+import { MAX_CARDS, cardWarnings, isCardLine, readCard, type Card } from "./blogCard";
 
 /** 결과물 모양 in the owner's words (the editor's select). */
 export const RESULT_FORMATS: { key: ResultFormat; label: string }[] = [
@@ -77,17 +77,27 @@ function tableAt(lines: string[], at: number): string[][] | null {
   return rows;
 }
 
-const CARD_FENCE = /^\s{0,3}(?:`{3,}|~{3,})\s*카드\s*$/;
+const CARD_FENCE = /^\s{0,3}(?:`{3,}|~{3,})\s*카드(?:\s+(\S.*?))?\s*$/;
+const BARE_FENCE = /^\s{0,3}(?:`{3,}|~{3,})\s*$/;
 
-/** The card that opens at line `at`: up to its closing ```, or (never closed) to the next empty line, so a forgotten end
- * can't hide the words after it. `next`: the line after it. */
+/** The card that opens at line `at`: up to its closing ```. When that was forgotten it ends where the lines stop looking
+ * like a card's, so no words after it are lost (a ``` further down belongs to something else). `next`: the line after it. */
 function cardAt(lines: string[], at: number): { lines: string[]; next: number } {
-  let end = at + 1;
-  while (end < lines.length && !FENCE.test(lines[end])) end++;
-  if (end < lines.length && !CARD_FENCE.test(lines[end])) return { lines: lines.slice(at + 1, end), next: end + 1 };
-  let stop = at + 1;
-  while (stop < end && lines[stop].trim() && !HEADING.test(lines[stop])) stop++;
-  return { lines: lines.slice(at + 1, stop), next: stop };
+  const shape = CARD_FENCE.exec(lines[at])?.[1]; // "```카드 표지"
+  const done = (end: number, next: number) => {
+    const inside = lines.slice(at + 1, end);
+    return { lines: shape && !inside.some((l) => /^\s*모양\s*[:：]/.test(l)) ? [`모양: ${shape}`, ...inside] : inside, next };
+  };
+  let blank = -1; // the empty line just before
+  for (let i = at + 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (BARE_FENCE.test(line)) return done(i, i + 1);
+    if (FENCE.test(line) || HEADING.test(line) || RULE.test(line)) return done(i, i);
+    if (!line.trim()) blank = i;
+    else if (blank >= 0 && !isCardLine(line)) return done(blank, blank);
+    else blank = -1;
+  }
+  return done(lines.length, lines.length);
 }
 
 /** The markdown as blocks (anything it doesn't know is a paragraph line). */
@@ -190,6 +200,12 @@ function codeLines(lines: string[]): boolean[] {
   const inside = lines.map(() => false);
   const none: Record<string, number> = {}; // no end from here on for a fence of this mark, this long or longer
   for (let i = 0; i < lines.length; i++) {
+    if (CARD_FENCE.test(lines[i])) {
+      const { next } = cardAt(lines, i);
+      inside.fill(true, i, next);
+      i = next - 1;
+      continue;
+    }
     const mark = /^\s{0,3}(`{3,}|~{3,})/.exec(lines[i])?.[1];
     if (!mark || mark.length >= (none[mark[0]] ?? Infinity)) continue;
     let end = i + 1;
@@ -305,6 +321,9 @@ export function blogPieces(fields: BlogFields, cannotDraw: (card: Card, index: n
   let drawn = 0;
   let opening = true; // the next words are the first ones of the post or of a part
   const flush = (last = false) => {
+    // a line at either end only parted the 칸 of the result, or stands next to a picture
+    while (run[0]?.kind === "rule") run.shift();
+    while (run.at(-1)?.kind === "rule") run.pop();
     const endTags = last && plainOf(run).trimEnd().split("\n").at(-1)?.trim() !== tags ? tags : "";
     if (!run.length && !caption && !endTags) return;
     const html = [caption && `<p style="text-align:center"><span style="font-size:13px;color:#666666">${escapeHtml(caption)}</span></p>`];

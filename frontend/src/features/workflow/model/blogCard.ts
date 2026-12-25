@@ -34,21 +34,42 @@ function clean(s: string): string {
     .trim();
 }
 
+const FIELD_NAMES = ["모양", "위", "제목", "크게", "아래", "그림", "설명", "출처", "모두", "아니면"];
+const ITEM = /^\s*[-*•]\s*(.*)$/;
+
+/** "이름: 값" with a name we know. */
+function fieldOf(line: string): { name: string; value: string } | null {
+  const m = /^\s*([^:：]{1,10}?)\s*[:：](.*)$/.exec(line);
+  const name = m && clean(m[1]);
+  return name && FIELD_NAMES.includes(name) ? { name, value: clean(m[2]) } : null;
+}
+
+/** Whether the line can be one of a card (where a card that was never closed ends). */
+export function isCardLine(line: string): boolean {
+  return ITEM.test(line) || fieldOf(line) !== null;
+}
+
 /** The lines between ```카드 and ``` as a card, or why it can't be drawn. */
 export function readCard(lines: string[]): ReadCard {
   if (lines.length > MAX_CARD_LINES || lines.reduce((n, l) => n + l.length, 0) > MAX_CARD_CHARS) return no("내용이 너무 길어요");
   const fields = new Map<string, string>();
   const items: string[] = [];
+  let more: ((words: string) => void) | null = null; // a line without a name goes on with the one before it
   for (const line of lines) {
-    const item = /^\s*[-*•]\s+(.*)$/.exec(line);
-    if (item) {
-      if (clean(item[1])) items.push(clean(item[1]));
-      continue;
-    }
-    const f = /^\s*([^:：]{1,10}?)\s*[:：](.*)$/.exec(line);
-    const name = f && clean(f[1]);
-    if (name && !fields.has(name)) fields.set(name, clean(f[2]));
+    if (!clean(line)) continue;
+    const f = fieldOf(line);
+    const item = f ? null : ITEM.exec(line);
+    if (f) {
+      if (fields.has(f.name)) return no(`'${f.name}'이 두 번 나와요`);
+      fields.set(f.name, f.value);
+      more = (w) => fields.set(f.name, `${fields.get(f.name)} ${w}`.trim());
+    } else if (item) {
+      const at = items.push(clean(item[1])) - 1;
+      more = (w) => (items[at] = `${items[at]} ${w}`.trim());
+    } else if (more) more(clean(line));
+    else return no("알 수 없는 줄이 있어요");
   }
+  if (items.some((i) => !i)) return no("빈 항목이 있어요");
   const get = (n: string) => fields.get(n) ?? "";
   const title = get("제목");
   if (!title) return no("제목이 없어요");
@@ -100,16 +121,16 @@ export function cardWords(card: Card): string {
 
 // ---------- 숫자 대조 ----------
 
-const UNITS: Record<string, number> = { 조: 1e12, 억: 1e8, 천만: 1e7, 백만: 1e6, 만: 1e4, 천: 1e3 };
+const UNITS: Record<string, number> = { 조: 1e12, 억: 1e8, 천만: 1e7, 백만: 1e6, 만: 1e4, 천: 1e3, 백: 100 };
 
 /** The numbers in the words, "1만700원" and "10,700원" both as 10700. */
 export function numbersIn(text: string): number[] {
   const out: number[] = [];
   let unit = 0; // of the number just read (0: none, so the next one starts anew)
   let end = -1;
-  for (const m of text.matchAll(/(\d[\d,]*(?:\.\d+)?)(?:\s?(조|억|천만|백만|만|천))?/g)) {
+  for (const m of text.matchAll(/(\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d+(?:\.\d+)?)(?:\s?(조|억|천만|백만|만|천|백))?/g)) {
     const times = m[2] ? UNITS[m[2]] : 1;
-    const value = Number(m[1].replace(/,/g, "")) * times;
+    const value = Number((Number(m[1].replace(/,/g, "")) * times).toPrecision(12)); // 2.3 × 1억 is 230,000,000 sharp
     const between = text.slice(end, m.index);
     // "1만 700원" is one number, "2000만 3.7%" two
     const joined = unit > times && (between === "" || (between === " " && (m[2] || text[m.index + m[0].length] === "원")));
@@ -134,9 +155,9 @@ export function cardWarnings(card: Card, post: string): string[] {
     card.kind === "cover"
       ? [card.big, card.bottom]
       : card.kind === "bars"
-        ? card.bars.flatMap((b) => [b.name, b.label])
+        ? card.bars.flatMap((b) => [b.name, numbersIn(b.label).length || !b.value ? b.label : String(b.value)])
         : [...card.items, card.all, card.otherwise];
-  const strange = [...new Set([card.top, card.title, ...parts].flatMap(numbersIn))].filter((n) => !known.has(n) && !isDifference(n, known));
+  const strange = [...new Set([card.caption, card.top, card.title, ...parts].flatMap(numbersIn))].filter((n) => !known.has(n) && !isDifference(n, known));
   if (strange.length) out.push(`본문에 없는 숫자예요: ${strange.slice(0, 5).map((n) => n.toLocaleString("ko-KR")).join(" · ")}`);
   if (card.kind === "bars") {
     // the value may be in 만원 and the words in 억원, so what counts is that all bars have the same step between them
@@ -208,10 +229,21 @@ function wrap(text: string, width: number, fits: (s: string) => boolean): string
  * and wraps; when it still doesn't fit the card is refused, never cut. */
 export function layoutCard(card: Card, index: number, measure: Measure): Layout {
   const look = LOOKS[index % LOOKS.length];
+  if (card.kind === "cover") {
+    // all of it smaller together until it stands above the drawing
+    for (const scale of [1, 0.9, 0.8, 0.7, 0.6, 0.5]) {
+      const l = place(card, look, measure, scale);
+      if (l.problem === null) return l;
+    }
+  }
+  return place(card, look, measure, 1);
+}
+
+function place(card: Card, look: (typeof LOOKS)[number], measure: Measure, scale: number): Layout {
   const shapes: Shape[] = [];
   /** Puts the text with its top at y (or its middle, for a box) and gives the height it takes. */
   const fit = (text: string, font: CardFont, size: number, width: number, maxLines: number) => {
-    for (let s = size; s >= MIN_TEXT; s -= 2) {
+    for (let s = Math.max(MIN_TEXT, Math.round((size * scale) / 2) * 2); s >= MIN_TEXT; s -= 2) {
       const lines = wrap(text, width, (t) => measure(t, font, s) <= width);
       // a word cut in two is the last resort: smaller letters first
       const cut = s > MIN_TEXT && text.split(" ").some((w) => measure(w, font, s) > width);

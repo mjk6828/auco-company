@@ -1,5 +1,5 @@
 import { HILL, SCENES, thing, type Stroke } from "../model/cardArt";
-import { CARD_WIDTH, type Card, type CardFont, type Layout, type Measure } from "../model/blogCard";
+import { CARD_WIDTH, type CardFont, type Layout, type Measure } from "../model/blogCard";
 
 /** The letters of the app as the canvas needs them. Hangul comes in slices, so the ones for this text are fetched first. */
 export interface CardFonts {
@@ -16,7 +16,8 @@ export async function loadCardFonts(text: string): Promise<CardFonts> {
   const body = getComputedStyle(document.body).fontFamily || "sans-serif";
   const css = (font: CardFont, size: number) =>
     font === "display" ? `400 ${size}px ${display}, ${body}` : `${font === "bold" ? 700 : 400} ${size}px ${body}`;
-  const wanted = (["display", "body", "bold"] as const).map((f) => document.fonts.load(css(f, 40), `${text}0123456789`));
+  const letters = [...new Set(`${text}0123456789 모두 "네" 하나라도 "아니요"`)].join("");
+  const wanted = (["display", "body", "bold"] as const).map((f) => document.fonts.load(css(f, 40), letters));
   const got = await Promise.race([
     Promise.all(wanted).catch(() => []),
     new Promise<FontFace[][]>((r) => setTimeout(() => r([]), WAIT)),
@@ -100,9 +101,4 @@ export function cardPng(layout: Layout, fonts: CardFonts): Promise<Blob> {
     drawCard(canvas, layout, fonts);
     canvas.toBlob((b) => (b ? done(b) : fail(new Error("그림을 만들지 못했어요"))), "image/png");
   });
-}
-
-/** All the letters the cards may need. */
-export function lettersOf(cards: Card[]): string {
-  return [...new Set(JSON.stringify(cards) + `모두 "네" 하나라도 "아니요"`)].join("");
 }
