@@ -529,6 +529,23 @@ class Workflow:
         self._touch()
         return True
 
+    def grant_all(self, grant: str) -> bool:
+        """🔑 "이 레시피의 모든 단계에서 늘 허용": every step with someone on it and
+        room for it. False if none changed."""
+        grant = step_grants.check(grant)
+        if grant not in step_grants.FOR_ALL_STEPS:
+            raise Invalid("이 허락은 단계마다 따로 더해 주세요.")
+
+        def takes(n: Node) -> bool:
+            return n.employee_id is not None and grant not in n.grants and len(n.grants) < step_grants.MAX_GRANTS
+
+        if not any(takes(n) for n in self.nodes):
+            return False
+        self.nodes = tuple(replace(n, grants=(*n.grants, grant)) if takes(n) else n for n in self.nodes)
+        self.turn_auto_off(AUTO_OFF_GRANTS)
+        self._touch()
+        return True
+
     def _touch(self) -> None:
         self.version += 1
         self.updated_at = utcnow()

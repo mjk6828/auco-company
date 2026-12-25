@@ -52,6 +52,12 @@ class MemberDirectory(Protocol):
     def members_of(self, office_id: int) -> list[Member]: ...
 
 
+class FolderGuard(Protocol):
+    """📂 whether paths, links followed, stay inside the office folder."""
+
+    def inside(self, workdir: str, paths: tuple[str, ...]) -> bool: ...
+
+
 class GitGuard(Protocol):
     """🔑 whether the office folder's own git would run a program (hooks, config keys naming one)."""
 
@@ -331,6 +337,7 @@ class AgentRequest:
 class AgentOutput:
     kind: LogKind
     summary: str
+    pages: tuple[str, ...] = ()  # 🌐 addresses a WebSearch call found (then nothing for the diary: `summary` is "")
 
 
 class AgentEnd(str, Enum):

@@ -7,7 +7,10 @@ a claude rule: a prefix rule like `Bash(git diff:*)` would also let through flag
 (`git diff --output=<file>` overwrites a file, `git add -f` stages ignored secrets). So every command reaches the
 approval tool, and the app lets it through only when it fits the bundle's strict grammar below (`covers`).
 
-Docs: docs/specs/2026-12-22-step-grants.md. Pure Python."""
+The web bundles look at the whole address, which a claude rule can't (it sees only the site): `@web-found` lets
+through an address the app itself saw in this run (`found_pages.py`), `@web-gov` Korean government sites.
+
+Docs: docs/specs/2026-12-22-step-grants.md, docs/specs/2026-12-25-fewer-approvals.md. Pure Python."""
 
 from __future__ import annotations
 
@@ -16,17 +19,21 @@ import shlex
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Optional
+from urllib.parse import urlparse
 
 from ...shared.domain import Invalid
 from .approval import bash_rule, webfetch_rule
 
 MAX_GRANTS = 12  # per step, bundles included
+MAX_GOV_URL = 300  # 🏛️ a longer address could carry a text along: ask
 MAX_COMMAND = 1000  # a longer command is never matched to a bundle
 
 # 🧹 the fixed sentence for recipe steps' system prompt (our own words: an order, not data)
 ONE_AT_A_TIME = (
     "셸 명령은 &&, ;, | 로 잇지 말고 한 번에 하나씩 실행하세요. 파일을 만들거나 고칠 때는 셸(printf, echo, cat >) "
-    "대신 파일 도구(Write, Edit)를 쓰세요. 허락받지 않은 명령이 필요하면 그 이유를 결과에 적으세요."
+    "대신 파일 도구(Write, Edit)를 쓰세요. 파일 목록과 내용은 셸 대신 Glob, Read로 보고, PDF도 코드로 뽑지 말고 "
+    "Read로 읽으세요. 글자 수는 앱이 화면에 보여 주니 세지 않아도 돼요. "
+    "허락받지 않은 명령이 필요하면 그 이유를 결과에 적으세요."
 )
 
 
@@ -63,7 +70,28 @@ KINDS: tuple[GrantKind, ...] = (
         ),
     ),
     GrantKind("@mkdir", "📁 폴더 만들기", "새 폴더를 만들어요(지우지 않아요)", ("mkdir -p <폴더>",)),
+    GrantKind(
+        "@web-found",
+        "🌐 찾은 페이지 읽기",
+        "검색 결과에 나온 페이지, 빈칸에 직접 넣은 주소, 이번 실행에서 이미 허용한 주소를 읽어요. "
+        "직원이 새로 지었거나 바꾼 주소는 물어봐요",
+        ("검색 결과의 주소 그대로", "빈칸에 넣은 주소 그대로", "이번 실행에서 허용한 주소 그대로"),
+    ),
+    GrantKind(
+        "@web-gov",
+        "🏛️ 정부 사이트 읽기",
+        "주소가 go.kr이나 korea.kr로 끝나는 사이트의 페이지를 읽어요",
+        ("https://www.<기관>.go.kr/…", "https://www.korea.kr/…"),
+    ),
+    GrantKind(
+        "@look-files",
+        "📂 폴더 살펴보기",
+        "사무실 폴더 안의 파일 목록과 글자 수만 봐요",
+        ("ls <폴더>", "ls -la <폴더>", "ls -R <폴더>", "wc -m <파일>"),
+    ),
 )
+# The bundles the approval card may give to every step of a recipe at once (they only read).
+FOR_ALL_STEPS = ("@web-found", "@web-gov", "@look-files")
 _BY_KEY = {k.key: k for k in KINDS}
 
 
@@ -80,6 +108,19 @@ def label(grant: str) -> Optional[str]:
 def cli_rules(grants: Iterable[str]) -> tuple[str, ...]:
     """The grants claude may be told about (`--allowedTools`): the exact rules only, never a bundle."""
     return tuple(dict.fromkeys(g for g in grants if g not in _BY_KEY))
+
+
+@dataclass(frozen=True)
+class Look:
+    """What the app itself knows about a request, besides its words. The defaults let nothing more through."""
+
+    url: Optional[str] = None  # a WebFetch request's address, whole
+    seen: bool = False  # 🌐 the app saw this very address in this run
+    workdir: Optional[str] = None  # the office folder
+    inside: bool = False  # 📂 the command's paths really are in that folder (links followed)
+
+
+NOTHING = Look()
 
 
 # ---------- the bundles' grammar ----------
@@ -199,6 +240,38 @@ def _mkdir(w: list[str]) -> bool:
 
 _FITS: dict[str, Callable[[list[str]], bool]] = {"@git-look": _git_look, "@git-save": _git_save, "@mkdir": _mkdir}
 
+_LOOK_FILES = {"ls": re.compile(r"-[laR1]+"), "wc": re.compile(r"-[mlwc]+")}
+
+
+def look_paths(command: str, workdir: Optional[str]) -> Optional[tuple[str, ...]]:
+    """📂 the paths an `ls` / `wc` command names, or None when it is anything else: only the flags above, and paths
+    inside the office folder (relative, or whole ones that start with it). The caller checks where links lead."""
+    words = _tokens(command.strip())
+    if not words or words[0] not in _LOOK_FILES:
+        return None
+    paths = [w for w in words[1:] if not _LOOK_FILES[words[0]].fullmatch(w)]
+    if words[0] == "wc" and not paths:
+        return None  # would wait for something typed
+    root = workdir.rstrip("/") if workdir else ""
+    for p in paths:
+        inner = p[len(root) :].lstrip("/") or "." if root and (p == root or p.startswith(root + "/")) else p
+        if not _path(inner):
+            return None
+    return tuple(paths)
+
+
+def is_gov_page(url: Optional[str]) -> bool:
+    """🏛️ a page of a Korean government site: https, the usual port, a host that is (or ends in) go.kr / korea.kr."""
+    if url is None or len(url) > MAX_GOV_URL or webfetch_rule(url) is None:
+        return False
+    try:
+        parts = urlparse(url)
+        port = parts.port
+    except ValueError:
+        return False
+    host = (parts.hostname or "").lower()
+    return parts.scheme == "https" and port in (None, 443) and host.endswith((".go.kr", ".korea.kr"))
+
 
 def fits(key: str, command: str) -> bool:
     """Whether a shell command is one the bundle `key` lets through (its strict grammar, nothing looser)."""
@@ -206,15 +279,25 @@ def fits(key: str, command: str) -> bool:
     return words is not None and key in _FITS and _FITS[key](words)
 
 
-def covers(grants: Iterable[str], rule: Optional[str], tool: str, command: Optional[str] = None) -> bool:
+def _bundle_covers(key: str, tool: str, command: Optional[str], look: Look) -> bool:
+    if tool == "WebFetch":
+        return (key == "@web-found" and look.seen) or (key == "@web-gov" and is_gov_page(look.url))
+    if tool != "Bash" or command is None:
+        return False
+    if key == "@look-files":
+        return look.inside and look_paths(command, look.workdir) is not None
+    return fits(key, command)
+
+
+def covers(
+    grants: Iterable[str], rule: Optional[str], tool: str, command: Optional[str] = None, look: Look = NOTHING
+) -> bool:
     """Whether a step's grants (bundle keys and rules) let a request through without asking: its own exact rule is
-    among them, or (a shell command) it fits one of the bundles' grammar."""
+    among them, or one of the bundles lets it through (`look`: what the app knows about the address or the paths)."""
     grants = tuple(grants)
     if rule is not None and rule not in _BY_KEY and rule in grants:
         return True
-    if tool != "Bash" or command is None:
-        return False
-    return any(fits(g, command) for g in grants if g in _BY_KEY)
+    return any(_bundle_covers(g, tool, command, look) for g in grants if g in _BY_KEY)
 
 
 def kind_of(command: str) -> Optional[str]:
@@ -222,13 +305,9 @@ def kind_of(command: str) -> Optional[str]:
     return next((k.key for k in KINDS if fits(k.key, command)), None)
 
 
-def step_grant(tool: str, rule: Optional[str], command: Optional[str]) -> Optional[str]:
-    """What "이 단계에서는 늘 허용" would add for a request: its bundle when it fits one, else its own rule."""
-    if tool == "Bash" and command is not None:
-        found = kind_of(command)
-        if found is not None:
-            return found
-    return rule
+def step_grant(tool: str, rule: Optional[str], command: Optional[str], look: Look = NOTHING) -> Optional[str]:
+    """What "이 단계에서는 늘 허용" would add for a request: the first bundle that fits, else its own rule."""
+    return next((k.key for k in KINDS if _bundle_covers(k.key, tool, command, look)), rule)
 
 
 def check(grant: str) -> str:

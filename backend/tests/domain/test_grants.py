@@ -8,8 +8,9 @@ from app.work.domain.workflow import AUTO_OFF_GRANTS, STEP_GONE, Edge, Node, Pub
 from app.work.domain.workflow_run import WorkflowRun
 
 
-def test_the_bundles_are_the_three_in_the_doc():
-    assert [k.key for k in grants.KINDS] == ["@git-look", "@git-save", "@mkdir"]
+def test_the_bundles_are_the_ones_in_the_docs():
+    keys = ["@git-look", "@git-save", "@mkdir", "@web-found", "@web-gov", "@look-files"]
+    assert [k.key for k in grants.KINDS] == keys and set(grants.FOR_ALL_STEPS) == set(keys[3:])
     save = grants.kind("@git-save")
     assert save is not None and set(grants.kind("@git-look").examples) <= set(save.examples)  # type: ignore[union-attr]
     assert "git add <파일>" in save.examples and grants.kind("@mkdir").examples == ("mkdir -p <폴더>",)  # type: ignore[union-attr]
@@ -18,7 +19,7 @@ def test_the_bundles_are_the_three_in_the_doc():
 
 def test_bundles_never_become_claude_rules():
     """A prefix rule (`Bash(git diff:*)`) would let claude itself allow `git diff --output=x`: only exact rules go."""
-    out = grants.cli_rules(["@git-look", "@git-save", "@mkdir", "Bash(npm test)", "WebSearch", "Bash(npm test)"])
+    out = grants.cli_rules([*(k.key for k in grants.KINDS), "Bash(npm test)", "WebSearch", "Bash(npm test)"])
     assert out == ("Bash(npm test)", "WebSearch")
 
 

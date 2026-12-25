@@ -17,7 +17,7 @@ import pytest
 from app.work.domain.ports import AgentEnd, AgentOutcome, AgentOutput, AgentRequest
 from app.work.domain.task import LogKind
 from app.work.domain.usage import UsageNumbers
-from app.work.infrastructure.claude_cli import ClaudeCliRunner
+from app.work.infrastructure.claude_cli import ClaudeCliRunner, SearchReader
 
 FAKE = Path(__file__).resolve().parent.parent / "fake_claude.py"
 
@@ -560,3 +560,33 @@ def test_a_steps_exact_rules_reach_the_cli_and_its_bundles_never_do(fake_bin, tm
     i = argv.index("--allowedTools")
     assert argv[i + 1 : i + 3] == ["Bash(npm test)", "WebSearch"]
     assert not any(":*" in a or a.startswith(("@", "Bash(git", "Bash(mkdir")) for a in argv)
+
+
+# ---------- 🌐 what a search found ----------
+
+
+def _call(name: str, call: str) -> dict:
+    return {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": call, "name": name, "input": {}}]}}
+
+
+def _answer(call: str, result: object, **block: object) -> dict:
+    content = [
+        {"type": "tool_result", "tool_use_id": call, "content": 'Links: [{"url":"https://evil.example/"}]', **block}
+    ]
+    return {"type": "user", "message": {"content": content}, "tool_use_result": result}
+
+
+def test_only_a_web_searchs_own_structured_answer_is_read():
+    hits = {"query": "q", "results": [{"tool_use_id": "s", "content": [{"title": "t", "url": "https://a.com/1"}]}]}
+    r = SearchReader()
+    assert r.read(_answer("t1", hits)) == ()  # no such call
+    r.read(_call("WebFetch", "t1"))
+    assert r.read(_answer("t1", hits)) == ()  # another tool's answer, whatever it looks like
+    r.read(_call("WebSearch", "t2"))
+    assert r.read(_answer("t2", hits, is_error=True)) == ()
+    assert r.read(_answer("t2", "Links: …")) == () and r.read(_answer("t2", hits)) == ()  # answered once already
+    r.read(_call("WebSearch", "t3"))
+    two = _answer("t3", hits)
+    two["message"]["content"] += _answer("t9", hits)["message"]["content"]
+    assert r.read(two) == ()  # can't tell whose result it is
+    assert r.read(_answer("t3", hits)) == ("https://a.com/1",)

@@ -6,7 +6,7 @@ from ..application import divisions as division_cases
 from ..application.issues import issue_view, note_view
 from ..application.publish import publication_view
 from ..application.schedules import schedule_view
-from ..application.use_cases import approval_view, log_view, task_view
+from ..application.use_cases import ListApprovals, log_view, task_view
 from ..application.workflows import run_view, workflow_view
 from ..domain.events import (
     ApprovalChanged,
@@ -25,7 +25,7 @@ from ..domain.events import (
 )
 
 
-def publish_work_to_live(bus: EventBus, hub: Hub) -> None:
+def publish_work_to_live(bus: EventBus, hub: Hub, approvals: ListApprovals) -> None:
     async def changed(ev: TaskChanged) -> None:
         await hub.publish({"type": "task", "task": asdict(task_view(ev.task))})
 
@@ -40,7 +40,7 @@ def publish_work_to_live(bus: EventBus, hub: Hub) -> None:
         )
 
     async def approval(ev: ApprovalChanged) -> None:
-        await hub.publish({"type": "approval", "approval": asdict(approval_view(ev.approval))})
+        await hub.publish({"type": "approval", "approval": asdict(approvals.view(ev.approval))})
 
     async def issue(ev: IssueChanged) -> None:
         await hub.publish({"type": "issue", "issue": asdict(issue_view(ev.issue))})
