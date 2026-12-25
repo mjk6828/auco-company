@@ -29,7 +29,9 @@ class GrantKindView:
 
 
 def list_grant_kinds() -> list[GrantKindView]:
-    return [GrantKindView(k.key, k.label, k.about, list(k.examples), k.key in grants.FOR_ALL_STEPS) for k in grants.KINDS]
+    return [
+        GrantKindView(k.key, k.label, k.about, list(k.examples), k.key in grants.FOR_ALL_STEPS) for k in grants.KINDS
+    ]
 
 
 @dataclass(frozen=True)
@@ -119,7 +121,8 @@ class CheckReadiness:
                 look = self._if_found(last)
                 covered = always or (who is not None and grants.covers(own, last.rule, last.tool, None, look))
                 asker = last.employee_id == node.employee_id and who is not None
-                offer = None if covered or not asker else grant_offer(last.tool, last.rule, last.command, look)
+                can = asker and who is not None and who.permission_mode not in NO_STEP_GRANTS
+                offer = None if covered or not can else grant_offer(last.tool, last.rule, last.command, look)
                 asks.append(
                     AskSeen(
                         last.plain, last.summary, len(same), _answered(last), covered, offer, covered and not always

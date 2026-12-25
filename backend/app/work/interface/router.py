@@ -4,7 +4,7 @@ from dataclasses import asdict
 from typing import Any, Optional
 
 from fastapi import APIRouter
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..application.use_cases import (
     AssignRoutine,
@@ -34,6 +34,8 @@ class DecisionIn(BaseModel):
     remember: bool = False  # "이 명령은 항상 허용" (the employee's list)
     remember_step: bool = False  # 🔑 "이 단계에서는 늘 허용" (the recipe step's grants and this run's copy)
     remember_all: bool = False  # 🔑 "이 레시피의 모든 단계에서 늘 허용" (🌐·🏛️·📂 only)
+    # what the button named: refused if it no longer fits the request, so nothing else is ever remembered
+    grant: Optional[str] = Field(default=None, max_length=500)
 
 
 def build_router(
@@ -58,7 +60,9 @@ def build_router(
     @r.post("/approvals/{approval_id}/decision")
     async def decide(approval_id: int, body: DecisionIn) -> dict[str, Any]:
         return asdict(
-            await decide_approval(approval_id, body.allow, body.remember, body.remember_step, body.remember_all)
+            await decide_approval(
+                approval_id, body.allow, body.remember, body.remember_step, body.remember_all, body.grant
+            )
         )
 
     @r.get("/health")

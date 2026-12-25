@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from collections import OrderedDict
 from collections.abc import Iterable, Mapping
+from datetime import datetime
 from typing import Any, Optional
 
 from .approval import webfetch_rule
@@ -20,7 +21,15 @@ MAX_PAGES = 500  # per run
 MAX_RUNS = 20  # runs remembered at once: an older run asks again, nothing else
 
 _ADDRESS = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
+_PLAIN = re.compile(r"[!-~]+")
 _AFTER = ".,;:!?)]}>」』”’…"  # a sentence's own marks right after an address
+
+
+RunKey = tuple[int, str]  # its id, and when it was made
+
+
+def run_key(run_id: int, created_at: datetime) -> RunKey:
+    return run_id, created_at.replace(tzinfo=None).isoformat()  # stored times come back without a zone
 
 
 def page_key(url: Any) -> Optional[str]:
@@ -49,20 +58,22 @@ def filled_in(inputs: Mapping[str, str], key: str) -> bool:
     """Whether the owner wrote this address in the run's blanks (with or without the marks that end a sentence)."""
     for text in inputs.values():
         for m in _ADDRESS.finditer(text):
-            if key in (page_key(m[0]), page_key(m[0].rstrip(_AFTER))):
+            plain = _PLAIN.match(m[0])  # "https://a.com/1를 봐줘": the address, without the particle
+            if key in {page_key(t) for t in (m[0], m[0].rstrip(_AFTER), plain[0].rstrip(_AFTER) if plain else "")}:
                 return True
     return False
 
 
 class FoundPages:
-    """What each run's searches found. In memory only: a restart ends every run anyway."""
+    """What each run's searches found. In memory only: a restart ends every run anyway. A run is its id and when it was
+    made: SQLite gives a deleted run's id to a new one, which must not get the old one's pages."""
 
     def __init__(self) -> None:
-        self._runs: OrderedDict[int, set[str]] = OrderedDict()
+        self._runs: OrderedDict[RunKey, set[str]] = OrderedDict()
 
-    def add(self, run_id: int, pages: Iterable[str]) -> None:
-        mine = self._runs.setdefault(run_id, set())
-        self._runs.move_to_end(run_id)
+    def add(self, run: RunKey, pages: Iterable[str]) -> None:
+        mine = self._runs.setdefault(run, set())
+        self._runs.move_to_end(run)
         for p in pages:
             if len(mine) >= MAX_PAGES:
                 break
@@ -70,5 +81,5 @@ class FoundPages:
         while len(self._runs) > MAX_RUNS:
             self._runs.popitem(last=False)
 
-    def has(self, run_id: int, key: str) -> bool:
-        return key in self._runs.get(run_id, ())
+    def has(self, run: RunKey, key: str) -> bool:
+        return key in self._runs.get(run, ())

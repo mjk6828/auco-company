@@ -216,7 +216,7 @@ def create_app(
         work.CheckAgent(runner),
     )
     approval_repo, waiter = SqlApprovalRepository(db), AsyncioApprovalWaiter()
-    look_at = work.LookAt(found_pages, approval_repo, run_repo, workplaces, RealFolderGuard())
+    look_at = work.LookAt(found_pages, approval_repo, run_repo, workplaces, RealFolderGuard(), members)
     request_approval = work.RequestApproval(
         approval_repo,
         task_repo,

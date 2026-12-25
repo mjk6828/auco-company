@@ -1,9 +1,11 @@
 """🌐·🏛️·📂 the bundles for reading: which addresses and folders are let through, and all that must still be asked."""
 
+from datetime import UTC, datetime
+
 import pytest
 
 from app.work.domain import grants
-from app.work.domain.found_pages import MAX_PAGES, MAX_RUNS, FoundPages, filled_in, page_key, search_pages
+from app.work.domain.found_pages import MAX_PAGES, MAX_RUNS, FoundPages, filled_in, page_key, run_key, search_pages
 from app.work.domain.grants import Look
 
 NEWS = "https://news.example.com/view?id=1"
@@ -34,19 +36,23 @@ def test_only_the_structured_hits_of_a_search_count():
 
 def test_what_the_owner_filled_in_counts_with_or_without_a_sentences_marks():
     inputs = {"브리핑": f"기사: {NEWS}). 그리고 (https://b.example.com/a)"}
+    assert filled_in({"a": f"{NEWS}를 봐줘"}, NEWS) and filled_in({"a": "https://a.com/가나 봐"}, "https://a.com/가나")
     assert filled_in(inputs, NEWS) and filled_in(inputs, "https://b.example.com/a")
     assert not filled_in(inputs, NEWS + "2") and not filled_in(inputs, "https://news.example.com/view")
 
 
 def test_found_pages_are_kept_per_run_and_never_grow_without_end():
-    f = FoundPages()
-    f.add(1, [NEWS])
-    assert f.has(1, NEWS) and not f.has(2, NEWS)
-    f.add(1, [f"https://a.com/{i}" for i in range(MAX_PAGES + 5)])
-    assert not f.has(1, f"https://a.com/{MAX_PAGES + 4}")
+    f, day = FoundPages(), datetime(2026, 12, 25, 9)
+    one = run_key(1, day)
+    f.add(one, [NEWS])
+    assert f.has(one, NEWS) and not f.has(run_key(2, day), NEWS)
+    assert run_key(1, day.replace(tzinfo=UTC)) == one  # stored times come back without a zone
+    assert not f.has(run_key(1, day.replace(hour=10)), NEWS)  # a new run that got a deleted one's id
+    f.add(one, [f"https://a.com/{i}" for i in range(MAX_PAGES + 5)])
+    assert not f.has(one, f"https://a.com/{MAX_PAGES + 4}")
     for run in range(2, MAX_RUNS + 2):
-        f.add(run, [NEWS])
-    assert not f.has(1, NEWS) and f.has(MAX_RUNS + 1, NEWS)
+        f.add(run_key(run, day), [NEWS])
+    assert not f.has(one, NEWS) and f.has(run_key(MAX_RUNS + 1, day), NEWS)
 
 
 def test_a_found_page_needs_its_bundle_and_to_be_seen():

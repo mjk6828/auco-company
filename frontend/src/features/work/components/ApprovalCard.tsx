@@ -56,8 +56,8 @@ export function ApprovalCard({
     setBusy(true);
     setError(null);
     try {
-      if (rememberOn) {
-        const answer = await (rememberOn === "all" ? workApi.allowOnAllSteps : workApi.allowOnStep)(approval.id);
+      if (rememberOn && onStep && onStep.kind !== "joined") {
+        const answer = await (rememberOn === "all" ? workApi.allowOnAllSteps : workApi.allowOnStep)(approval.id, onStep.grant);
         onDecided(approval.id, answer.note || undefined);
         return;
       }

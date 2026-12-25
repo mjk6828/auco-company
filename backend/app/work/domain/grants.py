@@ -71,17 +71,17 @@ KINDS: tuple[GrantKind, ...] = (
     ),
     GrantKind("@mkdir", "📁 폴더 만들기", "새 폴더를 만들어요(지우지 않아요)", ("mkdir -p <폴더>",)),
     GrantKind(
+        "@web-gov",
+        "🏛️ 정부 사이트 읽기",
+        "주소가 go.kr이나 korea.kr로 끝나는 사이트의 페이지를 읽어요",
+        ("https://www.<기관>.go.kr/…", "https://www.korea.kr/…"),
+    ),
+    GrantKind(
         "@web-found",
         "🌐 찾은 페이지 읽기",
         "검색 결과에 나온 페이지, 빈칸에 직접 넣은 주소, 이번 실행에서 이미 허용한 주소를 읽어요. "
         "직원이 새로 지었거나 바꾼 주소는 물어봐요",
         ("검색 결과의 주소 그대로", "빈칸에 넣은 주소 그대로", "이번 실행에서 허용한 주소 그대로"),
-    ),
-    GrantKind(
-        "@web-gov",
-        "🏛️ 정부 사이트 읽기",
-        "주소가 go.kr이나 korea.kr로 끝나는 사이트의 페이지를 읽어요",
-        ("https://www.<기관>.go.kr/…", "https://www.korea.kr/…"),
     ),
     GrantKind(
         "@look-files",
@@ -118,6 +118,7 @@ class Look:
     seen: bool = False  # 🌐 the app saw this very address in this run
     workdir: Optional[str] = None  # the office folder
     inside: bool = False  # 📂 the command's paths really are in that folder (links followed)
+    usable: bool = True  # False: this employee's steps take no grants (plan never acts, bypassPermissions never asks)
 
 
 NOTHING = Look()

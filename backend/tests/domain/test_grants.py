@@ -9,7 +9,7 @@ from app.work.domain.workflow_run import WorkflowRun
 
 
 def test_the_bundles_are_the_ones_in_the_docs():
-    keys = ["@git-look", "@git-save", "@mkdir", "@web-found", "@web-gov", "@look-files"]
+    keys = ["@git-look", "@git-save", "@mkdir", "@web-gov", "@web-found", "@look-files"]
     assert [k.key for k in grants.KINDS] == keys and set(grants.FOR_ALL_STEPS) == set(keys[3:])
     save = grants.kind("@git-save")
     assert save is not None and set(grants.kind("@git-look").examples) <= set(save.examples)  # type: ignore[union-attr]
