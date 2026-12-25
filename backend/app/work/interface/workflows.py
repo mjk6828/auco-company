@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import Annotated, Any, Optional
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from ...shared.domain import Invalid
@@ -21,6 +21,7 @@ from ..application.workflows import (
     GetRun,
     GetWorkflow,
     HandOffNode,
+    ListResults,
     ListRuns,
     ListWorkflows,
     LookIn,
@@ -174,6 +175,7 @@ def build_router(
     get_workflow: GetWorkflow,
     start: StartRun,
     list_runs: ListRuns,
+    list_results: ListResults,
     get_run: GetRun,
     hand_off: HandOffNode,
     retry: RetryRun,
@@ -252,6 +254,15 @@ def build_router(
     def runs_(office_id: int) -> list[dict[str, Any]]:
         """The office's latest runs, newest first."""
         return [asdict(x) for x in list_runs(office_id)]
+
+    @r.get("/offices/{office_id}/results")
+    def results_(
+        office_id: int,
+        q: str = Query(default="", max_length=100),
+        before: Optional[int] = Query(default=None, ge=1, le=2**53),
+    ) -> dict[str, Any]:
+        """🎁 결과물 보관함: finished results by title, newest first, a page at a time."""
+        return asdict(list_results(office_id, q, before))
 
     @r.get("/runs/{run_id}")
     def run_detail(run_id: int) -> dict[str, Any]:

@@ -15,6 +15,7 @@ import { schedulesOf } from "../model/schedule";
 import type { WorkflowDraft } from "../types";
 import { DraftDialog } from "./DraftDialog";
 import { RecipeCard } from "./RecipeCard";
+import { ResultShelf } from "./ResultShelf";
 import { RunView } from "./RunView";
 import { type AskedFirst, WorkflowEditor } from "./WorkflowEditor";
 
@@ -26,18 +27,21 @@ type View =
   | { kind: "workflow"; id: number; schedules?: boolean; fix?: Fix }
   // `start`: a ✨ AI draft to begin from (each new recipe opens a fresh editor: `n`)
   | { kind: "new"; start?: WorkflowDraft; advice?: string; asked?: AskedFirst; n?: number }
-  | { kind: "run"; id: number }
+  | { kind: "run"; id: number; fromShelf?: boolean }
+  | { kind: "results" }
   | null;
 
 let drafts = 0;
 let fixes = 0;
 
-/** Where the screen opens: `?w=<id>` a workflow (`&schedule=1` with its ⏰ window), `?run=<id>` a run. */
+/** Where the screen opens: `?w=<id>` a workflow (`&schedule=1` with its ⏰ window), `?run=<id>` a run,
+ * `?results=1` the 🎁 shelf. */
 function viewFrom(params: URLSearchParams): View {
   const w = Number(params.get("w"));
   if (Number.isInteger(w) && w > 0) return { kind: "workflow", id: w, schedules: params.get("schedule") === "1" };
   const run = Number(params.get("run"));
   if (Number.isInteger(run) && run > 0) return { kind: "run", id: run };
+  if (params.get("results") === "1") return { kind: "results" };
   return null;
 }
 
@@ -66,6 +70,7 @@ export function WorkflowStudio({
   const [leaving, setLeaving] = useState<View | undefined>(undefined);
   const arriving = leaving?.kind === "new" && leaving.start !== undefined;
   const [drawing, setDrawing] = useState(false);
+  const [looking, setLooking] = useState(""); // 🎁 what is searched for, kept while a result is open
   const markDirty = (d: boolean) => {
     dirty.current = d;
   };
@@ -101,6 +106,14 @@ export function WorkflowStudio({
           title="하고 싶은 일을 한 줄로 적으면 지금 직원들로 초안을 짜요"
         >
           ＋ 새 레시피
+        </button>
+        <button
+          type="button"
+          className={`btn ${shown?.kind === "results" ? "btn-primary" : "btn-ghost"}`}
+          onClick={() => go({ kind: "results" })}
+          title="끝난 결과물을 제목으로 찾아요"
+        >
+          🎁 결과물 보관함
         </button>
         {error && <p className="text-sm text-[#d14b4b]">{error}</p>}
         <h2 className="mt-2 px-1 font-display text-sm text-ink-soft">최근 실행</h2>
@@ -189,6 +202,19 @@ export function WorkflowStudio({
               leave({ kind: "run", id: r.id });
             }}
           />
+        )}
+        {shown?.kind === "results" && (
+          <ResultShelf
+            officeId={officeId}
+            query={looking}
+            onQuery={setLooking}
+            onOpen={(id) => go({ kind: "run", id, fromShelf: true })}
+          />
+        )}
+        {shown?.kind === "run" && shown.fromShelf && (
+          <button type="button" className="self-start text-sm text-ink-soft underline" onClick={() => go({ kind: "results" })}>
+            ← 보관함으로
+          </button>
         )}
         {shown?.kind === "run" && (
           <RunView

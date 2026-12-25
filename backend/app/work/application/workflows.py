@@ -21,6 +21,7 @@ from ..domain.ports import (
     WorkflowRepository,
     WorkplaceDirectory,
 )
+from ..domain.result_title import matches, result_title
 from ..domain.task import Task, TaskKind, TaskStatus
 from ..domain.workflow import KEEP, Edge, FieldHint, Node, PublishTarget, Workflow
 from ..domain.workflow_run import NodeState, Rating, RunStatus, WorkflowRun
@@ -29,6 +30,8 @@ from .use_cases import CancelTask, TaskView, task_view
 log = logging.getLogger(__name__)
 
 MAX_LISTED = 20
+RESULTS_SHOWN = 20  # 🎁 per page
+RESULTS_READ = 50  # 🎁 runs read at a time while looking for them
 CANCEL_TRIES = 30
 RESTARTED = "서버가 다시 켜지면서 하던 노드가 멈췄어요."
 LEFT = "노드를 맡은 직원이 사무실을 떠났어요."
@@ -667,6 +670,47 @@ class ListRuns:
 
     def __call__(self, office_id: int) -> list[RunView]:
         return [run_view(r) for r in self.runs.list_by_office(office_id, MAX_LISTED)]
+
+
+@dataclass(frozen=True)
+class ResultItem:
+    run_id: int
+    title: str  # read from the result (agent output: text only)
+    recipe: str
+    workflow_id: Optional[int]
+    scheduled: bool
+    rating: Optional[str]
+    created_at: Optional[str]
+
+
+@dataclass(frozen=True)
+class ResultPage:
+    items: list[ResultItem]
+    next: Optional[int]  # send as `before` for what follows; None: that was all
+
+
+class ListResults:
+    """🎁 결과물 보관함: finished runs with a 결과물, newest first, by the title read from it."""
+
+    def __init__(self, runs: RunRepository, tasks: TaskRepository) -> None:
+        self.runs, self.tasks = runs, tasks
+
+    def __call__(self, office_id: int, query: str = "", before: Optional[int] = None) -> ResultPage:
+        items: list[ResultItem] = []
+        while runs := self.runs.list_done(office_id, before, RESULTS_READ):
+            results = self.tasks.results_of_runs([r.id for r in runs if r.id is not None])
+            for r in runs:
+                before = r.id or 0
+                result = results.get((before, r.result_node() or ""), "")
+                title = result_title(result) or r.title
+                if not result.strip() or not matches(query, title, r.title):
+                    continue
+                if len(items) == RESULTS_SHOWN:  # one more than fits: there is a next page, from this one on
+                    return ResultPage(items, before + 1)
+                rating = r.rating.value if r.rating else None
+                scheduled = r.schedule_id is not None
+                items.append(ResultItem(before, title, r.title, r.workflow_id, scheduled, rating, iso(r.created_at)))
+        return ResultPage(items, None)
 
 
 class GetRun:

@@ -524,6 +524,7 @@ def create_app(
             get_workflow,
             start_run,
             list_runs,
+            workflow_cases.ListResults(run_repo, task_repo),
             get_run,
             hand_off_node,
             retry_run,

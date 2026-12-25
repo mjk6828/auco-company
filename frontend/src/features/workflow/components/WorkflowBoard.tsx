@@ -109,6 +109,10 @@ export function WorkflowBoard({
           />
         ))}
 
+        <Link href={`${screen}?results=1`} className="btn btn-ghost block text-center">
+          🎁 결과물 보관함
+        </Link>
+
         {asking.length > 0 && (
           <section className="space-y-1 pt-2">
             <h3 className="font-display text-sm text-ink-soft">확인이 필요한 실행</h3>
