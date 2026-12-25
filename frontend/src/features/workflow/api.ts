@@ -59,6 +59,9 @@ export const workflowApi = {
   /** ▶ 넘기기 (after the owner looked at a ✋ node's result). */
   handOff: (runId: number, nodeId: string) =>
     req<WorkflowRun>(`/api/runs/${runId}/nodes/${encodeURIComponent(nodeId)}/hand-off`, { method: "POST" }),
+  /** 🙋 the owner's pick, then on: a candidate (1-based) of the report it was shown from, or their own words. */
+  handOffPick: (runId: number, nodeId: string, pick: { choice: number; task_id: number } | { text: string }) =>
+    req<WorkflowRun>(`/api/runs/${runId}/nodes/${encodeURIComponent(nodeId)}/hand-off`, { method: "POST", body: json(pick) }),
   /** 🔀 직접 고르기: the path of a 갈림길 step waiting for the owner (`target` null: "다시 하지 않고 넘어가기", only when
    * it can go on). Refused (409) when it isn't waiting for a pick, 400 for a path it can't take. */
   pickPath: (runId: number, nodeId: string, pick: { source: string; target: string | null }) =>

@@ -184,6 +184,13 @@ describe("🔀 갈림길 in a run", () => {
     expect(statusLook({ ...both, choosing: [{ node: "a", by: "owner", paths, can_go_on: false }] }).label).toBe("✋ 확인 기다림");
   });
 
+  it("says 🙋 골라 주세요 while a step waits for the owner's pick", () => {
+    const r = run({ a: "waiting", b: "pending", c: "pending", d: "pending" }, "waiting");
+    expect(statusLook(r).label).toBe("✋ 확인 기다림");
+    expect(statusLook({ ...r, nodes: r.nodes.map((n) => ({ ...n, choose: n.id === "a" })) }).label).toBe("🙋 골라 주세요");
+    expect(statusLook({ ...r, nodes: r.nodes.map((n) => ({ ...n, choose: n.id === "b" })) }).label).toBe("✋ 확인 기다림");
+  });
+
   it("finds the picks waiting for the owner", () => {
     const paths = [{ source: "a", target: "b", when: "x", otherwise: false, again: false }];
     const choosing = [

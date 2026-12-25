@@ -10,10 +10,11 @@ from typing import Optional
 
 from ...shared.domain import Conflict, DomainError, Invalid, NotFound, iso
 from ...shared.events import EventBus
-from ..domain.events import ScheduleRemoved, ScheduleSaved
+from ..domain.events import RunChanged, ScheduleRemoved, ScheduleSaved
 from ..domain.ports import RunRepository, ScheduleRepository, WorkflowRepository
 from ..domain.schedule import BUSY, MAX_SCHEDULES, Schedule
 from ..domain.workflow import Workflow
+from ..domain.workflow_run import WorkflowRun
 from .workflows import StartRun
 
 log = logging.getLogger(__name__)
@@ -176,15 +177,26 @@ class FireSchedules:
         if stored is not None:
             await self.bus.publish(ScheduleSaved(schedule=stored))
 
+    async def _give_up(self, unpicked: list[WorkflowRun]) -> None:
+        """🙋 the new run started: the scheduled ones before it that nobody picked for end here."""
+        for r in unpicked:
+            version = r.version
+            r.give_up()
+            if self.runs.save(r, expect=version):  # else the owner picked (or stopped it) this very moment
+                await self.bus.publish(RunChanged(run=r))
+
     async def _run(self, s: Schedule) -> bool:
         """Start its workflow (or note why not). False when the note couldn't be stored."""
         version = s.version
-        if self.runs.unfinished(s.workflow_id):
+        old = self.runs.list_unfinished(s.workflow_id)
+        unpicked = [r for r in old if r.schedule_id is not None and r.only_waits_for_a_pick()]
+        if len(unpicked) < len(old) or (not old and self.runs.unfinished(s.workflow_id)):
             s.skipped(BUSY)
         else:
             try:
                 run = await self.start(s.workflow_id, s.inputs, schedule_id=s.id)
                 s.ran(run.id)
+                await self._give_up(unpicked)
             except DomainError as e:  # can't run now: nobody on a node, a blank without a value, …
                 s.skipped(e.message)
         return self.schedules.save(s, expect=version)  # a lost race only loses the note

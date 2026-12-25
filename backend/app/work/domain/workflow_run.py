@@ -25,6 +25,9 @@ from . import grants as step_grants
 from .workflow import STEP_GONE, Edge, Node, Workflow, between, forward, is_branch, parents, topological
 
 MAX_FAILURE = 300
+MAX_OWN_PICK = 200  # 🙋 직접 적기
+PICK_ONE = "하나를 고르거나 직접 적어 주세요."
+NOT_PICKED = "고르지 않아서 다음 예약 때 넘어갔어요."
 MAX_ROUNDS = 2  # ↩ times one 다시 arrow may be taken in a run
 MAX_RUNS_PER_NODE = 3  # a run runs at most (nodes × this) steps, ↩ included
 MAX_REASON = 200
@@ -66,6 +69,24 @@ class RunStatus(str, Enum):
         return self in (RunStatus.RUNNING, RunStatus.WAITING)
 
 
+@dataclass(frozen=True)
+class Pick:
+    """🙋 `text`: a candidate from the step's report (agent output), or the owner's own line (`own`)."""
+
+    text: str
+    name: str
+    own: bool = False
+
+    @classmethod
+    def written(cls, text: str) -> Pick:
+        line = " ".join(visible_text(text).split())
+        if not line:
+            raise Invalid(PICK_ONE)
+        if len(line) > MAX_OWN_PICK:
+            raise Invalid(f"직접 적기는 {MAX_OWN_PICK}자까지예요.")
+        return cls(line, line, own=True)
+
+
 @dataclass
 class WorkflowRun:
     """Aggregate root: one run, from ▶ to the last node (or the owner's ■)."""
@@ -85,6 +106,7 @@ class WorkflowRun:
     rounds: dict[str, int] = field(default_factory=dict)  # ↩ "source>target" → times taken
     # 🔀 every pick: {node, source, target (None: no path, the run goes on), again, when, by: app|owner, reason, at}
     choices: list[dict[str, Any]] = field(default_factory=list)
+    picked: dict[str, Pick] = field(default_factory=dict)  # 🙋 step → what the owner picked from its report
     version: int = 1  # bumped by every change: the repository's conditional save checks it
     id: Optional[int] = None
     created_at: datetime = field(default_factory=utcnow)
@@ -295,13 +317,19 @@ class WorkflowRun:
         self.states[node_id] = NodeState.FAILED
         self._fail(reason)
 
-    def hand_off(self, node_id: str) -> None:
+    def hand_off(self, node_id: str, pick: Optional[Pick] = None) -> None:
         """▶ 넘기기: the owner saw the node's result; the nodes after it may start. Also while the run is stopped
         (another node failed): the check is done, and a retry then goes on from there."""
         if self.status in (RunStatus.DONE, RunStatus.CANCELLED):
             raise Conflict("이미 끝난 워크플로우예요.")
         if self.states.get(node_id) is not NodeState.WAITING:
             raise Conflict("결과를 확인하고 넘길 차례가 아니에요.")
+        if self.node(node_id).choose:
+            if pick is None:
+                raise Invalid(PICK_ONE)
+            self.picked[node_id] = pick
+        elif pick is not None:
+            raise Invalid("고르는 단계가 아니에요.")
         self._work_done(node_id)
         self._settle()
 
@@ -333,6 +361,28 @@ class WorkflowRun:
                 self.states[i] = NodeState.PENDING
         self.status, self.failure = RunStatus.RUNNING, None
         self._settle()
+
+    def only_waits_for_a_pick(self) -> bool:
+        """Nothing works, failed or waits for anything but a 🙋 pick."""
+        waiting = [i for i, s in self.states.items() if s in (NodeState.WAITING, NodeState.PICK)]
+        return self.status is RunStatus.WAITING and all(
+            self.states[i] is NodeState.WAITING and self.node(i).choose for i in waiting
+        )
+
+    def give_up(self) -> None:
+        """⏰ the next scheduled run is here and nobody picked: yesterday's news is not waited for."""
+        self.cancel()
+        self.failure = NOT_PICKED
+
+    def picked_before(self, node_id: str) -> list[Pick]:
+        """🙋 what the owner picked in the steps before this one (however far), in order."""
+        before, look = set(), [node_id]
+        while look:
+            for p in self.parents(look.pop()):
+                if p not in before:
+                    before.add(p)
+                    look.append(p)
+        return [self.picked[i] for i in self.order() if i in before and i in self.picked]
 
     def cancel(self) -> list[str]:
         """■ 그만하기. Returns the nodes whose task should be cancelled now."""

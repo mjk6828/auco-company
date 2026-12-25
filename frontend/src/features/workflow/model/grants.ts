@@ -72,14 +72,15 @@ export function clearMovedGrants(before: WorkflowDraft, after: WorkflowDraft): {
   return { draft: { ...after, nodes: after.nodes.map((n) => (cleared.includes(n.id) ? { ...n, grants: [] } : n)) }, cleared };
 }
 
-/** ✨/💬 answers carry no grants: a step the answer kept (same id, same employee) keeps the owner's, others get none. */
+/** ✨/💬 answers carry no grants: a step the answer kept (same id, same employee) keeps the owner's, others get none.
+ * 🙋 끝나면 내가 고르기 stays too, while the answer keeps the step's ✋. */
 export function keepGrants(before: WorkflowDraft, after: WorkflowDraft): WorkflowDraft {
   const old = new Map(before.nodes.map((n) => [n.id, n]));
   return {
     ...after,
     nodes: after.nodes.map((n) => {
       const was = old.get(n.id);
-      return { ...n, grants: was && was.employee_id === n.employee_id ? grantsOf(was) : [] };
+      return { ...n, grants: was && was.employee_id === n.employee_id ? grantsOf(was) : [], choose: !!was?.choose && n.confirm };
     }),
   };
 }

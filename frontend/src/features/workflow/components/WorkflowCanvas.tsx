@@ -354,7 +354,7 @@ export function WorkflowCanvas({
                 <span className="min-w-0 flex-1 truncate font-display text-sm">
                   {who ? `${who.name} ${who.role_emoji}` : "직원 없음"}
                 </span>
-                {n.confirm && <span title="넘기기 전에 확인">✋</span>}
+                {n.confirm && <span title={n.choose ? "끝나면 내가 고르기" : "넘기기 전에 확인"}>{n.choose ? "🙋" : "✋"}</span>}
                 {wrong && <span className="text-[#e25d5d]" aria-hidden>⚠️</span>}
               </div>
               <p className="line-clamp-2 text-xs leading-snug text-ink-soft">{n.prompt.trim() || "할 일을 적어 주세요"}</p>

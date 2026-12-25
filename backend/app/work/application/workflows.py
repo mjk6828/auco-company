@@ -11,6 +11,7 @@ from typing import Any, Optional
 from ...shared.domain import Conflict, DomainEvent, Invalid, NotFound, iso
 from ...shared.events import EventBus
 from ..domain import meeting_brief as brief
+from ..domain.candidates import candidates
 from ..domain.events import RunChanged, TaskChanged, WorkflowRemoved, WorkflowSaved
 from ..domain.ports import (
     MemberDirectory,
@@ -24,7 +25,7 @@ from ..domain.ports import (
 from ..domain.result_title import matches, result_title
 from ..domain.task import Task, TaskKind, TaskStatus
 from ..domain.workflow import KEEP, Edge, FieldHint, Node, PublishTarget, Workflow
-from ..domain.workflow_run import NodeState, Rating, RunStatus, WorkflowRun
+from ..domain.workflow_run import NodeState, Pick, Rating, RunStatus, WorkflowRun
 from .use_cases import CancelTask, TaskView, task_view
 
 log = logging.getLogger(__name__)
@@ -51,6 +52,7 @@ class NodeView:
     x: int
     y: int
     grants: list[str] = field(default_factory=list)  # 🔑 단계 허락 (bundle keys and remembered rules)
+    choose: bool = False  # 🙋 the owner picks one thing from the result
 
 
 @dataclass(frozen=True)
@@ -95,6 +97,25 @@ class WorkflowView:
 
 
 @dataclass(frozen=True)
+class PickView:
+    name: str
+    own: bool  # the owner's own words (else agent output: text only)
+
+
+@dataclass(frozen=True)
+class OfferView:
+    name: str  # agent output: text only
+    why: str
+
+
+@dataclass(frozen=True)
+class ToPickView:
+    node: str
+    task_id: int
+    offers: list[OfferView]  # none: only 직접 적기
+
+
+@dataclass(frozen=True)
 class RunView:
     id: int
     office_id: int
@@ -115,16 +136,18 @@ class RunView:
     rounds: dict[str, int] = field(default_factory=dict)  # ↩ "source>target" → times taken
     choices: list[dict[str, Any]] = field(default_factory=list)  # 🔀 every pick, oldest first
     choosing: list[ChoosingView] = field(default_factory=list)  # 🔀 nodes waiting for a path
+    picks: dict[str, PickView] = field(default_factory=dict)  # 🙋 step → what the owner picked
 
 
 @dataclass(frozen=True)
 class RunDetail:
     run: RunView
     tasks: list[TaskView]  # every task the run made, oldest first (a retried node has more than one)
+    to_pick: list[ToPickView] = field(default_factory=list)  # 🙋 steps waiting for the owner's pick
 
 
 def _node_views(nodes: tuple[Node, ...]) -> list[NodeView]:
-    return [NodeView(n.id, n.employee_id, n.prompt, n.confirm, n.x, n.y, list(n.grants)) for n in nodes]
+    return [NodeView(n.id, n.employee_id, n.prompt, n.confirm, n.x, n.y, list(n.grants), n.choose) for n in nodes]
 
 
 def _edge_views(edges: Iterable[Edge]) -> list[EdgeView]:
@@ -187,7 +210,25 @@ def run_view(r: WorkflowRun) -> RunView:
             )
             for i in r.choosing()
         ],
+        picks={k: PickView(p.name, p.own) for k, p in r.picked.items()},
     )
+
+
+def _last_done(tasks: list[Task], node_id: str) -> Optional[Task]:
+    return next((t for t in reversed(tasks) if t.node_id == node_id and t.status is TaskStatus.DONE), None)
+
+
+def _offers(task: Task) -> list[OfferView]:
+    return [OfferView(c.name, c.why) for c in candidates(task.result or "")]
+
+
+@dataclass(frozen=True)
+class ChoiceIn:
+    """🙋 the owner's pick: a candidate's number (1-based) in the report of `task_id`, or their own line."""
+
+    number: Optional[int] = None
+    task_id: Optional[int] = None
+    text: str = ""
 
 
 @dataclass(frozen=True)
@@ -199,6 +240,7 @@ class NodeIn:
     x: int = 0
     y: int = 0
     grants: Optional[tuple[str, ...]] = None  # 🔑 None: a saved step keeps its own (a new one has none)
+    choose: Optional[bool] = None  # 🙋 None: as saved
 
 
 @dataclass(frozen=True)
@@ -245,10 +287,13 @@ def _picture(
     has; the domain then drops them if its employee changed."""
     if any(n.employee_id is not None and n.employee_id not in members for n in nodes):
         raise Invalid("이 사무실에 없는 직원이 노드에 있어요.")
+    saved = list(saved)
     kept = {n.id: n.grants for n in saved}
     grants = lambda n: kept.get(n.id, ()) if n.grants is None else n.grants  # noqa: E731
+    chose = {n.id for n in saved if n.choose}
+    choose = lambda n: (n.id in chose and n.confirm) if n.choose is None else n.choose  # noqa: E731
     return (
-        [Node.of(n.id, n.employee_id, n.prompt, n.confirm, n.x, n.y, grants(n)) for n in nodes],
+        [Node.of(n.id, n.employee_id, n.prompt, n.confirm, n.x, n.y, grants(n), choose(n)) for n in nodes],
         [Edge.of(e.source, e.target, e.when, e.otherwise, e.again) for e in edges],
     )
 
@@ -589,15 +634,28 @@ class AdvanceRun(_Runs):
 class HandOffNode(_Runs):
     """▶ 넘기기: the owner saw a node's result; the nodes after it may start."""
 
-    async def __call__(self, run_id: int, node_id: str) -> RunView:
+    async def __call__(self, run_id: int, node_id: str, choice: Optional[ChoiceIn] = None) -> RunView:
         run = _load_run(self.runs, run_id)
         version = run.version
-        run.hand_off(node_id)
+        run.hand_off(node_id, self._picked(run, node_id, choice) if choice else None)
         if not self.runs.save(run, expect=version):
             raise Conflict(CHANGED)
         done = self._advance(run)
         await self._announce(_Changes(run=run, tasks=done.tasks + self._final_report(run)))
         return run_view(run)
+
+    def _picked(self, run: WorkflowRun, node_id: str, choice: ChoiceIn) -> Pick:
+        """A number means the report it was shown from (`task_id`): read again here, never taken from the request."""
+        if choice.number is None:
+            return Pick.written(choice.text)
+        task = _last_done(self.tasks.list_by_run(run.id), node_id)  # type: ignore[arg-type]
+        if task is None or task.id != choice.task_id:
+            raise Conflict("그사이 결과가 바뀌었어요. 새 후보를 보고 골라 주세요.")
+        offered = candidates(task.result or "")
+        if not 1 <= choice.number <= len(offered):
+            raise Invalid("고를 수 있는 후보가 아니에요.")
+        one = offered[choice.number - 1]
+        return Pick(one.text, one.name)
 
 
 class RetryRun(_Runs):
@@ -719,7 +777,10 @@ class GetRun:
 
     def __call__(self, run_id: int) -> RunDetail:
         run = _load_run(self.runs, run_id)
-        return RunDetail(run_view(run), [task_view(t) for t in self.tasks.list_by_run(run_id)])
+        tasks = self.tasks.list_by_run(run_id)
+        waiting = [n.id for n in run.nodes if n.choose and run.states[n.id] is NodeState.WAITING]
+        to_pick = [ToPickView(i, t.id or 0, _offers(t)) for i in waiting if (t := _last_done(tasks, i))]
+        return RunDetail(run_view(run), [task_view(t) for t in tasks], to_pick)
 
 
 class ClearOfficeWorkflows:

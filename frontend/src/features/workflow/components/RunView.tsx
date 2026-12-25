@@ -26,6 +26,7 @@ import {
   stepNames,
 } from "../model/run";
 import type { RunDetail, Workflow, WorkflowRun } from "../types";
+import { PickCard } from "./PickCard";
 import { RunPublishing } from "./Publish";
 import { ResultTools } from "./ResultTools";
 import { copyText } from "./clipboard";
@@ -72,7 +73,8 @@ export function RunView({
   const tries = node && detail ? nodeTasks(detail.tasks, node.id) : [];
   const last = tries[tries.length - 1];
   const nameOf = (id: number | null) => employees.find((e) => e.id === id)?.name ?? "떠난 직원";
-  const waiting = run.nodes.filter((n) => canHandOff(run, n.id));
+  const waiting = run.nodes.filter((n) => canHandOff(run, n.id) && !n.choose);
+  const toPick = (detail?.to_pick ?? []).filter((p) => canHandOff(run, p.node));
   const picks = ownerPicks(run);
   const names = stepNames(run, nameOf);
   const asking = detail ? askingNodes(detail.tasks, approvals) : new Set<string>();
@@ -145,6 +147,22 @@ export function RunView({
           골라 주세요.
         </p>
       )}
+      {toPick.map((p) => (
+        <PickCard
+          key={`${p.node}-${p.task_id}`}
+          ask={p}
+          from={names.get(p.node) ?? "단계"}
+          report={detail?.tasks.find((t) => t.id === p.task_id)?.result ?? ""}
+          busy={busy}
+          onPick={(pick) => act(() => workflowApi.handOffPick(run.id, p.node, pick))}
+        />
+      ))}
+      {Object.values(run.picks ?? {}).map((p, i) => (
+        <p key={i} className="break-words rounded-2xl bg-[#f3efff] px-3 py-2 text-sm">
+          🙋 고른 것: <b>{p.name}</b>
+          {p.own && <span className="text-ink-soft"> (직접 적음)</span>}
+        </p>
+      ))}
       {Object.keys(run.inputs).length > 0 && (
         <p className="truncate text-xs text-ink-soft">
           채운 칸: {Object.entries(run.inputs).map(([k, v]) => `${k} = ${shortValue(v)}`).join(" · ")}
@@ -215,7 +233,7 @@ export function RunView({
                 <Link href={`/office/${run.office_id}`} className="underline">사무실에서 답해 주세요</Link>
               </p>
             )}
-            {canHandOff(run, node.id) && (
+            {canHandOff(run, node.id) && !node.choose && (
               <button
                 type="button"
                 className="btn btn-primary"
