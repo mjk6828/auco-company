@@ -92,7 +92,8 @@ class ChoosePaths(_Runs):
             paths = [e for e in run.paths(node_id) if not e.otherwise]
             lines = [path_choice.PathLine(e.when, self._name(run.node(e.target).employee_id), e.again) for e in paths]
             said = self._handover(run, node_id)
-            text = path_choice.prompt(said.result, said.name, lines)
+            pick = run.picked.get(node_id)  # 🙋 a step may ask for a pick and then branch
+            text = path_choice.prompt(said.result, said.name, lines, pick.text if pick else None)
             async with self._asking:
                 if not self._current(self.runs.get(run_id) or run, key):  # the owner picked while it waited
                     return

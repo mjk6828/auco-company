@@ -178,7 +178,7 @@ class FireSchedules:
             await self.bus.publish(ScheduleSaved(schedule=stored))
 
     async def _give_up(self, unpicked: list[WorkflowRun]) -> None:
-        """🙋 the new run started: the scheduled ones before it that nobody picked for end here."""
+        """🙋 the new run started: this schedule's earlier one that nobody picked for ends here."""
         for r in unpicked:
             version = r.version
             r.give_up()
@@ -189,8 +189,8 @@ class FireSchedules:
         """Start its workflow (or note why not). False when the note couldn't be stored."""
         version = s.version
         old = self.runs.list_unfinished(s.workflow_id)
-        unpicked = [r for r in old if r.schedule_id is not None and r.only_waits_for_a_pick()]
-        if len(unpicked) < len(old) or (not old and self.runs.unfinished(s.workflow_id)):
+        unpicked = [r for r in old if r.schedule_id == s.id and r.only_waits_for_a_pick()]
+        if self.runs.count_unfinished(s.workflow_id) > len(unpicked):  # also one that can't be read
             s.skipped(BUSY)
         else:
             try:

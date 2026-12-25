@@ -14,7 +14,7 @@ export function ChooseBox({ node, onChange }: { node: WorkflowNode; onChange: (c
       <span>
         🙋 끝나면 내가 하나 고르기
         <span className="block text-[11px] text-ink-soft">
-          고른 것을 그 뒤 모든 단계에 알려 줘요. 버튼으로 고르려면 지시에 &quot;끝에 ## 후보를 두고 1. 이름 — 이유로 적어
+          고른 것을 그 뒤 모든 단계에 알려 줘요(마지막 단계에서는 쓸 곳이 없어요). 버튼으로 고르려면 지시에 &quot;끝에 ## 후보를 두고 1. 이름 — 이유로 적어
           주세요&quot;를 넣어요. 후보가 없으면 직접 적어요.
         </span>
       </span>
@@ -50,7 +50,7 @@ export function PickCard({
   return (
     <section className="card flex flex-col gap-3 border-2 border-[#ffb7cd] p-4" aria-label="고르기">
       <h3 className="font-display text-lg">🙋 하나를 골라 주세요</h3>
-      <pre className="max-h-[45vh] overflow-auto whitespace-pre-wrap break-words rounded-2xl bg-[#fffaf3] p-3 text-sm leading-relaxed">
+      <pre className="max-h-[45vh] overflow-auto whitespace-pre-wrap break-words font-sans rounded-2xl bg-[#fffaf3] p-3 text-sm leading-relaxed">
         {report}
       </pre>
       <fieldset className="flex flex-col gap-2">

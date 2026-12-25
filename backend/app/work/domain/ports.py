@@ -237,6 +237,10 @@ class RunRepository(Protocol):
         """The runs `unfinished` means (a row that can't be read is left out)."""
         ...
 
+    def count_unfinished(self, workflow_id: int) -> int:
+        """… and how many there are, unreadable ones too."""
+        ...
+
     def unfinished(self, workflow_id: int) -> bool:
         """A run of this workflow is running, waiting for the owner, or failed and not dealt with yet."""
         ...

@@ -499,6 +499,14 @@ class SqlRunRepository:
             )
             return _readable(s.exec(q).all(), _run)
 
+    def count_unfinished(self, workflow_id: int) -> int:
+        live = [RunStatus.RUNNING.value, RunStatus.WAITING.value, RunStatus.FAILED.value]
+        with self.db.session() as s:
+            q = select(WorkflowRunRow.id).where(
+                WorkflowRunRow.workflow_id == workflow_id, col(WorkflowRunRow.status).in_(live)
+            )
+            return len(s.exec(q).all())
+
     def unfinished(self, workflow_id: int) -> bool:
         live = [RunStatus.RUNNING.value, RunStatus.WAITING.value, RunStatus.FAILED.value]
         with self.db.session() as s:

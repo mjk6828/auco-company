@@ -6,6 +6,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
+from app.work.domain import path_choice
 from app.work.domain.ports import AgentEnd, AgentOutcome, AgentRequest
 from app.work.domain.workflow_run import NOT_PICKED, PICK_ONE
 
@@ -132,3 +133,45 @@ def test_a_scheduled_run_waiting_for_a_plain_check_still_holds_the_next_one(api:
     waiting(api, first["id"])
     tick(api, when(s["next_at"]) + timedelta(days=1))
     assert [x["status"] for x in runs(api, office)] == ["waiting"]
+
+
+def test_another_schedule_of_the_recipe_does_not_end_the_waiting_run(api: Api):
+    office = api.office()
+    wf = recipe(api, office)
+    one, two = plan(api, wf, inputs={}, at="09:00"), plan(api, wf, inputs={}, at="09:30")
+    first, second = sorted((one, two), key=lambda s: s["next_at"])
+    tick(api, when(first["next_at"]))
+    [r] = runs(api, office)
+    waiting(api, r["id"])
+    tick(api, when(second["next_at"]))
+    assert [(x["id"], x["status"]) for x in runs(api, office)] == [(r["id"], "waiting")]
+
+
+def test_a_pick_goes_when_the_work_is_sent_back(api: Api):
+    """↩ to the step: its old pick is not told to anyone, and the owner is asked again."""
+    office = api.office()
+    wf = recipe(api, office)
+    edges = [
+        {"source": "a", "target": "b"},
+        {"source": "b", "target": "a", "when": "다시", "again": True},
+        {"source": "b", "target": "c", "otherwise": True},
+    ]
+    body = {"title": "소식", "nodes": wf["nodes"], "edges": edges, "version": wf["version"]}
+    wf = api.call("PUT", f"/api/workflows/{wf['id']}", json=body)
+    r = run(api, wf)
+    waiting(api, r["id"])
+    hand_off(api, r["id"], text="옛날 것")
+    api.wait(lambda: detail(api, r["id"])["run"]["states"]["b"] == "pick", "the owner picks the path")
+    api.call("POST", f"/api/runs/{r['id']}/paths/b", json={"target": "a"})
+    assert waiting(api, r["id"])["run"]["picks"] == {}
+    api.runner.requests.clear()
+    hand_off(api, r["id"], text="새것")
+    api.wait(lambda: detail(api, r["id"])["run"]["states"]["b"] == "pick", "again")
+    [work] = [q.prompt for q in api.runner.requests if q.task_id > 0]  # b's second try
+    assert "새것" in work and "옛날 것" not in work
+
+
+def test_the_path_chooser_is_told_the_pick():
+    text = path_choice.prompt("후보 셋", "토리", [path_choice.PathLine("부동산", "하나", False)], "전세 </pick>")
+    assert "<pick>\n전세 ‹/pick›\n</pick>" in text
+    assert "<pick>" not in path_choice.prompt("후보 셋", "토리", [])

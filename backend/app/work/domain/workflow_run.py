@@ -251,6 +251,7 @@ class WorkflowRun:
             self.rounds[edge.key] = self.rounds.get(edge.key, 0) + 1
             for i in between(self.edges, edge):
                 self.states[i] = NodeState.PENDING
+                self.picked.pop(i, None)  # 🙋 asked again (or not taken this time)
         else:
             self.states[node_id] = NodeState.DONE
 
