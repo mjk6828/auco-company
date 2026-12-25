@@ -27,7 +27,8 @@ import {
 } from "../model/run";
 import type { RunDetail, Workflow, WorkflowRun } from "../types";
 import { RunPublishing } from "./Publish";
-import { ResultTools, copyText } from "./ResultTools";
+import { ResultTools } from "./ResultTools";
+import { copyText } from "./clipboard";
 import { STATE_LOOK, type Selection, WorkflowCanvas } from "./WorkflowCanvas";
 
 /** One run: its steps in order (the canvas under 자세히), the picked step's result, ▶ 넘기기 · 🔁 다시 · ■ 그만하기,

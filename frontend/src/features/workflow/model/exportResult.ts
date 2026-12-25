@@ -3,6 +3,7 @@
  * a few fixed tags. It is never put on screen. */
 
 import type { ResultFormat } from "../types";
+import { MAX_CARDS, cardWarnings, readCard, type Card } from "./blogCard";
 
 /** 결과물 모양 in the owner's words (the editor's select). */
 export const RESULT_FORMATS: { key: ResultFormat; label: string }[] = [
@@ -33,7 +34,10 @@ type Block =
   | { kind: "code"; lines: string[] }
   | { kind: "quote"; lines: string[] }
   | { kind: "list"; ordered: boolean; items: string[] }
-  | { kind: "table"; rows: string[][] };
+  | { kind: "table"; rows: string[][] }
+  | { kind: "rule" }
+  /** ```카드: the words of a picture (`blogCard`). */
+  | { kind: "card"; lines: string[] };
 
 function linesOf(md: string): string[] {
   return md.replace(/\r\n?/g, "\n").split("\n");
@@ -73,6 +77,19 @@ function tableAt(lines: string[], at: number): string[][] | null {
   return rows;
 }
 
+const CARD_FENCE = /^\s{0,3}(?:`{3,}|~{3,})\s*카드\s*$/;
+
+/** The card that opens at line `at`: up to its closing ```, or (never closed) to the next empty line, so a forgotten end
+ * can't hide the words after it. `next`: the line after it. */
+function cardAt(lines: string[], at: number): { lines: string[]; next: number } {
+  let end = at + 1;
+  while (end < lines.length && !FENCE.test(lines[end])) end++;
+  if (end < lines.length && !CARD_FENCE.test(lines[end])) return { lines: lines.slice(at + 1, end), next: end + 1 };
+  let stop = at + 1;
+  while (stop < end && lines[stop].trim() && !HEADING.test(lines[stop])) stop++;
+  return { lines: lines.slice(at + 1, stop), next: stop };
+}
+
 /** The markdown as blocks (anything it doesn't know is a paragraph line). */
 function blocksOf(md: string): Block[] {
   const out: Block[] = [];
@@ -92,6 +109,13 @@ function blocksOf(md: string): Block[] {
       } else fenced.lines.push(line);
       continue;
     }
+    if (CARD_FENCE.test(line)) {
+      close();
+      const card = cardAt(lines, i);
+      out.push({ kind: "card", lines: card.lines });
+      i = card.next - 1;
+      continue;
+    }
     if (FENCE.test(line)) {
       close();
       fenced = { kind: "code", lines: [] };
@@ -99,6 +123,7 @@ function blocksOf(md: string): Block[] {
     }
     if (!line.trim() || RULE.test(line)) {
       close();
+      if (line.trim()) out.push({ kind: "rule" });
       continue;
     }
     const h = HEADING.exec(line);
@@ -250,15 +275,99 @@ export function hashTags(text: string): string {
 
 const HASH_TAG = /#[\p{L}\p{N}]/u;
 
-/** The body as it is pasted: with the tags as its last paragraph (put on after the markdown is read, so nothing in the
- * body can change them). Naver's editor makes them the post's tags; its tag box itself takes only one at a time. */
-export function blogCopy(fields: BlogFields): { html: string; plain: string; tags: string } {
+/** One thing to paste, in order. */
+export type BlogPiece =
+  | { kind: "text"; html: string; plain: string }
+  | { kind: "image"; n: number; card: Card; index: number; warnings: string[] };
+
+export interface BlogPieces {
+  pieces: BlogPiece[];
+  /** The tags at the end of the last text piece. */
+  tags: string;
+  /** Cards that can't be drawn, in the owner's words. The rest of the post is as it was. */
+  problems: string[];
+}
+
+/** The body as it is pasted. Naver takes words and pictures only apart, so the words are cut where a picture goes; the
+ * caption opens the words after it. The tags are the last paragraph (put on after the markdown is read, so nothing in the
+ * body can change them): Naver's editor makes them the post's tags, while its tag box takes only one at a time.
+ * `cannotDraw`: why the card doesn't fit when drawn (needs the browser's letters), or null. */
+export function blogPieces(fields: BlogFields, cannotDraw: (card: Card, index: number) => string | null = () => null): BlogPieces {
   const tags = hashTags(fields.tags);
-  const html = blogHtml(fields.body);
-  const plain = plainText(fields.body);
-  const last = plain.trimEnd().split("\n").at(-1)?.trim() ?? "";
-  if (!tags || last === tags) return { html, plain, tags };
-  return { html: `${html}\n${EMPTY_LINE}\n<p>${escapeHtml(tags)}</p>`, plain: `${plain}\n\n${tags}`, tags };
+  const blocks = blocksOf(fields.body);
+  const words = `${fields.title}\n${plainOf(blocks.filter((b) => b.kind !== "card"))}`;
+  const pieces: BlogPiece[] = [];
+  const problems: string[] = [];
+  let run: Block[] = [];
+  let caption = "";
+  let seen = 0;
+  let drawn = 0;
+  let opening = true; // the next words are the first ones of the post or of a part
+  const flush = (last = false) => {
+    const endTags = last && plainOf(run).trimEnd().split("\n").at(-1)?.trim() !== tags ? tags : "";
+    if (!run.length && !caption && !endTags) return;
+    const html = [caption && `<p style="text-align:center"><span style="font-size:13px;color:#666666">${escapeHtml(caption)}</span></p>`];
+    const body = lookHtml(run, opening);
+    html.push(body, endTags && `<p>${escapeHtml(endTags)}</p>`);
+    pieces.push({
+      kind: "text",
+      html: html.filter(Boolean).join(`\n${EMPTY_LINE}\n`),
+      plain: [caption, plainOf(run), endTags].filter(Boolean).join("\n\n"),
+    });
+    if (run.length) opening = run.at(-1)?.kind === "heading";
+    run = [];
+    caption = "";
+  };
+  for (const b of blocks) {
+    if (b.kind !== "card") {
+      run.push(b);
+      continue;
+    }
+    seen++;
+    const read = readCard(b.lines);
+    const problem = drawn >= MAX_CARDS ? `그림은 ${MAX_CARDS}장까지 만들어요` : (read.problem ?? cannotDraw(read.card!, drawn));
+    if (problem) {
+      problems.push(`만들지 못한 그림 ${seen}: ${problem}`);
+      continue;
+    }
+    const card = read.card!;
+    flush();
+    pieces.push({ kind: "image", n: seen, card, index: drawn++, warnings: cardWarnings(card, words) });
+    caption = card.caption;
+  }
+  flush(true);
+  return { pieces, tags, problems };
+}
+
+/** A card where there is no picture: "[그림: 설명]". */
+function cardLine(lines: string[]): string {
+  return `[그림: ${readCard(lines).card?.caption ?? "만들지 못한 그림"}]`;
+}
+
+const GREEN = "#1f7a55";
+const KEY_LINE = /^\*\*(?=\S)([^*\n]*\S)\*\*$/;
+
+/** The blocks in the look of docs/specs/2026-12-25-blog-look.md: a green bar before headings, and the bold first line
+ * under a heading (or of the post) in green. */
+function lookHtml(blocks: Block[], opening: boolean): string {
+  let key = opening;
+  return blocks
+    .map((b, i) => {
+      const before = blocks[i - 1]?.kind;
+      const near = !before || b.kind === "table" || before === "table" || b.kind === "rule" || (b.kind === "list" && before === "list");
+      const gap = b.kind === "heading" && before ? `${EMPTY_LINE}\n${EMPTY_LINE}\n` : near ? "" : `${EMPTY_LINE}\n`;
+      const first = key;
+      key = b.kind === "heading";
+      if (b.kind === "heading")
+        return `${gap}<p><span style="font-size:19px;color:${GREEN}"><strong>▌</strong></span><span style="font-size:19px"><strong> ${inlineHtml(b.text)}</strong></span></p>`;
+      if (first && b.kind === "para" && KEY_LINE.test(b.lines[0])) {
+        const [line, ...rest] = b.lines;
+        const green = `<span style="font-size:16px;color:${GREEN}">${inlineHtml(line)}</span>`;
+        return `${gap}<p>${[green, ...rest.map(inlineHtml)].join("<br>")}</p>`;
+      }
+      return gap + blockHtml(b);
+    })
+    .join("\n");
 }
 
 /** Every character that means something in HTML (text or an attribute value) becomes an entity. */
@@ -300,7 +409,7 @@ function inlineHtml(text: string): string {
  * The styles are the constants below: Naver's editor drops the size of h2/h3, the space between paragraphs and the
  * lines of a table unless they are spelled out (docs/specs/2026-12-23-naver-blog.md). */
 export function blogHtml(markdown: string): string {
-  const blocks = blocksOf(markdown);
+  const blocks = blocksOf(markdown).filter((b) => b.kind !== "rule");
   return blocks
     .map((b, i) => {
       const before = blocks[i - 1]?.kind;
@@ -323,6 +432,10 @@ function blockHtml(b: Block): string {
     }
     case "para":
       return `<p>${b.lines.map(inlineHtml).join("<br>")}</p>`;
+    case "rule":
+      return "<hr>";
+    case "card":
+      return `<p>${escapeHtml(cardLine(b.lines))}</p>`;
     case "code":
       return `<p>${b.lines.map(escapeHtml).join("<br>")}</p>`;
     case "quote":
@@ -354,9 +467,16 @@ function plainInline(text: string): string {
 
 /** The 결과물 without markdown marks (clipboard `text/plain`, .txt): headings and paragraphs, "• " and "1. " lists. */
 export function plainText(markdown: string): string {
-  return blocksOf(markdown)
+  return plainOf(blocksOf(markdown));
+}
+
+function plainOf(blocks: Block[]): string {
+  return blocks
+    .filter((b) => b.kind !== "rule")
     .map((b) => {
       switch (b.kind) {
+        case "card":
+          return cardLine(b.lines);
         case "heading":
           return plainInline(b.text);
         case "para":
@@ -498,7 +618,7 @@ function ymd(date: Date): string {
 
 /** "레시피 이름 2026-12-21.md": characters files can't have (/ \ : * ? " < > | and control characters) taken out, at
  * most 80 characters before the extension. */
-export function fileName(title: string, date: Date | null, ext: "md" | "txt"): string {
+export function fileName(title: string, date: Date | null, ext: "md" | "txt" | "png"): string {
   const day = date && !Number.isNaN(date.getTime()) ? ymd(date) : "";
   const clean = (s: string) =>
     s
