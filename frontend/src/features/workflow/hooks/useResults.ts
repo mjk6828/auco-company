@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useLive, useLiveStatus } from "@/shared/live";
 import { workflowApi } from "../api";
-import { addResults, shelfAfter } from "../model/shelf";
+import { addResults, firstAgain, shelfAfter } from "../model/shelf";
 import type { ResultItem, WorkflowLiveMessage } from "../types";
 
 const TYPING_MS = 250;
@@ -33,12 +33,13 @@ export function useResults(officeId: number, query: string) {
           setError(null);
           setAdding(false);
           // the same search: new lines join what 더 보기 already brought
-          setShelf((s) => (s.q === q && s.items.length > 0 ? { ...s, items: addResults(s.items, page.items) } : { q, ...page }));
+          setShelf((s) => ({ q, ...(s.q === q ? firstAgain(s, page) : page) }));
         },
         (err: Error) => {
           if (mine !== seq.current) return;
           setAdding(false);
           setError(err.message);
+          setShelf((s) => (s.q === q ? s : { q, items: [], next: null })); // never another search's lines
         },
       );
     }, TYPING_MS);
@@ -71,5 +72,5 @@ export function useResults(officeId: number, query: string) {
     else if (after) setShelf((s) => ({ ...s, items: after }));
   });
 
-  return { items: shelf.items, hasMore: shelf.next !== null, loading: shelf.q !== q, adding, error, more };
+  return { items: shelf.items, hasMore: shelf.next !== null, loading: shelf.q !== q, adding, error, more, retry: () => setAgain((n) => n + 1) };
 }

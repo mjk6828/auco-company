@@ -33,7 +33,7 @@ src/
 │  │                           레시피가 지워진 실행엔 없음), 결과물 모양별 ResultTools: 📝 블로그 차례로 복사(BlogPanel: 제목 → 글·🎨 그림 조각 → 태그를 끝에 붙인 마지막 글, 네이버 글쓰기 열기 링크는 상수 주소만; 그림은 직원이 ```카드에 쓴 글·숫자를 앱이 canvas에 글자로만 그림 — model/blogCard 읽기·숫자 대조·배치, model/cardArt 원본 그림, components/blogCardImage; "## 본문"이 없으면 통째로 블로그용 복사)·📺 유튜브 칸별 복사·⬇️ 파일 저장, model/exportResult), WorkflowCanvas(SVG 화살표 + 노드 카드,
 │  │                           📤 발행(components/Publish: 결과물 카드의 📤 올리기 미리 보기 — sticky Modal, 본문은 textarea 글만, PR 링크는 github.com PR 주소만 href —,
 │  │                           레시피 카드의 발행 기록·🤖 제안·"자동 올리기를 껐어요", 편집 화면의 발행 단계·브랜치 칸; model/publish, usePublications·usePublishPreview),
-│  │                           포인터 이벤트로 끌기·잇기), model/graph·geometry·run·schedule·aiDraft·publish·steps·recipe(단계 순서·결과물 노드·칸 안내·평가)·exportResult(블로그용 HTML·꾸밈 뺀 글·유튜브 칸·파일 이름), useWorkflows·useRuns·useRunDetail·useSchedules·useWorkflowDraft,
+│  │                           포인터 이벤트로 끌기·잇기), model/graph·geometry·run·schedule·aiDraft·publish·steps·recipe(단계 순서·결과물 노드·칸 안내·평가)·exportResult(블로그용 HTML·꾸밈 뺀 글·유튜브 칸·파일 이름), useWorkflows·useRuns·useRunDetail·useResults(🎁 결과물 보관함 ResultShelf, `?results=1`, model/shelf)·useSchedules·useWorkflowDraft,
 │  │                           편집기(WorkflowEditor: 📋 목록 StepList가 기본·🧩 그림(고급) 전환, model/steps — 한 줄 레시피만 ↑↓·＋·🗑·↩ 다시 하기 줄, 배치는 백엔드 초안과 같은 가로 한 줄),
 │  │                           🔀 갈림길(model/branch: 조건·그 밖에·↩ 다시 화살표, 백엔드와 같은 규칙 branchProblems·edgeProblems, tidyBranch, 결과물이 안 갈 수 있는지 mayBeSkipped;
 │  │                           ↩ 화살표는 순서·한 줄·조상 계산에서 빠짐(forward). 🧩 화살표 누르면 EdgeInspector, 앞 노드로 끈 화살표는 조건을 적어야 생김,

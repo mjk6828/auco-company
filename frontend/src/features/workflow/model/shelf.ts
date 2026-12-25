@@ -1,6 +1,6 @@
 /** 🎁 결과물 보관함 (docs/specs/2026-12-25-result-shelf.md). */
 
-import type { ResultItem, WorkflowRun } from "../types";
+import type { ResultItem, ResultPage, WorkflowRun } from "../types";
 import { whenLabel } from "./schedule";
 
 /** The longest search the server takes. */
@@ -10,6 +10,13 @@ export const MAX_QUERY = 100;
 export function addResults(list: ResultItem[], more: ResultItem[]): ResultItem[] {
   const byRun = new Map([...list, ...more].map((i) => [i.run_id, i]));
   return [...byRun.values()].sort((a, b) => b.run_id - a.run_id);
+}
+
+/** The first page asked for again. When it no longer reaches the lines shown, there is a gap between: start over. */
+export function firstAgain(shown: ResultPage, page: ResultPage): ResultPage {
+  const oldest = page.items.at(-1)?.run_id ?? 0;
+  if (shown.items.length === 0 || (page.next !== null && oldest > shown.items[0].run_id)) return page;
+  return { items: addResults(shown.items, page.items), next: shown.next };
 }
 
 /** What a live run message means for the shelf: a new rating for a line, a finished run to ask for ("reload"), or nothing. */

@@ -17,7 +17,7 @@ export function ResultShelf({
   onQuery: (q: string) => void;
   onOpen: (runId: number) => void;
 }) {
-  const { items, hasMore, loading, adding, error, more } = useResults(officeId, query);
+  const { items, hasMore, loading, adding, error, more, retry } = useResults(officeId, query);
   const asked = query.trim() !== "";
 
   return (
@@ -36,7 +36,10 @@ export function ResultShelf({
       </div>
       {error && (
         <p className="text-sm text-[#d14b4b]" role="alert">
-          {error}
+          {error}{" "}
+          <button type="button" className="underline" onClick={retry}>
+            다시 불러오기
+          </button>
         </p>
       )}
       <ul className={`flex min-h-0 flex-col gap-2 overflow-y-auto pb-2 ${loading ? "opacity-60" : ""}`} aria-busy={loading}>

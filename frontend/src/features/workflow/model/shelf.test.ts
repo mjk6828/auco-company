@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ResultItem, WorkflowRun } from "../types";
-import { addResults, madeLabel, shelfAfter } from "./shelf";
+import { addResults, firstAgain, madeLabel, shelfAfter } from "./shelf";
 
 const item = (run_id: number, over: Partial<ResultItem> = {}): ResultItem => ({
   run_id,
@@ -19,6 +19,14 @@ describe("🎁 결과물 보관함", () => {
     const list = addResults([item(5), item(3)], [item(6), item(3, { title: "고친 글" }), item(1)]);
     expect(list.map((i) => i.run_id)).toEqual([6, 5, 3, 1]);
     expect(list[2].title).toBe("고친 글");
+  });
+
+  it("첫 쪽을 다시 받으면 보던 것에 잇고, 사이가 비면 처음부터 보여 준다", () => {
+    const shown = { items: [item(5), item(3)], next: 3 };
+    expect(firstAgain(shown, { items: [item(6), item(5)], next: 5 })).toEqual({ items: [item(6), item(5), item(3)], next: 3 });
+    const far = { items: [item(9), item(8)], next: 8 };
+    expect(firstAgain(shown, far)).toBe(far);
+    expect(firstAgain({ items: [], next: null }, far)).toBe(far);
   });
 
   it("평가는 그 줄만 바꾸고, 새로 끝난 실행은 다시 불러온다", () => {
