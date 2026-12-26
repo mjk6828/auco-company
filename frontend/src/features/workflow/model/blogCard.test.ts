@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CARD_WIDTH, MIN_TEXT, cardWarnings, cardWords, layoutCard, numbersIn, readCard, type Card, type Measure, type Shape } from "./blogCard";
+import { ART_NAMES, CARD_WIDTH, FORMS, MIN_TEXT, TONES, cardWarnings, cardWords, layoutCard, lookOf, numbersIn, readCard, readChoice, tonesFor, NO_CHOICE, FITTING, type Card, type Look, type Measure, type Shape } from "./blogCard";
 
 const lines = (s: string) => s.trim().split("\n");
 const BARS = `
@@ -98,15 +98,16 @@ describe("numbers", () => {
 });
 
 describe("layoutCard", () => {
-  const draw = (c: Card, m = measure) => {
-    const l = layoutCard(c, 1, m);
+  const plain = { tone: 0, form: 0, art: null };
+  const draw = (c: Card, look: Look = plain, m = measure) => {
+    const l = layoutCard(c, look, m);
     if (l.problem !== null) throw new Error(l.problem);
     return l;
   };
   const texts = (s: Shape[]) => s.filter((x) => x.kind === "text");
   const inside = (l: ReturnType<typeof draw>) => {
     for (const s of l.shapes) {
-      if (s.kind === "art") continue;
+      if (s.kind === "hill" || s.kind === "thing") continue;
       if (s.kind === "box") {
         expect(s.x).toBeGreaterThanOrEqual(0);
         expect(s.x + s.w).toBeLessThanOrEqual(CARD_WIDTH);
@@ -122,18 +123,18 @@ describe("layoutCard", () => {
     }
   };
   it("keeps everything inside, also with long words", () => {
-    for (const c of [COVER, BARS, CONDITIONS, CONDITIONS.replace("1년 이상 일하기로 계약했나요?", "가".repeat(40)), COVER.replace("1만700원", "1억 2,345만 6,789원")]) inside(draw(card(c)));
+    for (const form of FORMS.keys()) for (const c of [COVER, BARS, CONDITIONS, CONDITIONS.replace("1년 이상 일하기로 계약했나요?", "가".repeat(40)), COVER.replace("1만700원", "1억 2,345만 6,789원")]) inside(draw(card(c), { ...plain, form }));
   });
   it("draws bars to scale from 0", () => {
-    const w = draw(card(BARS)).shapes.filter((s) => s.kind === "box" && s.fill === "#7ccba2").map((s) => (s.kind === "box" ? s.w : 0));
+    const w = draw(card(BARS)).shapes.filter((s) => s.kind === "box" && s.fill === TONES[0].bar).map((s) => (s.kind === "box" ? s.w : 0));
     expect(w).toHaveLength(2); // 0 has no bar
     expect(w[0] / w[1]).toBeCloseTo(2);
   });
   it("keeps every word or refuses the card", () => {
     const said = texts(draw(card(CONDITIONS)).shapes).map((t) => t.text).join("");
     for (const w of ["1년", "계약했나요?", "9,630원부터", "10,700원", "제5조"]) expect(said).toContain(w);
-    expect(layoutCard(card(COVER.replace("2027년 최저임금", "가나다 ".repeat(60))), 0, measure).problem).toBe("글이 너무 길어 다 들어가지 않아요");
-    expect(layoutCard(card(BARS.replace("+18,240원", "가".repeat(30))), 0, measure).problem).toBe("글이 너무 길어 다 들어가지 않아요");
+    expect(layoutCard(card(COVER.replace("2027년 최저임금", "가나다 ".repeat(60))), plain, measure).problem).toBe("글이 너무 길어 다 들어가지 않아요");
+    expect(layoutCard(card(BARS.replace("+18,240원", "가".repeat(30))), plain, measure).problem).toBe("글이 너무 길어 다 들어가지 않아요");
   });
   it("makes a full cover smaller instead of refusing it", () => {
     const full = "모양: 표지\n위: 1월 1일부터\n제목: 청년 월세 지원 신청 방법과 대상 정리\n크게: 월 20만원\n아래: 최대 12개월까지 받을 수 있어요 그리고 조금 더 긴 줄이에요";
@@ -142,6 +143,63 @@ describe("layoutCard", () => {
   it("is square for a cover, with the drawing under the words", () => {
     const l = draw(card(COVER));
     expect(l.height).toBe(CARD_WIDTH);
-    expect(l.shapes[0]).toEqual({ kind: "art", art: "돈", y: 520 });
+    expect(l.shapes[0]).toEqual({ kind: "hill", y: 520, fill: TONES[0].hill });
+    expect(l.shapes[1]).toMatchObject({ kind: "thing", name: "coins" });
+  });
+  it("draws every cover form with every drawing and inside the picture", () => {
+    for (const form of FORMS.keys())
+      for (const art of ART_NAMES) {
+        const l = draw(card(COVER), { tone: 1, form, art });
+        inside(l);
+        expect(l.back).toBe(TONES[1].back);
+        expect(l.shapes.filter((s) => s.kind === "thing").length > 1).toBe(form === 0);
+      }
+  });
+  it("goes back to the hill when a word is too wide for the form", () => {
+    // at the smallest letters 34 fit beside the hill (920), not on the white panel (848)
+    const c = card(`모양: 표지\n제목: 가\n크게: ${"가".repeat(34)}`);
+    const l = draw(c, { ...plain, form: 1 });
+    expect(l.shapes[0].kind).toBe("hill");
+    expect(draw(card(COVER), { ...plain, form: 1 }).shapes[0].kind).toBe("box");
+  });
+  it("draws the other cards in the post's tone", () => {
+    for (const c of [BARS, CONDITIONS]) expect(draw(card(c), { ...plain, tone: 2 }).back).toBe(TONES[2].back);
+  });
+});
+
+describe("the look of a post", () => {
+  const light = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a: string, b: string) => {
+    const [x, y] = [light(a), light(b)].sort((m, n) => n - m);
+    return (x + 0.05) / (y + 0.05);
+  };
+  it("has letters that can be read in every tone", () => {
+    for (const t of TONES)
+      for (const [ink, on] of [[t.deep, t.back], [t.deep, "#ffffff"], ["#3d3a50", t.hill], ["#6f6b80", t.back]])
+        expect(contrast(ink, on), `${t.name} ${ink} ${on}`).toBeGreaterThanOrEqual(ink === "#6f6b80" ? 4 : 4.5);
+  });
+  it("suits the drawing, and differs between runs in a row about the same thing", () => {
+    for (const art of ART_NAMES) {
+      const looks = Array.from({ length: 9 }, (_, i) => lookOf(i + 14, art));
+      for (const l of looks) expect(FITTING[art]).toContain(TONES[l.tone].name);
+      expect(new Set(looks.map((l) => `${l.tone} ${l.form}`)).size).toBe(9);
+      looks.slice(1).forEach((l, i) => expect(l.tone).not.toBe(looks[i].tone));
+      expect([...tonesFor(art)].sort()).toEqual([...TONES.keys()]);
+    }
+  });
+  it("takes the owner's choice, and the colors of the drawing chosen", () => {
+    expect(lookOf(14, "돈", { tone: 6, form: 2, art: null })).toEqual({ tone: 6, form: 2, art: null });
+    const l = lookOf(14, "돈", { ...NO_CHOICE, art: "로켓" });
+    expect(FITTING.로켓).toContain(TONES[l.tone].name);
+    expect(l.art).toBe("로켓");
+    expect(lookOf(NaN, "돈")).toEqual(lookOf(0, "돈"));
+  });
+  it("reads a kept choice, and nothing odd", () => {
+    for (const c of [{ tone: 7, form: 2, art: "로켓" }, { tone: null, form: 1, art: null }]) expect(readChoice(JSON.stringify(c))).toEqual(c);
+    for (const bad of [null, "", "{", "null", "3", '{"tone":8,"form":0,"art":null}', '{"tone":0,"form":-1,"art":null}', '{"tone":"0","form":0,"art":null}', '{"tone":0,"form":0,"art":"x"}', '{"tone":0,"form":0}'])
+      expect(readChoice(bad), String(bad)).toEqual(NO_CHOICE);
   });
 });

@@ -23,6 +23,7 @@ export function ResultTools({
   format,
   title,
   date,
+  run,
 }: {
   /** The 결과물 (agent output). */
   text: string;
@@ -30,6 +31,8 @@ export function ResultTools({
   /** For the file name: the recipe's name at the run. */
   title: string;
   date: Date | null;
+  /** The run's id. */
+  run: number;
 }) {
   const [said, setSaid] = useState<{ line: string; bad?: boolean } | null>(null);
 
@@ -91,7 +94,7 @@ export function ResultTools({
       <p className={`text-sm empty:hidden ${said?.bad ? "text-[#d14b4b]" : "text-[#2f9461]"}`} role="status">
         {said?.line ?? ""}
       </p>
-      {blog && <BlogPanel key={text} fields={blog} fileTitle={title} date={date} />}
+      {blog && <BlogPanel key={text} fields={blog} fileTitle={title} date={date} run={run} />}
       {format === "youtube" && <YoutubePanel text={text} />}
     </div>
   );
