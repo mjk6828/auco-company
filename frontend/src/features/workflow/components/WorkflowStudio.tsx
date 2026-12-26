@@ -125,7 +125,8 @@ export function WorkflowStudio({
           runs={runs}
           workflows={workflows}
           selected={shown?.kind === "run" ? shown.id : null}
-          onOpen={(id) => go({ kind: "run", id })}
+          // the one already open stays as it is (a pick under way, too)
+          onOpen={(id) => (shown?.kind === "run" && shown.id === id ? undefined : go({ kind: "run", id }))}
           onPickAgain={(id) => go({ kind: "run", id, again: ++agains })}
         />
       </aside>

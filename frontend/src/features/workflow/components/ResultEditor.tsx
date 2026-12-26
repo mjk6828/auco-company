@@ -31,10 +31,11 @@ export function ResultEditor({
   const why = editProblem(words, from);
 
   useEffect(() => {
+    if (resumed) return; // it opened by itself: the owner may have come for something else (🙋)
     box.current?.focus();
     box.current?.setSelectionRange(0, 0); // the browser puts the cursor at the end: start at the title
     if (box.current) box.current.scrollTop = 0;
-  }, []);
+  }, [resumed]);
 
   useEffect(() => {
     if (!changed) return;

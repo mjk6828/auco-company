@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { NodeState, WorkflowRun } from "../types";
-import { againFrom, groupRuns, researchLabel, runName } from "./runGroups";
+import { againFrom, groupRuns as group, isWorking, researchLabel, runName } from "./runGroups";
 
+const groupRuns = (runs: WorkflowRun[], recipes = [5, 6, 7]) => group(runs, new Set(recipes));
 const now = new Date(2026, 11, 26, 18, 0);
 const at = (h: number) => new Date(2026, 11, 26, h, 0).toISOString();
 
@@ -36,6 +37,10 @@ describe("groupRuns", () => {
   it("tells deleted recipes apart by name", () => {
     expect(groupRuns([run(3, { workflow_id: null }), run(2, { workflow_id: null, title: "다른" })])).toHaveLength(2);
   });
+  it("keeps a just deleted recipe's runs together, whether or not they were read again", () => {
+    const g = groupRuns([run(5, { workflow_id: null, again_of: 4 }), run(4)], []);
+    expect(g.map((x) => x.research.map((r) => r.runs.length))).toEqual([[2]]);
+  });
   it("is busy while something works or waits", () => {
     const busy = (status: WorkflowRun["status"]) => groupRuns([run(5, { status }), run(4)])[0].busy;
     expect([busy("running"), busy("waiting"), busy("failed"), busy("done"), busy("cancelled")]).toEqual([true, true, true, false, false]);
@@ -50,6 +55,14 @@ describe("names", () => {
     expect(name(run(4, { status: "waiting", a: "waiting" }))).toBe("글감 고를 차례");
     expect(name(run(4, { status: "waiting", a: "waiting" }), false)).toBe("후보 고를 차례");
     expect(name(run(4, { status: "cancelled", a: "waiting" }))).toBe("글감 고르지 않음");
+  });
+  it("does not say 고르지 않음 when the pick never came", () => {
+    expect(name(run(4, { status: "failed", a: "failed" }))).toBe("조사하다 멈춤");
+    expect(name(run(4, { status: "failed", a: "pending" }))).toBe("조사하다 멈춤");
+    expect(name(run(4, { status: "cancelled", a: "skipped" }))).toBe("조사하다 그만둠");
+    expect(name(run(4, { status: "waiting", a: "pending" }))).toBe("조사 중 확인 기다림");
+    expect(name(run(4, { a: "passed" }))).toBe("오늘 오전 4:00");
+    expect(name(run(4, { status: "running", a: "passed" }))).toBe("오늘 오전 4:00");
   });
   it("is the time for a recipe without a pick", () => expect(name(run(4, { choose: false }))).toBe("오늘 오전 4:00"));
   it("counts only what was picked", () => {
@@ -69,5 +82,18 @@ describe("againFrom", () => {
     expect(from(run(4, { status: "waiting", a: "waiting" }))).toBeNull();
     expect(from(run(4, { choose: false }))).toBeNull();
     expect(from(run(4, { edges: [] }))).toBeNull();
+    expect(from(run(4, { edges: [{ source: "a", target: "b", again: true }] }))).toBeNull();
+  });
+});
+
+describe("isWorking", () => {
+  const working = (more: Parameters<typeof run>[1]) => isWorking(groupRuns([run(5, more), run(4)])[0]);
+  it("lets only a run that waits for a pick be", () => {
+    expect(working({ status: "running" })).toBe(true);
+    expect(working({ status: "waiting", states: { a: "done", b: "waiting" } })).toBe(true); // ✋
+    expect(working({ status: "waiting", states: { a: "done", b: "pick" } })).toBe(true); // 🔀
+    expect(working({ status: "waiting", a: "waiting" })).toBe(false);
+    expect(working({ status: "failed" })).toBe(false);
+    expect(working({})).toBe(false);
   });
 });
