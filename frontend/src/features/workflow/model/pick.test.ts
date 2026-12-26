@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { WorkflowDraft, WorkflowNode } from "../types";
 import { keepGrants } from "./grants";
+import { pickedNames } from "./run";
 
 const node = (id: string, over: Partial<WorkflowNode> = {}): WorkflowNode => ({
   id,
@@ -18,5 +19,12 @@ describe("🙋 끝나면 내가 고르기", () => {
     const before = draft(node("a", { confirm: true, choose: true }), node("b", { confirm: true, choose: true }), node("c"));
     const after = keepGrants(before, draft(node("a", { confirm: true }), node("b"), node("c", { choose: true }), node("d", { choose: true })));
     expect(after.nodes.map((n) => n.choose)).toEqual([true, false, false, false]);
+  });
+});
+
+describe("🙋 고른 것", () => {
+  it("실행 목록에 이름만 보인다", () => {
+    expect(pickedNames({})).toBe("");
+    expect(pickedNames({ picks: { a: { name: "전세대출", own: false }, b: { name: "유가", own: true } } })).toBe("전세대출 · 유가");
   });
 });

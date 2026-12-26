@@ -54,8 +54,8 @@ def test_the_picked_candidate_goes_to_every_step_after_it(api: Api):
     r = run(api, wf)
     [ask] = waiting(api, r["id"])["to_pick"]
     assert ask["node"] == "a" and ask["offers"] == [
-        {"name": "최저임금", "why": "월급이 바뀌어요"},
-        {"name": "전세대출", "why": "나이 기준"},
+        {"name": "최저임금", "why": "월급이 바뀌어요", "picked": False},
+        {"name": "전세대출", "why": "나이 기준", "picked": False},
     ]
     assert hand_off(api, r["id"], 400)["detail"] == PICK_ONE
     assert hand_off(api, r["id"], 400, text="  \n ")["detail"] == PICK_ONE

@@ -34,7 +34,7 @@ TABLES = {
     "usage",
     "alembic_version",
 }
-HEAD = "0022"
+HEAD = "0023"
 
 
 def head(db: Database) -> str:

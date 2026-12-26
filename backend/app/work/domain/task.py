@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import Enum
 from typing import Optional
@@ -137,6 +137,12 @@ class Task:
             node_id=node_id,
             division_issue_id=division_issue_id,
         )
+
+    def taken_over(self, run_id: int) -> Task:
+        """🙋 다른 후보로 또 하기: this finished step's result as a step of another run. No work was done for it."""
+        copy = replace(self, id=None, run_id=run_id, cost_usd=None, _new_logs=[])
+        copy.log(LogKind.SYSTEM, f"실행 #{self.run_id}에서 가져온 결과예요. 이번에 다시 하지는 않았어요.")
+        return copy
 
     @property
     def is_active(self) -> bool:

@@ -17,6 +17,7 @@ import {
   choiceLine,
   choicesAt,
   finalReport,
+  isActive,
   newer,
   nodeTasks,
   ownerPicks,
@@ -43,6 +44,7 @@ export function RunView({
   approvals = [],
   workflows = [],
   onFixRecipe,
+  onStarted,
 }: {
   runId: number;
   /** The run as the list knows it (live): whichever copy is newer wins. */
@@ -56,6 +58,8 @@ export function RunView({
   workflows?: Workflow[];
   /** 💬 이 결과로 레시피 고치기: open the run's recipe and change it with these words, looking at this run. */
   onFixRecipe?: (workflowId: number, runId: number, words: string) => void;
+  /** 🙋 다른 후보로 또 하기 started a new run: show it. */
+  onStarted?: (r: WorkflowRun) => void;
 }) {
   const { detail, error } = useRunDetail(runId);
   const run = newer(listed, detail?.run);
@@ -64,6 +68,7 @@ export function RunView({
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [graph, setGraph] = useState(false);
+  const [again, setAgain] = useState<string | null>(null); // 🙋 the step being picked from again
   const sending = useRef(false);
 
   if (!run) return <div className="card flex flex-1 items-center justify-center text-ink-soft">{error ?? "불러오는 중…"}</div>;
@@ -75,17 +80,18 @@ export function RunView({
   const nameOf = (id: number | null) => employees.find((e) => e.id === id)?.name ?? "떠난 직원";
   const waiting = run.nodes.filter((n) => canHandOff(run, n.id) && !n.choose);
   const toPick = (detail?.to_pick ?? []).filter((p) => canHandOff(run, p.node));
+  const pickAgain = onStarted && !isActive(run) ? (detail?.pick_again ?? []) : [];
   const picks = ownerPicks(run);
   const names = stepNames(run, nameOf);
   const asking = detail ? askingNodes(detail.tasks, approvals) : new Set<string>();
 
-  async function act(work: () => Promise<WorkflowRun>) {
+  async function act(work: () => Promise<WorkflowRun>, done: (r: WorkflowRun) => void = onChanged) {
     if (sending.current) return;
     sending.current = true;
     setBusy(true);
     setNote(null);
     try {
-      onChanged(await work());
+      done(await work());
       setStopping(false);
     } catch (err) {
       setNote((err as Error).message);
@@ -163,12 +169,45 @@ export function RunView({
           {p.own && <span className="text-ink-soft"> (직접 적음)</span>}
         </p>
       ))}
+      {run.again_of != null && (
+        <p className="text-xs text-ink-soft">고르기 전 단계의 결과는 실행 #{run.again_of}에서 가져왔어요. 다시 하지 않았어요.</p>
+      )}
+      {pickAgain.map((p) =>
+        again === p.node ? (
+          <PickCard
+            key={`again-${p.node}-${p.task_id}`}
+            again
+            ask={p}
+            from={names.get(p.node) ?? "단계"}
+            report={detail?.tasks.find((t) => t.id === p.task_id)?.result ?? ""}
+            busy={busy}
+            problem={note}
+            onClose={() => {
+              setAgain(null);
+              setNote(null);
+            }}
+            onPick={(pick) => act(() => workflowApi.pickAgain(run.id, p.node, pick), onStarted)}
+          />
+        ) : (
+          <button
+            key={`again-${p.node}`}
+            type="button"
+            className="btn btn-ghost self-start"
+            onClick={() => {
+              setAgain(p.node);
+              setNote(null);
+            }}
+          >
+            🙋 다른 후보로 또 하기{pickAgain.length > 1 && ` (${names.get(p.node) ?? "단계"})`}
+          </button>
+        ),
+      )}
       {Object.keys(run.inputs).length > 0 && (
         <p className="truncate text-xs text-ink-soft">
           채운 칸: {Object.entries(run.inputs).map(([k, v]) => `${k} = ${shortValue(v)}`).join(" · ")}
         </p>
       )}
-      {note && <p className="text-sm text-[#d14b4b]">{note}</p>}
+      {note && !again && <p className="text-sm text-[#d14b4b]">{note}</p>}
       {asking.size > 0 && (
         <p className="rounded-xl border-2 border-[#ffd36e] bg-[#fffaf0] px-3 py-2 text-sm" role="status">
           🙋 {asking.size}곳에서 직원이 허락을 기다려요. 답할 때까지 그 단계는 멈춰 있어요.{" "}

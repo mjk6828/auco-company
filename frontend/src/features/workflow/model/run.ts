@@ -131,6 +131,13 @@ export function ownerPicks(run: Pick<WorkflowRun, "choosing">): Choosing[] {
   return (run.choosing ?? []).filter((c) => c.by === "owner");
 }
 
+/** 🙋 what the owner picked in this run, for the list of runs (agent output: text only). */
+export function pickedNames(run: Pick<WorkflowRun, "picks">): string {
+  return Object.values(run.picks ?? {})
+    .map((p) => p.name)
+    .join(" · ");
+}
+
 /** ↩ how many times this arrow was taken in the run. */
 export function roundsOf(run: Pick<WorkflowRun, "rounds">, e: Pick<WorkflowEdge, "source" | "target">): number {
   return run.rounds?.[edgeKey(e)] ?? 0;

@@ -30,12 +30,20 @@ export function PickCard({
   report,
   busy,
   onPick,
+  again = false,
+  onClose,
+  problem,
 }: {
   ask: ToPick;
   from: string;
   report: string;
   busy: boolean;
   onPick: (pick: { choice: number; task_id: number } | { text: string }) => void;
+  /** 🙋 다른 후보로 또 하기: the run is over, the pick starts a new one. */
+  again?: boolean;
+  onClose?: () => void;
+  /** Why the last try was refused. */
+  problem?: string | null;
 }) {
   const [chosen, setChosen] = useState<number | "own" | null>(ask.offers.length ? null : "own");
   const [own, setOwn] = useState("");
@@ -49,7 +57,20 @@ export function PickCard({
 
   return (
     <section className="card flex flex-col gap-3 border-2 border-[#ffb7cd] p-4" aria-label="고르기">
-      <h3 className="font-display text-lg">🙋 하나를 골라 주세요</h3>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="font-display text-lg">{again ? "🙋 이번에는 무엇으로 할까요?" : "🙋 하나를 골라 주세요"}</h3>
+        {onClose && (
+          <button type="button" className="btn btn-ghost !py-1" onClick={onClose}>
+            닫기
+          </button>
+        )}
+      </div>
+      {again && (
+        <p className="text-sm text-ink-soft">
+          {from}의 결과는 그대로 쓰고, 그 뒤 단계만 새 실행으로 해요. 지금 보는 실행과 결과물은 그대로 남아요. 다만 작업 폴더에
+          같은 이름으로 저장하는 파일은 새 내용으로 바뀔 수 있어요.
+        </p>
+      )}
       <pre className="max-h-[45vh] overflow-auto whitespace-pre-wrap break-words font-sans rounded-2xl bg-[#fffaf3] p-3 text-sm leading-relaxed">
         {report}
       </pre>
@@ -65,6 +86,7 @@ export function PickCard({
             <input type="radio" className="mt-1" name={name} checked={chosen === i + 1} onChange={() => setChosen(i + 1)} />
             <span className="min-w-0 break-words">
               <span className="font-display">{o.name}</span>
+              {o.picked && <span className="ml-2 rounded-full bg-[#f3efff] px-2 py-0.5 text-[11px]">이미 고름</span>}
               {o.why && <span className="block text-sm text-ink-soft">{o.why}</span>}
             </span>
           </label>
@@ -88,8 +110,9 @@ export function PickCard({
         </label>
       </fieldset>
       <button type="button" className="btn btn-primary self-start" disabled={busy || !ready} onClick={send}>
-        ▶ 이걸로 이어 하기
+        {again ? "▶ 이걸로 또 하기" : "▶ 이걸로 이어 하기"}
       </button>
+      {problem && <p className="text-sm text-[#d14b4b]" role="alert">{problem}</p>}
     </section>
   );
 }

@@ -63,6 +63,7 @@ class WorkflowRunRow(SQLModel, table=True):
     rounds: str = Field(default="{}", sa_column_kwargs={"server_default": "{}"})  # JSON {"a>b": times ↩ taken}
     choices: str = Field(default="[]", sa_column_kwargs={"server_default": "[]"})  # JSON list of 🔀 picks
     picks: str = Field(default="{}", sa_column_kwargs={"server_default": "{}"})  # JSON {step: 🙋 {text, name, own}}
+    again_of: Optional[int] = Field(default=None, index=True)  # 🙋 the run whose research this one goes on from
 
 
 class ScheduleRow(SQLModel, table=True):
@@ -282,6 +283,7 @@ def _run(r: WorkflowRunRow) -> WorkflowRun:
         rounds=_rounds(r.rounds),
         choices=_choices(r.choices),
         picked=_picks(r.picks),
+        again_of=r.again_of,
         version=r.version,
         created_at=r.created_at,
         updated_at=r.updated_at,
@@ -351,6 +353,7 @@ def _write_run(r: WorkflowRunRow, x: WorkflowRun) -> None:
     r.picks = json.dumps(
         {k: {"text": p.text, "name": p.name, "own": p.own} for k, p in x.picked.items()}, ensure_ascii=False
     )
+    r.again_of = x.again_of
     r.created_at, r.updated_at = x.created_at, x.updated_at
 
 
@@ -475,6 +478,11 @@ class SqlRunRepository:
     def list_by_status(self, *status: RunStatus) -> list[WorkflowRun]:
         with self.db.session() as s:
             q = select(WorkflowRunRow).where(col(WorkflowRunRow.status).in_([x.value for x in status]))
+            return _readable(s.exec(q).all(), _run)
+
+    def list_again(self, run_id: int) -> list[WorkflowRun]:
+        with self.db.session() as s:
+            q = select(WorkflowRunRow).where(WorkflowRunRow.again_of == run_id).order_by(col(WorkflowRunRow.id))
             return _readable(s.exec(q).all(), _run)
 
     def forget_workflow(self, workflow_id: int) -> None:

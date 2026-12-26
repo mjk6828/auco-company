@@ -27,6 +27,7 @@ from ..application.workflows import (
     ListWorkflows,
     LookIn,
     NodeIn,
+    PickAgain,
     RateRun,
     RetryRun,
     StartRun,
@@ -78,6 +79,12 @@ class HandOffBody(BaseModel):
     choice: Optional[int] = Field(default=None, ge=1, le=100)
     task_id: Optional[int] = None
     text: str = Field(default="", max_length=1000)
+
+
+def _choice(body: Optional[HandOffBody]) -> Optional[ChoiceIn]:
+    if body is None or (body.choice is None and not body.text.strip()):
+        return None
+    return ChoiceIn(body.choice, body.task_id, body.text)
 
 
 class PublishToBody(BaseModel):
@@ -197,6 +204,7 @@ def build_router(
     list_results: ListResults,
     get_run: GetRun,
     hand_off: HandOffNode,
+    pick_again: PickAgain,
     retry: RetryRun,
     cancel: CancelRun,
     rate: RateRun,
@@ -290,10 +298,12 @@ def build_router(
     @r.post("/runs/{run_id}/nodes/{node_id}/hand-off")
     async def hand_off_(run_id: int, node_id: str, body: Optional[HandOffBody] = None) -> dict[str, Any]:
         """▶ 넘기기: the owner saw the node's result (🙋 and picked from it); the nodes after it may start."""
-        choice = None
-        if body and (body.choice is not None or body.text.strip()):
-            choice = ChoiceIn(body.choice, body.task_id, body.text)
-        return asdict(await hand_off(run_id, node_id, choice))
+        return asdict(await hand_off(run_id, node_id, _choice(body)))
+
+    @r.post("/runs/{run_id}/nodes/{node_id}/pick-again", status_code=201)
+    async def pick_again_(run_id: int, node_id: str, body: HandOffBody) -> dict[str, Any]:
+        """🙋 다른 후보로 또 하기: a new run that goes on from another pick (409 while the recipe is working)."""
+        return asdict(await pick_again(run_id, node_id, _choice(body)))
 
     @r.post("/runs/{run_id}/paths/{node_id}")
     async def pick_(run_id: int, node_id: str, body: PathBody) -> dict[str, Any]:

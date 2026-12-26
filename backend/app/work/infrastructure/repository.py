@@ -88,6 +88,11 @@ class SqlTaskRepository:
                 node_id=task.node_id,
                 division_issue_id=task.division_issue_id,
                 created_at=task.created_at,
+                status=task.status.value,
+                result=task.result,
+                cost_usd=task.cost_usd,
+                started_at=task.started_at,
+                finished_at=task.finished_at,
             )
             s.add(r)
             s.commit()
