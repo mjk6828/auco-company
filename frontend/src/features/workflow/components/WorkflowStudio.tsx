@@ -9,13 +9,13 @@ import { useRuns } from "../hooks/useRuns";
 import { useSchedules } from "../hooks/useSchedules";
 import { useWorkflows } from "../hooks/useWorkflows";
 import { newRecipeOf } from "../model/aiDraft";
-import { lastRunOf, ratingEmoji } from "../model/recipe";
-import { pickedNames, statusLook } from "../model/run";
+import { lastRunOf } from "../model/recipe";
 import { schedulesOf } from "../model/schedule";
 import type { WorkflowDraft } from "../types";
 import { DraftDialog } from "./DraftDialog";
 import { RecipeCard } from "./RecipeCard";
 import { ResultShelf } from "./ResultShelf";
+import { RunList } from "./RunList";
 import { RunView } from "./RunView";
 import { type AskedFirst, WorkflowEditor } from "./WorkflowEditor";
 
@@ -27,12 +27,14 @@ type View =
   | { kind: "workflow"; id: number; schedules?: boolean; fix?: Fix }
   // `start`: a ✨ AI draft to begin from (each new recipe opens a fresh editor: `n`)
   | { kind: "new"; start?: WorkflowDraft; advice?: string; asked?: AskedFirst; n?: number }
-  | { kind: "run"; id: number; fromShelf?: boolean }
+  // `again`: opened to pick another candidate 🙋 (each press opens it afresh)
+  | { kind: "run"; id: number; fromShelf?: boolean; again?: number }
   | { kind: "results" }
   | null;
 
 let drafts = 0;
 let fixes = 0;
+let agains = 0;
 
 /** Where the screen opens: `?w=<id>` a workflow (`&schedule=1` with its ⏰ window), `?run=<id>` a run,
  * `?results=1` the 🎁 shelf. */
@@ -119,30 +121,14 @@ export function WorkflowStudio({
         <h2 className="mt-2 px-1 font-display text-sm text-ink-soft">최근 실행</h2>
         {runsError && <p className="text-sm text-[#d14b4b]">{runsError}</p>}
         {runs.length === 0 && !runsError && <p className="px-1 text-sm text-ink-soft">아직 없어요.</p>}
-        <ul className="flex flex-col gap-1">
-          {runs.map((r) => (
-            <li key={r.id}>
-              <button
-                type="button"
-                className={`w-full rounded-2xl px-3 py-2 text-left text-sm hover:bg-[#fff4ea] ${
-                  shown?.kind === "run" && shown.id === r.id ? "bg-[#ffeee3] font-display" : ""
-                }`}
-                onClick={() => go({ kind: "run", id: r.id })}
-              >
-                <span className="block truncate">{r.title}</span>
-                {pickedNames(r) && <span className="block truncate text-[11px] text-ink-soft">🙋 {pickedNames(r)}</span>}
-                <span className={`mt-0.5 inline-block rounded-full px-2 text-[11px] ${statusLook(r).cls}`}>
-                  {statusLook(r).label}
-                </span>
-                <span className="ml-1 text-[11px] text-ink-soft">
-                  #{r.id}
-                  {r.schedule_id !== null && " ⏰"}
-                  {r.rating && ` ${ratingEmoji(r.rating)}`}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <RunList
+          runs={runs}
+          workflows={workflows}
+          selected={shown?.kind === "run" ? shown.id : null}
+          // the one already open stays as it is (a pick under way, too)
+          onOpen={(id) => (shown?.kind === "run" && shown.id === id ? undefined : go({ kind: "run", id }))}
+          onPickAgain={(id) => go({ kind: "run", id, again: ++agains })}
+        />
       </aside>
 
       <section className="flex min-h-0 min-w-0 flex-col gap-3">
@@ -219,8 +205,9 @@ export function WorkflowStudio({
         )}
         {shown?.kind === "run" && (
           <RunView
-            key={shown.id}
+            key={`${shown.id}-${shown.again ?? 0}`}
             runId={shown.id}
+            pickAgainNow={shown.again !== undefined}
             listed={runs.find((r) => r.id === shown.id) ?? null}
             employees={employees}
             onChanged={changed}
