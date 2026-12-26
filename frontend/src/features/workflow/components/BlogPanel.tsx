@@ -8,6 +8,8 @@ import { CopyRow } from "./CopyRow";
 /** The write page of whoever is signed in to Naver. The app only opens it: the owner pastes and publishes. */
 const NAVER_WRITE = "https://blog.naver.com/GoBlogWrite.naver";
 
+const PLAIN: Look = { tone: 0, form: 0, art: null };
+
 type Step = { kind: "title"; text: string } | BlogPiece;
 
 /** 📝 the post as pieces to paste in order into the blog's write page: the title, then words and 🎨 pictures in turn (Naver
@@ -15,15 +17,22 @@ type Step = { kind: "title"; text: string } | BlogPiece;
  * goes back and forth between two windows. */
 export function BlogPanel({ fields, fileTitle, date, run }: { fields: BlogFields; fileTitle: string; date: Date | null; /** The run's id: its pictures' look. */ run: number }) {
   const [choice, setChoice] = useState<Choice>(() => keptChoice(run));
-  const drawn = useMemo(() => blogPieces(fields).pieces.flatMap((p) => (p.kind === "image" ? [p.card] : [])), [fields]);
-  const cards = drawn.length > 0;
+  const cards = useMemo(() => blogPieces(fields).pieces.some((p) => p.kind === "image"), [fields]);
+  const fonts = useCardFonts(cards ? fields.body : "");
+  /** The cards that become pictures (whether one fits doesn't depend on the look). */
+  const drawn = useMemo(
+    () =>
+      blogPieces(fields, (card) => fonts && layoutCard(card, PLAIN, fonts.measure).problem).pieces.flatMap((p) =>
+        p.kind === "image" ? [p.card] : [],
+      ),
+    [fields, fonts],
+  );
   /** The drawing the agent named for the cover (null: no cover). */
   const word = drawn.find((c) => c.kind === "cover")?.art ?? null;
   const look = useMemo(() => lookOf(run, word ?? "기본", choice), [run, word, choice]);
-  const fonts = useCardFonts(cards ? fields.body : "");
   const { pieces, tags, problems } = useMemo(
-    () => blogPieces(fields, (card) => fonts && layoutCard(card, look, fonts.measure).problem, cards ? TONES[look.tone].deep : undefined),
-    [fields, fonts, look, cards],
+    () => blogPieces(fields, (card) => fonts && layoutCard(card, look, fonts.measure).problem, drawn.length ? TONES[look.tone].deep : undefined),
+    [fields, fonts, look, drawn],
   );
   /** What was copied, as it looked then: a piece that has changed since is to be copied again. */
   const [copies, setCopies] = useState<Record<number, string>>({});
@@ -34,7 +43,7 @@ export function BlogPanel({ fields, fileTitle, date, run }: { fields: BlogFields
   const pictures = steps.some((s) => s.kind === "image");
   const waiting = cards && !fonts;
   const stateOf = (s: Step) =>
-    s.kind === "title" ? s.text : s.kind === "text" ? s.html : s.card.kind === "cover" ? `${look.tone} ${look.form} ${look.art}` : `${look.tone}`;
+    s.kind === "title" ? s.text : s.kind === "text" ? s.html : fonts ? JSON.stringify(layoutCard(s.card, look, fonts.measure)) : "";
   const copied = steps.map((_, i) => i).filter((i) => copies[i] === stateOf(steps[i]));
   const changed = steps.map((_, i) => i).filter((i) => copies[i] !== undefined && !copied.includes(i));
   const nameOf = (s: Step, i: number) =>
