@@ -16,6 +16,7 @@ from ..domain.events import RunChanged, TaskChanged, WorkflowRemoved, WorkflowSa
 from ..domain.found_pages import FoundPages, run_key
 from ..domain.ports import (
     MemberDirectory,
+    ResultEditRepository,
     RunRepository,
     ScheduleRepository,
     TaskQueue,
@@ -27,6 +28,7 @@ from ..domain.result_title import matches, result_title
 from ..domain.task import Task, TaskKind, TaskStatus
 from ..domain.workflow import KEEP, Edge, FieldHint, Node, PublishTarget, Workflow
 from ..domain.workflow_run import PICK_ONE, NodeState, Pick, Rating, RunStatus, WorkflowRun
+from .result_edits import EditedView, edited_view
 from .use_cases import CancelTask, TaskView, task_view
 
 log = logging.getLogger(__name__)
@@ -150,6 +152,7 @@ class RunDetail:
     tasks: list[TaskView]  # every task the run made, oldest first (a retried node has more than one)
     to_pick: list[ToPickView] = field(default_factory=list)  # 🙋 steps waiting for the owner's pick
     pick_again: list[ToPickView] = field(default_factory=list)  # 🙋 다른 후보로 또 하기, once it is over
+    edited: Optional[EditedView] = None  # ✏️ the owner's version of the 결과물
 
 
 def _node_views(nodes: tuple[Node, ...]) -> list[NodeView]:
@@ -811,18 +814,21 @@ class ResultPage:
 
 
 class ListResults:
-    """🎁 결과물 보관함: finished runs with a 결과물, newest first, by the title read from it."""
+    """🎁 결과물 보관함: finished runs with a 결과물, newest first, by the title read from it (✏️ the owner's
+    version when there is one)."""
 
-    def __init__(self, runs: RunRepository, tasks: TaskRepository) -> None:
-        self.runs, self.tasks = runs, tasks
+    def __init__(self, runs: RunRepository, tasks: TaskRepository, edits: ResultEditRepository) -> None:
+        self.runs, self.tasks, self.edits = runs, tasks, edits
 
     def __call__(self, office_id: int, query: str = "", before: Optional[int] = None) -> ResultPage:
         items: list[ResultItem] = []
         while runs := self.runs.list_done(office_id, before, RESULTS_READ):
-            results = self.tasks.results_of_runs([r.id for r in runs if r.id is not None])
+            ids = [r.id for r in runs if r.id is not None]
+            results, edits = self.tasks.results_of_runs(ids), self.edits.of_runs(ids)
             for r in runs:
                 before = r.id or 0
-                result = results.get((before, r.result_node() or ""), "")
+                edit = edits.get(before)
+                result = edit.text if edit else results.get((before, r.result_node() or ""), "")
                 title = result_title(result) or r.title
                 if not result.strip() or not matches(query, title, r.title):
                     continue
@@ -835,8 +841,8 @@ class ListResults:
 
 
 class GetRun:
-    def __init__(self, runs: RunRepository, tasks: TaskRepository) -> None:
-        self.runs, self.tasks = runs, tasks
+    def __init__(self, runs: RunRepository, tasks: TaskRepository, edits: ResultEditRepository) -> None:
+        self.runs, self.tasks, self.edits = runs, tasks, edits
 
     def __call__(self, run_id: int) -> RunDetail:
         run = _load_run(self.runs, run_id)
@@ -850,7 +856,8 @@ class GetRun:
                 if t := _last_done(tasks, i):
                     picked = [r.picked[i].text for r in family if i in r.picked and not r.picked[i].own]
                     again.append(ToPickView(i, t.id or 0, _offers(t, picked)))
-        return RunDetail(run_view(run), [task_view(t) for t in tasks], to_pick, again)
+        edited = edited_view(self.edits.get(run_id))
+        return RunDetail(run_view(run), [task_view(t) for t in tasks], to_pick, again, edited)
 
 
 class ClearOfficeWorkflows:

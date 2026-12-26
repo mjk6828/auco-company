@@ -274,6 +274,14 @@ export interface RunDetail {
   to_pick?: ToPick[];
   /** 🙋 steps to pick from again, once the run is over. */
   pick_again?: ToPick[];
+  /** ✏️ the owner's version of the 결과물 (text only: it is still mostly agent output). */
+  edited?: EditedResult | null;
+}
+
+export interface EditedResult {
+  text: string;
+  /** Send as `base` with the next change. */
+  edited_at: string;
 }
 
 /** ⏰ a workflow's schedule (backend work/application/schedules.py `ScheduleView`). Times: this computer's. */

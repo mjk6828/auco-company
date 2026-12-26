@@ -15,6 +15,7 @@ from ..domain.events import (
     IssueChanged,
     MeetingNoted,
     PublicationAdded,
+    ResultEdited,
     RunChanged,
     ScheduleRemoved,
     ScheduleSaved,
@@ -54,12 +55,13 @@ def publish_work_to_live(bus: EventBus, hub: Hub, approvals: ListApprovals) -> N
     async def workflow_removed(ev: WorkflowRemoved) -> None:
         await hub.publish({"type": "workflow_removed", "office_id": ev.office_id, "workflow_id": ev.workflow_id})
 
-    async def run(ev: RunChanged) -> None:
+    async def run(ev: RunChanged | ResultEdited) -> None:
         await hub.publish({"type": "run", "run": asdict(run_view(ev.run))})
 
     bus.subscribe(WorkflowSaved, workflow)
     bus.subscribe(WorkflowRemoved, workflow_removed)
     bus.subscribe(RunChanged, run)
+    bus.subscribe(ResultEdited, run)  # ✏️ other windows read it again
 
     async def publication(ev: PublicationAdded) -> None:
         await hub.publish({"type": "publication", "publication": asdict(publication_view(ev.publication))})

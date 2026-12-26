@@ -1,6 +1,7 @@
 import { json, req } from "@/shared/api";
 import type {
   AiWorkflowDraft,
+  EditedResult,
   GivenAnswer,
   RecipeQuestions,
   GrantKind,
@@ -72,6 +73,10 @@ export const workflowApi = {
   /** 📋 👍 / ✏️ / 👎 on a finished run's 결과물 (null: take it back). Refused (409) unless the run is done. */
   rate: (runId: number, rating: RunRating | null) =>
     req<WorkflowRun>(`/api/runs/${runId}/rating`, { method: "PUT", body: json({ rating }) }),
+  /** ✏️ the owner's version of a finished run's 결과물 (`text` null: back to the original). `base`: the `edited_at` it
+   * was written over (null: the original). Refused (409) when another window changed it since. */
+  editResult: (runId: number, text: string | null, base: string | null) =>
+    req<{ edited: EditedResult | null }>(`/api/runs/${runId}/edit`, { method: "PUT", body: json({ text, base }) }),
   /** 🔁 실패한 곳부터 다시. */
   retry: (runId: number) => req<WorkflowRun>(`/api/runs/${runId}/retry`, { method: "POST" }),
   /** ■ 그만하기. */

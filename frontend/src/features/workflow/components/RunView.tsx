@@ -26,9 +26,11 @@ import {
   statusLook,
   stepNames,
 } from "../model/run";
-import type { RunDetail, Workflow, WorkflowRun } from "../types";
+import { type UnsavedEdit, keepUnsaved, readUnsaved, shownText } from "../model/resultEdit";
+import type { EditedResult, RunDetail, Workflow, WorkflowRun } from "../types";
 import { PickCard } from "./PickCard";
 import { RunPublishing } from "./Publish";
+import { ResultEditor } from "./ResultEditor";
 import { ResultTools } from "./ResultTools";
 import { copyText } from "./clipboard";
 import { STATE_LOOK, type Selection, WorkflowCanvas } from "./WorkflowCanvas";
@@ -61,7 +63,7 @@ export function RunView({
   /** 🙋 다른 후보로 또 하기 started a new run: show it. */
   onStarted?: (r: WorkflowRun) => void;
 }) {
-  const { detail, error } = useRunDetail(runId);
+  const { detail, error, setEdited } = useRunDetail(runId);
   const run = newer(listed, detail?.run);
   const [selected, setSelected] = useState<Selection>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -226,6 +228,7 @@ export function RunView({
           run={run}
           detail={detail}
           onChanged={onChanged}
+          onEdited={setEdited}
           workflow={workflows.find((w) => w.id === run.workflow_id) ?? null}
           onFix={onFixRecipe}
         />
@@ -402,22 +405,31 @@ function StepList({
 }
 
 /** 🎁 결과물: the 결과물 step's result (agent output: plain text, markdown left as it is), 📋 복사, the 결과물 모양's
- * ways out (📝 블로그용 복사 · 📺 칸별 복사 · ⬇️ 파일), how it was used, 💬 이 결과로 레시피 고치기 (only while the
+ * ways out (✏️ 글 고치기 on a blog post: the owner's version is then what all of these show and copy; 📝 블로그용 복사 · 📺 칸별 복사 · ⬇️ 파일), how it was used, 💬 이 결과로 레시피 고치기 (only while the
  * recipe is still there), and 📤 올리기 when its recipe goes somewhere. */
 function DeliverableCard({
   run,
   detail,
   onChanged,
+  onEdited,
   workflow,
   onFix,
 }: {
   run: WorkflowRun;
   detail: RunDetail;
   onChanged: (r: WorkflowRun) => void;
+  onEdited: (edited: EditedResult | null) => void;
   workflow: Workflow | null;
   onFix?: (workflowId: number, runId: number, words: string) => void;
 }) {
-  const text = deliverableText(run, detail.tasks);
+  const edited = detail.edited ?? null;
+  const text = shownText(deliverableText(run, detail.tasks), edited);
+  const format = formatOf(workflow?.result_format);
+  // ✏️ the edit it was opened over: a change from another window meanwhile is then refused, not overwritten
+  const [editing, setEditing] = useState<UnsavedEdit | null>(() => readUnsaved(run, sessionStorage));
+  const [wasEditing, setWasEditing] = useState(false); // the editor just closed: focus goes back to its button
+  const editButton = useRef<HTMLButtonElement>(null);
+  const [reverting, setReverting] = useState(false);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -450,15 +462,81 @@ function DeliverableCard({
     }
   }
 
+  async function saveEdit(words: string | null, base: string | null) {
+    onEdited((await workflowApi.editResult(run.id, words, base)).edited);
+  }
+
+  function closeEditor() {
+    keepUnsaved(run, null, sessionStorage);
+    setEditing(null);
+    setWasEditing(true);
+  }
+
+  async function revert() {
+    if (busy || !edited) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await saveEdit(null, edited.edited_at);
+      editButton.current?.focus();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setReverting(false);
+      setBusy(false);
+    }
+  }
+
   return (
     <section className="rounded-2xl border-2 border-[#ffd59a] bg-white p-4 shadow-[0_3px_0_#f5d48a]" aria-label="결과물">
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <h3 className="flex-1 font-display text-lg">🎁 결과물</h3>
-        <button type="button" className="btn btn-ghost !py-1 text-sm" disabled={!text} onClick={copy}>
-          {copied ? "✓ 복사했어요" : "📋 복사"}
-        </button>
+        <h3 className="font-display text-lg">🎁 결과물</h3>
+        {edited && <span className="rounded-full bg-[#e9f8ef] px-2.5 py-0.5 text-xs">✏️ 고친 글</span>}
+        <span className="ml-auto" />
+        {!editing && edited && (
+          <button type="button" className="btn btn-ghost !py-1 text-sm" disabled={busy} aria-expanded={reverting} onClick={() => setReverting((v) => !v)}>
+            ↩ 원래 글로 되돌리기
+          </button>
+        )}
+        {!editing && text && format === "blog" && (
+          <button ref={editButton} type="button" className="btn btn-ghost !py-1 text-sm" autoFocus={wasEditing} onClick={() => {
+              if (busy) return;
+              setReverting(false);
+              setError(null);
+              setEditing({ words: text, from: text, base: edited?.edited_at ?? null });
+            }}>
+            ✏️ 글 고치기
+          </button>
+        )}
+        {!editing && (
+          <button type="button" className="btn btn-ghost !py-1 text-sm" disabled={!text} onClick={copy}>
+            {copied ? "✓ 복사했어요" : "📋 복사"}
+          </button>
+        )}
       </div>
-      {text ? (
+      {reverting && edited && !editing && (
+        <p className="mb-2 flex flex-wrap items-center gap-2 rounded-xl bg-cream px-3 py-2 text-sm" role="alert">
+          고친 글을 지우고 직원이 쓴 글로 돌아가요. 고친 글은 다시 볼 수 없어요.
+          <button type="button" className="btn btn-danger !py-1 text-sm" disabled={busy} onClick={revert}>
+            되돌리기
+          </button>
+          <button type="button" className="btn btn-ghost !py-1 text-sm" autoFocus disabled={busy} onClick={() => setReverting(false)}>
+            아니요
+          </button>
+        </p>
+      )}
+      {text && editing ? (
+        <ResultEditor
+          text={editing.words}
+          from={editing.from}
+          onWords={(words) => keepUnsaved(run, words === editing.from ? null : { ...editing, words }, sessionStorage)}
+          onSave={async (words) => {
+            await saveEdit(words, editing.base);
+            closeEditor();
+          }}
+          onClose={closeEditor}
+        />
+      ) : text ? (
         <pre className="max-h-[50vh] overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-[#fffaf3] p-3 font-sans text-sm leading-relaxed">
           {text}
         </pre>
@@ -469,10 +547,10 @@ function DeliverableCard({
             : "결과물 단계의 글이 비어 있어요. 단계를 눌러 각자의 결과를 볼 수 있어요."}
         </p>
       )}
-      {text && (
+      {text && !editing && (
         <ResultTools
           text={text}
-          format={formatOf(workflow?.result_format)}
+          format={format}
           title={run.title}
           date={new Date(run.created_at)}
         />
@@ -517,6 +595,9 @@ function DeliverableCard({
           </div>
         ))}
       {error && <p className="mt-2 text-sm text-[#d14b4b]">{error}</p>}
+      {edited && workflow?.publish_to && workflow.publish_stage !== "ready" && (
+        <p className="mt-2 text-xs text-ink-soft">📤 올리기에는 고친 글이 아니라 직원이 쓴 원래 글이 들어가요. 미리 보기에서 확인해 주세요.</p>
+      )}
       <RunPublishing run={run} workflow={workflow} />
     </section>
   );

@@ -106,6 +106,14 @@ class RunChanged(DomainEvent):
 
 
 @dataclass(frozen=True, kw_only=True)
+class ResultEdited(DomainEvent):
+    """✏️ the owner changed a finished run's 결과물 (or went back to the original). Only for live views: the run
+    itself did not change, so nothing that follows runs (📤 🤖, 🔀) reacts."""
+
+    run: WorkflowRun
+
+
+@dataclass(frozen=True, kw_only=True)
 class DivisionIssueChanged(DomainEvent):
     """🏢 a division issue moved (or one of its team issues did): the board reads it again."""
 
