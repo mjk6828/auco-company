@@ -6,6 +6,7 @@ from typing import Any, Optional
 
 import pytest
 
+from app.work.domain.events import ResultEdited, RunChanged
 from app.work.domain.result_edit import MAX_EDIT
 
 from ..conftest import Api
@@ -56,6 +57,32 @@ def test_the_same_text_as_the_original_is_no_edit(api: Api, made: tuple[dict, in
     _, r = made
     first = edit(api, r, "하나")["edited"]
     assert edit(api, r, POST, first["edited_at"]) == {"edited": None}
+
+
+def test_asking_again_after_a_lost_answer_is_no_conflict(api: Api, made: tuple[dict, int]):
+    _, r = made
+    first = edit(api, r, "하나")
+    assert edit(api, r, "하나", None) == first  # the first answer never arrived
+    base = first["edited"]["edited_at"]
+    assert edit(api, r, None, base) == edit(api, r, None, base) == {"edited": None}
+
+
+def test_other_windows_hear_of_it_but_automatic_publishing_does_not(api: Api, made: tuple[dict, int]):
+    office, r = made
+    heard: list[str] = []
+    bus = api.c.app.state.auto_publish.bus  # type: ignore[attr-defined]
+
+    async def saw(ev: object) -> None:
+        heard.append(type(ev).__name__)
+
+    for kind in (RunChanged, ResultEdited):
+        bus.subscribe(kind, saw)
+    with api.c.websocket_connect("/ws") as ws:
+        edit(api, r, "하나")
+        while (m := ws.receive_json()).get("type") != "run":
+            pass
+        assert m["run"]["id"] == r and "하나" not in str(m)
+    assert heard == ["ResultEdited"]
 
 
 def test_what_cannot_be_saved(api: Api, made: tuple[dict, int]):

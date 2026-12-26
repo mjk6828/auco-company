@@ -26,7 +26,7 @@ import {
   statusLook,
   stepNames,
 } from "../model/run";
-import { shownText } from "../model/resultEdit";
+import { type UnsavedEdit, keepUnsaved, readUnsaved, shownText } from "../model/resultEdit";
 import type { EditedResult, RunDetail, Workflow, WorkflowRun } from "../types";
 import { PickCard } from "./PickCard";
 import { RunPublishing } from "./Publish";
@@ -426,7 +426,9 @@ function DeliverableCard({
   const text = shownText(deliverableText(run, detail.tasks), edited);
   const format = formatOf(workflow?.result_format);
   // ✏️ the edit it was opened over: a change from another window meanwhile is then refused, not overwritten
-  const [editing, setEditing] = useState<{ base: string | null } | null>(null);
+  const [editing, setEditing] = useState<UnsavedEdit | null>(() => readUnsaved(run, sessionStorage));
+  const [wasEditing, setWasEditing] = useState(false); // the editor just closed: focus goes back to its button
+  const editButton = useRef<HTMLButtonElement>(null);
   const [reverting, setReverting] = useState(false);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -462,7 +464,12 @@ function DeliverableCard({
 
   async function saveEdit(words: string | null, base: string | null) {
     onEdited((await workflowApi.editResult(run.id, words, base)).edited);
+  }
+
+  function closeEditor() {
+    keepUnsaved(run, null, sessionStorage);
     setEditing(null);
+    setWasEditing(true);
   }
 
   async function revert() {
@@ -471,6 +478,7 @@ function DeliverableCard({
     setError(null);
     try {
       await saveEdit(null, edited.edited_at);
+      editButton.current?.focus();
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -491,10 +499,11 @@ function DeliverableCard({
           </button>
         )}
         {!editing && text && format === "blog" && (
-          <button type="button" className="btn btn-ghost !py-1 text-sm" disabled={busy} onClick={() => {
+          <button ref={editButton} type="button" className="btn btn-ghost !py-1 text-sm" autoFocus={wasEditing} onClick={() => {
+              if (busy) return;
               setReverting(false);
               setError(null);
-              setEditing({ base: edited?.edited_at ?? null });
+              setEditing({ words: text, from: text, base: edited?.edited_at ?? null });
             }}>
             ✏️ 글 고치기
           </button>
@@ -506,18 +515,27 @@ function DeliverableCard({
         )}
       </div>
       {reverting && edited && !editing && (
-        <p className="mb-2 flex flex-wrap items-center gap-2 rounded-xl bg-cream px-3 py-2 text-sm">
+        <p className="mb-2 flex flex-wrap items-center gap-2 rounded-xl bg-cream px-3 py-2 text-sm" role="alert">
           고친 글을 지우고 직원이 쓴 글로 돌아가요. 고친 글은 다시 볼 수 없어요.
           <button type="button" className="btn btn-danger !py-1 text-sm" disabled={busy} onClick={revert}>
             되돌리기
           </button>
-          <button type="button" className="btn btn-ghost !py-1 text-sm" disabled={busy} onClick={() => setReverting(false)}>
+          <button type="button" className="btn btn-ghost !py-1 text-sm" autoFocus disabled={busy} onClick={() => setReverting(false)}>
             아니요
           </button>
         </p>
       )}
       {text && editing ? (
-        <ResultEditor text={text} onSave={(words) => saveEdit(words, editing.base)} onClose={() => setEditing(null)} />
+        <ResultEditor
+          text={editing.words}
+          from={editing.from}
+          onWords={(words) => keepUnsaved(run, words === editing.from ? null : { ...editing, words }, sessionStorage)}
+          onSave={async (words) => {
+            await saveEdit(words, editing.base);
+            closeEditor();
+          }}
+          onClose={closeEditor}
+        />
       ) : text ? (
         <pre className="max-h-[50vh] overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-[#fffaf3] p-3 font-sans text-sm leading-relaxed">
           {text}
@@ -577,6 +595,9 @@ function DeliverableCard({
           </div>
         ))}
       {error && <p className="mt-2 text-sm text-[#d14b4b]">{error}</p>}
+      {edited && workflow?.publish_to && workflow.publish_stage !== "ready" && (
+        <p className="mt-2 text-xs text-ink-soft">📤 올리기에는 고친 글이 아니라 직원이 쓴 원래 글이 들어가요. 미리 보기에서 확인해 주세요.</p>
+      )}
       <RunPublishing run={run} workflow={workflow} />
     </section>
   );

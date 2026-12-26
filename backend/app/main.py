@@ -544,7 +544,7 @@ def create_app(
     app.include_router(schedules_router(create_schedule, update_schedule, delete_schedule, list_schedules))
     app.include_router(usage_router(summarize_usage, run_usage, recipe_usage, set_usage_alert))
     app.include_router(publish_router(preview_publish, publish_run, list_publications, turn_auto))
-    app.include_router(result_edits_router(EditResult(run_repo, task_repo, edit_repo)))
+    app.include_router(result_edits_router(EditResult(run_repo, task_repo, edit_repo, bus)))
     app.include_router(live_router(hub))
     app.router.add_route(MCP_PATH, mcp_app, methods=["GET", "POST", "DELETE"], include_in_schema=False)
     app.state.request_approval = request_approval  # tests ask approvals directly through this

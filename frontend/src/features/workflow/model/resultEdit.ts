@@ -17,3 +17,38 @@ export function editProblem(text: string, shown: string): string | null {
 export function shownText(original: string | null, edited: RunDetail["edited"]): string | null {
   return original === null ? null : (edited?.text ?? original).replace(/\r\n?/g, "\n");
 }
+
+/** ✏️ words not saved yet. They stay in this tab (sessionStorage) while the owner looks around the app: every way out
+ * (the list, the office, 뒤로) keeps them, and the card opens the editor with them again. */
+export interface UnsavedEdit {
+  words: string;
+  /** The text it was opened with. */
+  from: string;
+  /** The `edited_at` it was opened over (null: the original). */
+  base: string | null;
+}
+
+type Shelf = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+/** With the start time: a closed office's run numbers are used again. */
+const keyOf = (run: { id: number; created_at: string }) => `auco:edit:${run.id}:${run.created_at}`;
+
+export function readUnsaved(run: { id: number; created_at: string }, shelf: Shelf): UnsavedEdit | null {
+  try {
+    const v = JSON.parse(shelf.getItem(keyOf(run)) ?? "null");
+    const ok = v && typeof v.words === "string" && typeof v.from === "string" && (v.base === null || typeof v.base === "string");
+    return ok ? { words: v.words, from: v.from, base: v.base } : null;
+  } catch {
+    return null; // storage is off, or something else wrote there
+  }
+}
+
+/** null: nothing to keep any more (saved, thrown away or back to how it was). */
+export function keepUnsaved(run: { id: number; created_at: string }, edit: UnsavedEdit | null, shelf: Shelf): void {
+  try {
+    if (edit) shelf.setItem(keyOf(run), JSON.stringify(edit));
+    else shelf.removeItem(keyOf(run));
+  } catch {
+    // storage is off or full: the words are still in the editor, and closing the window still asks
+  }
+}
