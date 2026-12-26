@@ -352,6 +352,7 @@ class AgentRequest:
     persist_session: bool = True  # False: --no-session-persistence (nothing of this run is kept)
     talk_only: bool = False  # a meeting turn: no tools, no MCP servers, no session saved
     json_schema: Optional[str] = None  # ask for a structured answer (the outcome's result is then that JSON)
+    note_searches: bool = False  # 🌐 a recipe step: also report the addresses its helpers' searches found
 
 
 @dataclass(frozen=True)

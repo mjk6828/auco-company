@@ -9,10 +9,13 @@ import logging
 import os
 import re
 import secrets
+import shlex
 import shutil
+import sys
 import tempfile
 import time
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any, Optional
 
 from ..domain.briefing import SKILL_PLUGIN
@@ -20,6 +23,7 @@ from ..domain.found_pages import search_pages
 from ..domain.ports import AgentEnd, AgentInfo, AgentOutcome, AgentOutput, AgentRequest, SkillMount
 from ..domain.task import LogKind
 from ..domain.usage import PartialUsage, from_result, money, read_limits
+from . import search_hook
 
 log = logging.getLogger(__name__)
 
@@ -93,14 +97,41 @@ def _outputs(msg: dict[str, Any], skills: frozenset[str] = frozenset()) -> list[
     return out
 
 
+def search_hook_settings() -> str:
+    """`--settings` for a run whose helpers' searches we want to know: our own hook after each WebSearch. A fixed
+    command made of our own paths; nothing from the owner or an agent is in it."""
+    command = shlex.join([sys.executable, "-I", str(Path(search_hook.__file__).resolve())])
+    hook = {"type": "command", "command": command, "timeout": 10}
+    return json.dumps({"hooks": {"PostToolUse": [{"matcher": "WebSearch", "hooks": [hook]}]}})
+
+
+def _hook_pages(msg: dict[str, Any]) -> tuple[str, ...]:
+    """What our hook said (see `search_hook.py`), checked again like any search result."""
+    if msg.get("subtype") != "hook_response" or msg.get("hook_name") != "PostToolUse:WebSearch":
+        return ()
+    said = msg.get("stdout")
+    if not isinstance(said, str) or not said.startswith(search_hook.MARK):
+        return ()
+    try:
+        urls = json.loads(said[len(search_hook.MARK) :])
+    except (ValueError, RecursionError):
+        return ()
+    if not isinstance(urls, list):
+        return ()
+    return search_pages({"results": [{"content": [{"url": u} for u in urls]}]})
+
+
 class SearchReader:
     """🌐 The addresses this run's own WebSearch calls found. Only the CLI's structured result of a call named
-    WebSearch counts, never words: a page read by WebFetch, or a query the agent wrote, may say "Links: […]"."""
+    WebSearch counts, never words: a page read by WebFetch, or a query the agent wrote, may say "Links: […]".
+    A helper's (Agent tool) call has no structured result here; our hook reports it (`_hook_pages`)."""
 
     def __init__(self) -> None:
         self._calls: set[str] = set()
 
     def read(self, msg: dict[str, Any]) -> tuple[str, ...]:
+        if msg.get("type") == "system":
+            return _hook_pages(msg)
         blocks = _blocks(msg)
         if msg.get("type") == "assistant":
             for b in blocks:
@@ -247,6 +278,8 @@ class ClaudeCliRunner:
             args += ["--disallowedTools", *request.disallowed_tools]
         if request.json_schema:
             args += ["--json-schema", request.json_schema]
+        if request.note_searches and not request.talk_only:
+            args += ["--include-hook-events", "--settings", search_hook_settings()]
         env = {k: v for k, v in os.environ.items() if k not in _STRIP_ENV}
         config_path: Optional[str] = None
         if request.approval_token and self.mcp_url and not request.talk_only:

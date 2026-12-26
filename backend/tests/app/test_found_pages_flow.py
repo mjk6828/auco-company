@@ -244,3 +244,12 @@ def test_an_address_too_long_to_keep_is_still_marked_unseen(api: Api):
     office, _, task = recipe(api, grants=["@web-found", "@web-gov"])
     read(api, task["id"], "https://www.fsc.go.kr/?d=" + "x" * 5000)
     assert wait_pending(api, office["id"])[0]["step"]["unseen"] is True
+
+
+def test_only_a_recipe_steps_helpers_are_listened_to(api: Api):
+    office, _, task = recipe(api, grants=["@web-found"])
+    step = next(r for r in api.runner.requests if r.task_id == task["id"])
+    assert step.note_searches is True
+    plain = api.order(api.hire(office["id"], "다른 직원")["id"], "그냥 업무")
+    api.wait_running(plain["id"])
+    assert next(r for r in api.runner.requests if r.task_id == plain["id"]).note_searches is False

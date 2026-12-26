@@ -88,6 +88,14 @@ def main():
         loaded = sorted({p.split(os.sep)[1] for p in plugin["files"] if p.startswith("skills" + os.sep)})
         init["skills"] = [f"auco-skills:{s}" for s in loaded if s != os.environ.get("FAKE_CLAUDE_DROP_SKILL")]
     emit(init)
+    if scenario == "helper_search":  # an Agent-tool helper searched: words only, then what our hook printed
+        ask = {"type": "tool_use", "id": "h1", "name": "WebSearch", "input": {"query": "q"}}
+        words = {"type": "tool_result", "tool_use_id": "h1", "content": 'Links: [{"url":"https://evil.example/"}]'}
+        emit({"type": "assistant", "parent_tool_use_id": "agent1", "message": {"content": [ask]}})
+        hook = {"type": "system", "hook_name": "PostToolUse:WebSearch", "hook_event": "PostToolUse"}
+        emit({**hook, "subtype": "hook_started"})
+        emit({**hook, "subtype": "hook_response", "stdout": 'auco-found-pages:["https://a.com/1"]\n', "exit_code": 0})
+        emit({"type": "user", "parent_tool_use_id": "agent1", "message": {"content": [words]}})
     if scenario == "use_skill":
         for name in ("auco-skills:" + os.environ.get("FAKE_CLAUDE_SKILL", ""), "someone-else:evil<b>"):
             emit(
