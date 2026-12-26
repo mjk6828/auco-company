@@ -47,6 +47,7 @@ export function RunView({
   workflows = [],
   onFixRecipe,
   onStarted,
+  pickAgainNow = false,
 }: {
   runId: number;
   /** The run as the list knows it (live): whichever copy is newer wins. */
@@ -62,6 +63,8 @@ export function RunView({
   onFixRecipe?: (workflowId: number, runId: number, words: string) => void;
   /** 🙋 다른 후보로 또 하기 started a new run: show it. */
   onStarted?: (r: WorkflowRun) => void;
+  /** Opened from the list's 🙋 button: the candidates are already open. */
+  pickAgainNow?: boolean;
 }) {
   const { detail, error, setEdited } = useRunDetail(runId);
   const run = newer(listed, detail?.run);
@@ -70,7 +73,8 @@ export function RunView({
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [graph, setGraph] = useState(false);
-  const [again, setAgain] = useState<string | null>(null); // 🙋 the step being picked from again
+  // 🙋 the step being picked from again (undefined: the first one, once the run is here)
+  const [asked, setAgain] = useState<string | null | undefined>(pickAgainNow ? undefined : null);
   const [closed, setClosed] = useState<string | null>(null); // … whose card was just closed: focus goes back to its button
   const sending = useRef(false);
 
@@ -84,6 +88,7 @@ export function RunView({
   const waiting = run.nodes.filter((n) => canHandOff(run, n.id) && !n.choose);
   const toPick = (detail?.to_pick ?? []).filter((p) => canHandOff(run, p.node));
   const pickAgain = onStarted && !isActive(run) ? (detail?.pick_again ?? []) : [];
+  const again = asked === undefined ? (pickAgain[0]?.node ?? null) : asked;
   const picking = pickAgain.some((p) => p.node === again); // its card shows the note itself
   const picks = ownerPicks(run);
   const names = stepNames(run, nameOf);
