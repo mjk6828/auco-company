@@ -402,6 +402,7 @@ class RunTask:
                 disallowed_tools=REPORT_DENIED if task.kind is TaskKind.REPORT else (),
                 persist_session=task.kind.keeps_session,
                 skills=kit.mounts,
+                note_searches=task.kind is TaskKind.WORKFLOW,
             )
         outcome = await self.runner.run(request, on_output, on_session)
         if self.record_usage is not None:  # 💰 every attempt, however it ended
