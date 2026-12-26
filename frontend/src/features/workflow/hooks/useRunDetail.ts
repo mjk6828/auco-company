@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { WorkLiveMessage } from "@/features/work";
 import { useLive, useLiveStatus } from "@/shared/live";
 import { workflowApi } from "../api";
-import type { RunDetail, WorkflowLiveMessage } from "../types";
+import type { EditedResult, RunDetail, WorkflowLiveMessage } from "../types";
 
 /**
  * One run with its node tasks. Keyed by run id (the caller re-mounts for another run).
@@ -45,5 +45,14 @@ export function useRunDetail(runId: number) {
     if ((m.type === "run" && m.run.id === runId) || (m.type === "task" && m.task.run_id === runId)) soon();
   });
 
-  return { detail, error, reload: load };
+  /** ✏️ what was just saved, shown right away (another fetch then brings the rest). */
+  const setEdited = useCallback(
+    (edited: EditedResult | null) => {
+      setDetail((d) => d && { ...d, edited });
+      load(); // also drops an older fetch still under way
+    },
+    [load],
+  );
+
+  return { detail, error, setEdited };
 }

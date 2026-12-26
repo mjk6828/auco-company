@@ -60,6 +60,7 @@ from .work.application import usage as usage_cases
 from .work.application import use_cases as work
 from .work.application import workflows as workflow_cases
 from .work.application.ask_once import AskOnce
+from .work.application.result_edits import EditResult
 from .work.application.step_grants import CheckReadiness
 from .work.application.usage import RecordUsage
 from .work.application.workflow_draft import DRAFT_TIMEOUT_S as WORKFLOW_DRAFT_TIMEOUT_S
@@ -87,6 +88,7 @@ from .work.infrastructure.live import publish_work_to_live
 from .work.infrastructure.publications import SqlPublicationRepository
 from .work.infrastructure.queue import AsyncioTaskQueue
 from .work.infrastructure.repository import SqlTaskRepository
+from .work.infrastructure.result_edits import SqlResultEditRepository
 from .work.infrastructure.scheduler import Ticker
 from .work.infrastructure.skill_shelf import SkillShelfAdapter
 from .work.infrastructure.tokens import InMemoryRunTokens
@@ -99,6 +101,7 @@ from .work.interface.issues import build_router as issues_router
 from .work.interface.mcp import PATH as MCP_PATH
 from .work.interface.mcp import build_mcp
 from .work.interface.publish import build_router as publish_router
+from .work.interface.result_edits import build_router as result_edits_router
 from .work.interface.router import build_router as work_router
 from .work.interface.schedules import build_router as schedules_router
 from .work.interface.usage import build_router as usage_router
@@ -319,7 +322,8 @@ def create_app(
             record_usage=record_usage,
         ),
     )
-    list_runs, get_run = workflow_cases.ListRuns(run_repo), workflow_cases.GetRun(run_repo, task_repo)
+    edit_repo = SqlResultEditRepository(db)  # ✏️
+    list_runs, get_run = workflow_cases.ListRuns(run_repo), workflow_cases.GetRun(run_repo, task_repo, edit_repo)
     check_readiness = CheckReadiness(workflow_repo, run_repo, approval_repo, members, look_at)  # 🧪 무인 준비
     # ---------- 💰 사용량 ----------
     usage_alert = FileUsageAlert(settings.data_dir)
@@ -366,6 +370,7 @@ def create_app(
         clear_office_workflows(ev.office_id)  # (nor workflow runs)
         publication_repo.delete_by_office(ev.office_id)
         usage_log.delete_by_office(ev.office_id)  # 💰
+        edit_repo.delete_by_office(ev.office_id)  # ✏️
         await dismiss_office_staff(ev.office_id)
         await advance_division.offices_changed()  # 🏢 a team issue of a running division issue may be gone
 
@@ -525,7 +530,7 @@ def create_app(
             get_workflow,
             start_run,
             list_runs,
-            workflow_cases.ListResults(run_repo, task_repo),
+            workflow_cases.ListResults(run_repo, task_repo, edit_repo),
             get_run,
             hand_off_node,
             pick_again,
@@ -539,6 +544,7 @@ def create_app(
     app.include_router(schedules_router(create_schedule, update_schedule, delete_schedule, list_schedules))
     app.include_router(usage_router(summarize_usage, run_usage, recipe_usage, set_usage_alert))
     app.include_router(publish_router(preview_publish, publish_run, list_publications, turn_auto))
+    app.include_router(result_edits_router(EditResult(run_repo, task_repo, edit_repo)))
     app.include_router(live_router(hub))
     app.router.add_route(MCP_PATH, mcp_app, methods=["GET", "POST", "DELETE"], include_in_schema=False)
     app.state.request_approval = request_approval  # tests ask approvals directly through this

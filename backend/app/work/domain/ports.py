@@ -11,6 +11,7 @@ from .division_issue import DivisionIssue, DivisionNote, DivisionStatus
 from .github import TrackerIssue
 from .issue import Issue, IssueStatus, MeetingNote
 from .publication import Publication
+from .result_edit import ResultEdit
 from .schedule import Schedule
 from .task import LogEntry, LogKind, Task, TaskStatus
 from .usage import SubscriptionLimits, UsageNumbers, UsageRecord, UsageTag
@@ -442,6 +443,16 @@ class PublicationRepository(Protocol):
         """Newest first."""
         ...
 
+    def delete_by_office(self, office_id: int) -> None: ...
+
+
+class ResultEditRepository(Protocol):
+    """✏️ the owner's version of a finished run's 결과물, at most one per run."""
+
+    def get(self, run_id: int) -> Optional[ResultEdit]: ...
+    def of_runs(self, run_ids: list[int]) -> dict[int, ResultEdit]: ...
+    def save(self, edit: ResultEdit) -> None: ...
+    def delete(self, run_id: int) -> None: ...
     def delete_by_office(self, office_id: int) -> None: ...
 
 

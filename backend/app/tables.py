@@ -10,5 +10,6 @@ def import_all_tables() -> None:
     from .work.infrastructure import issues as _issues  # noqa: F401
     from .work.infrastructure import publications as _publications  # noqa: F401
     from .work.infrastructure import repository as _work  # noqa: F401
+    from .work.infrastructure import result_edits as _result_edits  # noqa: F401
     from .work.infrastructure import usage as _usage  # noqa: F401
     from .work.infrastructure import workflows as _workflows  # noqa: F401
