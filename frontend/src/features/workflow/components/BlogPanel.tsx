@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ART_NAMES, CARD_WIDTH, FORMS, TONES, cardWords, layoutCard, lookOf, readLook, type Card, type Layout, type Look } from "../model/blogCard";
+import { ART_NAMES, CARD_WIDTH, FORMS, NO_CHOICE, TONES, cardWords, layoutCard, lookOf, readChoice, tonesFor, type Card, type Choice, type Layout, type Look } from "../model/blogCard";
 import { blogPieces, charCount, fileName, type BlogFields, type BlogPiece } from "../model/exportResult";
 import { cardPng, drawCard, loadCardFonts, type CardFonts } from "./blogCardImage";
 import { FAILED, copyImage, copyRich, copyText, download } from "./clipboard";
@@ -14,22 +14,29 @@ type Step = { kind: "title"; text: string } | BlogPiece;
  * takes them only apart), each with 복사, and one button that copies the next. A piece stays marked as copied: the owner
  * goes back and forth between two windows. */
 export function BlogPanel({ fields, fileTitle, date, run }: { fields: BlogFields; fileTitle: string; date: Date | null; /** The run's id: its pictures' look. */ run: number }) {
-  const [look, setLook] = useState<Look>(() => keptLook(run) ?? lookOf(run));
-  const cards = useMemo(() => blogPieces(fields).pieces.some((p) => p.kind === "image"), [fields]);
+  const [choice, setChoice] = useState<Choice>(() => keptChoice(run));
+  const drawn = useMemo(() => blogPieces(fields).pieces.flatMap((p) => (p.kind === "image" ? [p.card] : [])), [fields]);
+  const cards = drawn.length > 0;
+  /** The drawing the agent named for the cover (null: no cover). */
+  const word = drawn.find((c) => c.kind === "cover")?.art ?? null;
+  const look = useMemo(() => lookOf(run, word ?? "기본", choice), [run, word, choice]);
   const fonts = useCardFonts(cards ? fields.body : "");
   const { pieces, tags, problems } = useMemo(
-    () => blogPieces(fields, (card) => fonts && layoutCard(card, look, fonts.measure).problem),
-    [fields, fonts, look],
+    () => blogPieces(fields, (card) => fonts && layoutCard(card, look, fonts.measure).problem, cards ? TONES[look.tone].deep : undefined),
+    [fields, fonts, look, cards],
   );
-  const [copied, setCopied] = useState<number[]>([]);
+  /** What was copied, as it looked then: a piece that has changed since is to be copied again. */
+  const [copies, setCopies] = useState<Record<number, string>>({});
   const [last, setLast] = useState(-1);
   const [note, setNote] = useState<{ line: string; bad: boolean } | null>(null);
 
   const steps: Step[] = [...(fields.title ? [{ kind: "title" as const, text: fields.title }] : []), ...pieces];
   const pictures = steps.some((s) => s.kind === "image");
   const waiting = cards && !fonts;
-  const first = steps.find((s) => s.kind === "image" && s.card.kind === "cover");
-  const coverArt = first?.kind === "image" && first.card.kind === "cover" ? first.card.art : null;
+  const stateOf = (s: Step) =>
+    s.kind === "title" ? s.text : s.kind === "text" ? s.html : s.card.kind === "cover" ? `${look.tone} ${look.form} ${look.art}` : `${look.tone}`;
+  const copied = steps.map((_, i) => i).filter((i) => copies[i] === stateOf(steps[i]));
+  const changed = steps.map((_, i) => i).filter((i) => copies[i] !== undefined && !copied.includes(i));
   const nameOf = (s: Step, i: number) =>
     `${i + 1}. ${s.kind === "title" ? "제목" : s.kind === "image" ? `그림 ${s.n}` : pictures ? "글" : `본문${tags && "·태그"}`}`;
   const left = steps.map((_, i) => i).filter((i) => !copied.includes(i));
@@ -37,6 +44,7 @@ export function BlogPanel({ fields, fileTitle, date, run }: { fields: BlogFields
 
   function copy(i: number) {
     const s = steps[i];
+    const state = stateOf(s);
     const work: Promise<boolean | void> =
       s.kind === "title"
         ? copyText(s.text)
@@ -48,22 +56,24 @@ export function BlogPanel({ fields, fileTitle, date, run }: { fields: BlogFields
     work.then(
       (rich) => {
         setNote(rich === false ? { line: "이 브라우저에서는 꾸밈 없이 글자만 복사돼요.", bad: false } : null);
-        setCopied((c) => (c.includes(i) ? c : [...c, i]));
+        setCopies((c) => ({ ...c, [i]: state }));
         setLast(i);
       },
       () => setNote({ line: s.kind === "image" ? "그림을 복사하지 못했어요. ⬇️로 저장해서 네이버의 사진 버튼으로 넣어 주세요." : FAILED, bad: true }),
     );
   }
 
-  /** The pictures copied before are the old ones, so they are to be copied again. */
-  function change(to: Partial<Look>) {
-    const changed = { ...look, ...to };
-    setLook(changed);
-    keepLook(run, changed);
-    setCopied((c) => c.filter((i) => steps[i]?.kind !== "image"));
+  function change(to: Partial<Choice>) {
+    const next = { ...choice, ...to };
+    setChoice(next);
+    keepChoice(run, next);
     setLast(-1);
-    const again = copied.some((i) => steps[i]?.kind === "image");
-    setNote(again ? { line: "그림 모양이 바뀌었어요. 네이버에 이미 넣은 그림은 지우고 다시 복사해 주세요.", bad: false } : null);
+    setNote(null);
+  }
+
+  function nextTone() {
+    const tones = tonesFor(look.art ?? word ?? "기본");
+    change({ tone: tones[(tones.indexOf(look.tone) + 1) % tones.length] });
   }
 
   function save(s: Extract<Step, { kind: "image" }>) {
@@ -97,10 +107,10 @@ export function BlogPanel({ fields, fileTitle, date, run }: { fields: BlogFields
       {fonts && pictures && (
         <div className="flex flex-wrap items-center gap-1 text-xs text-ink-soft" role="group" aria-label="그림 모양 바꾸기">
           <span>그림 모양</span>
-          <button type="button" className="btn btn-ghost !px-2 !py-0.5 text-xs" onClick={() => change({ tone: (look.tone + 1) % TONES.length })}>
+          <button type="button" className="btn btn-ghost !px-2 !py-0.5 text-xs" title="그림과 글 속 강조 문장의 색을 함께 바꿔요" onClick={nextTone}>
             🎨 다른 색 ({TONES[look.tone].name})
           </button>
-          {coverArt && (
+          {word && (
             <>
               <button type="button" className="btn btn-ghost !px-2 !py-0.5 text-xs" onClick={() => change({ form: (look.form + 1) % FORMS.length })}>
                 📐 다른 배치 ({FORMS[look.form]})
@@ -109,9 +119,10 @@ export function BlogPanel({ fields, fileTitle, date, run }: { fields: BlogFields
                 🖼 표지 그림
                 <select
                   className="rounded-lg border-2 border-[#cfeedd] bg-white px-1 py-0.5 text-xs"
-                  value={look.art ?? coverArt}
+                  value={look.art ?? ""}
                   onChange={(e) => change({ art: ART_NAMES.find((a) => a === e.target.value) ?? null })}
                 >
+                  <option value="">글에 맞춤 ({word})</option>
                   {ART_NAMES.map((a) => (
                     <option key={a}>{a}</option>
                   ))}
@@ -119,7 +130,17 @@ export function BlogPanel({ fields, fileTitle, date, run }: { fields: BlogFields
               </label>
             </>
           )}
+          {(choice.tone !== null || choice.form !== null || choice.art !== null) && (
+            <button type="button" className="btn btn-ghost !px-2 !py-0.5 text-xs" onClick={() => change(NO_CHOICE)}>
+              ↩ 처음 모양으로
+            </button>
+          )}
         </div>
+      )}
+      {changed.length > 0 && (
+        <p className="text-xs text-[#a86a10]" role="status">
+          👀 모양이 바뀌어 다시 복사할 것이 있어요: {changed.map((i) => nameOf(steps[i], i)).join(", ")}. 네이버에 이미 넣었다면 바꿔 넣어 주세요.
+        </p>
       )}
       {waiting ? (
         <p className="px-2 py-1 text-sm text-ink-soft">🎨 그림을 그리고 있어요…</p>
@@ -160,7 +181,7 @@ export function BlogPanel({ fields, fileTitle, date, run }: { fields: BlogFields
       )}
       {!waiting && pictures && (
         <button type="button" className="btn btn-primary !py-1 text-sm" onClick={() => {
-          if (next < 0) setCopied([]);
+          if (next < 0) setCopies({});
           copy(Math.max(0, next));
         }}>
           {next < 0 ? "다 복사했어요 · 처음부터 다시" : `다음 것 복사: ${nameOf(steps[next], next)}`}
@@ -181,18 +202,18 @@ export function BlogPanel({ fields, fileTitle, date, run }: { fields: BlogFields
 
 const lookKey = (run: number) => `auco:card-look:${run}`;
 
-/** The look the owner chose for this run in this browser. */
-function keptLook(run: number): Look | null {
+/** What the owner chose for this run in this browser. */
+function keptChoice(run: number): Choice {
   try {
-    return readLook(localStorage.getItem(lookKey(run)));
+    return readChoice(localStorage.getItem(lookKey(run)));
   } catch {
-    return null;
+    return NO_CHOICE;
   }
 }
 
-function keepLook(run: number, look: Look) {
+function keepChoice(run: number, choice: Choice) {
   try {
-    localStorage.setItem(lookKey(run), JSON.stringify(look));
+    localStorage.setItem(lookKey(run), JSON.stringify(choice));
   } catch {
     // only for next time: the picture has changed anyway
   }

@@ -396,6 +396,12 @@ describe("tables", () => {
 });
 
 describe("blogPieces: pictures and the look", () => {
+  it("colors headings and key lines as the pictures", () => {
+    const p = blogPieces(f("**처음**\n\n### 1. 하나\n**핵심**"), undefined, "#1c5f96").pieces[0];
+    const html = p.kind === "text" ? p.html : "";
+    expect(html.match(/color:#1c5f96/g)).toHaveLength(3);
+    expect(html).not.toContain("#1f7a55");
+  });
   const f = (body: string, tags = "") => ({ title: "2027년 최저임금", body, tags, hasCheck: false });
   const cover = "```카드\n모양: 표지\n제목: 2027년 최저임금\n크게: 1만700원\n설명: 표지 <b>설명</b>\n```";
   const bars = "```카드\n모양: 막대\n제목: 오르는 돈\n- 40시간 | 18240 | +18,240원\n- 20시간 | 9120 | +9,120원\n출처: 고시\n```";

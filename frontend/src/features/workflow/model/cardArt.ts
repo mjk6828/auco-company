@@ -37,7 +37,7 @@ const THINGS = {
     { d: circle(122, -84, 5), fill: "#3d3a50" },
   ],
   house: [
-    { d: "M90 -330v-70h44v110z", fill: "#ffd9a8" },
+    { d: "M90 -400h44v160h-44z", fill: "#ffd9a8" },
     { d: "M-160 -220h320v220h-320z", fill: "#fffdf6" },
     { d: "M-205 -210l205 -165l205 165z", fill: "#ff9d8a" },
     { d: "M-35 -120h70v120h-70z", fill: "#ffd9a8" },

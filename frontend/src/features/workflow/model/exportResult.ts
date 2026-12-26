@@ -308,8 +308,9 @@ export interface BlogPieces {
 /** The body as it is pasted. Naver takes words and pictures only apart, so the words are cut where a picture goes; the
  * caption opens the words after it. The tags are the last paragraph (put on after the markdown is read, so nothing in the
  * body can change them): Naver's editor makes them the post's tags, while its tag box takes only one at a time.
- * `cannotDraw`: why the card doesn't fit when drawn (needs the browser's letters), or null. */
-export function blogPieces(fields: BlogFields, cannotDraw: (card: Card, index: number) => string | null = () => null): BlogPieces {
+ * `cannotDraw`: why the card doesn't fit when drawn (needs the browser's letters), or null. `color`: of the bars before
+ * headings and the key lines, one of ours (`#rrggbb`), the same as in the pictures. */
+export function blogPieces(fields: BlogFields, cannotDraw: (card: Card, index: number) => string | null = () => null, color = GREEN): BlogPieces {
   const tags = hashTags(fields.tags);
   const blocks = blocksOf(fields.body);
   const words = `${fields.title}\n${plainOf(blocks.filter((b) => b.kind !== "card"))}`;
@@ -327,7 +328,7 @@ export function blogPieces(fields: BlogFields, cannotDraw: (card: Card, index: n
     const endTags = last && plainOf(run).trimEnd().split("\n").at(-1)?.trim() !== tags ? tags : "";
     if (!run.length && !caption && !endTags) return;
     const html = [caption && `<p style="text-align:center"><span style="font-size:13px;color:#666666">${escapeHtml(caption)}</span></p>`];
-    const body = lookHtml(run, opening);
+    const body = lookHtml(run, opening, color);
     html.push(body, endTags && `<p>${escapeHtml(endTags)}</p>`);
     pieces.push({
       kind: "text",
@@ -368,9 +369,9 @@ function cardLine(lines: string[]): string {
 const GREEN = "#1f7a55";
 const KEY_LINE = /^\*\*(?=\S)([^*\n]*\S)\*\*$/;
 
-/** The blocks in the look of docs/specs/2026-12-25-blog-look.md: a green bar before headings, and the bold first line
- * under a heading (or of the post) in green. */
-function lookHtml(blocks: Block[], opening: boolean): string {
+/** The blocks in the look of docs/specs/2026-12-25-blog-look.md: a colored bar before headings, and the bold first line
+ * under a heading (or of the post) in that color. */
+function lookHtml(blocks: Block[], opening: boolean, color: string): string {
   let key = opening;
   return blocks
     .map((b, i) => {
@@ -380,11 +381,11 @@ function lookHtml(blocks: Block[], opening: boolean): string {
       const first = key;
       key = b.kind === "heading";
       if (b.kind === "heading")
-        return `${gap}<p><span style="font-size:19px;color:${GREEN}"><strong>▌</strong></span><span style="font-size:19px"><strong> ${inlineHtml(b.text)}</strong></span></p>`;
+        return `${gap}<p><span style="font-size:19px;color:${color}"><strong>▌</strong></span><span style="font-size:19px"><strong> ${inlineHtml(b.text)}</strong></span></p>`;
       if (first && b.kind === "para" && KEY_LINE.test(b.lines[0])) {
         const [line, ...rest] = b.lines;
-        const green = `<span style="font-size:16px;color:${GREEN}">${inlineHtml(line)}</span>`;
-        return `${gap}<p>${[green, ...rest.map(inlineHtml)].join("<br>")}</p>`;
+        const colored = `<span style="font-size:16px;color:${color}">${inlineHtml(line)}</span>`;
+        return `${gap}<p>${[colored, ...rest.map(inlineHtml)].join("<br>")}</p>`;
       }
       return gap + blockHtml(b);
     })

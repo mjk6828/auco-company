@@ -212,9 +212,35 @@ export const TONES = [
   { name: "살구", back: "#ffefd6", hill: "#ffd39a", bar: "#ffbd66", deep: "#98490c" },
 ] as const;
 type Tone = (typeof TONES)[number];
+type ToneName = Tone["name"];
 
 /** How a cover is laid out. */
 export const FORMS = ["언덕", "가운데", "큰 그림"] as const;
+
+/** The tones that suit each drawing, so a post's colors go with what it is about: the first is the most like it. */
+export const FITTING: Record<ArtName, readonly ToneName[]> = {
+  돈: ["레몬", "살구", "민트"],
+  집: ["살구", "복숭아", "민트"],
+  가게: ["복숭아", "레몬", "살구"],
+  달력: ["분홍", "라벤더", "하늘"],
+  서류: ["하늘", "라벤더", "바다"],
+  지구: ["하늘", "민트", "바다"],
+  반도체: ["바다", "하늘", "라벤더"],
+  로켓: ["라벤더", "하늘", "바다"],
+  자동차: ["하늘", "복숭아", "레몬"],
+  병원: ["분홍", "민트", "바다"],
+  스마트폰: ["라벤더", "분홍", "하늘"],
+  AI: ["라벤더", "바다", "하늘"],
+  그래프: ["하늘", "민트", "라벤더"],
+  은행: ["민트", "하늘", "바다"],
+  기본: ["레몬", "라벤더", "민트"],
+};
+
+/** All the tones, the fitting ones first. */
+export function tonesFor(art: ArtName): number[] {
+  const fitting = FITTING[art].map((name) => TONES.findIndex((t) => t.name === name));
+  return [...fitting, ...TONES.map((_, i) => i).filter((i) => !fitting.includes(i))];
+}
 
 /** How the pictures of one post look: all in one tone; `form` and `art` (null: the agent's word) are for its cover. */
 export interface Look {
@@ -223,21 +249,31 @@ export interface Look {
   art: ArtName | null;
 }
 
-/** The look a run's pictures start with: 8 runs in a row have 8 tones, and tone and form together come back after 24. */
-export function lookOf(run: number): Look {
+/** What the owner chose for a run (null: left to the app). */
+export type Choice = { [K in keyof Look]: Look[K] | null };
+export const NO_CHOICE: Choice = { tone: null, form: null, art: null };
+
+/** The look of a run's pictures: a tone that suits the cover's drawing (`word`: the agent's), and one of the forms. Runs in
+ * a row about the same thing differ: their looks come back after 9. */
+export function lookOf(run: number, word: ArtName, choice: Choice = NO_CHOICE): Look {
   const n = Number.isSafeInteger(run) && run > 0 ? run : 0;
-  return { tone: n % TONES.length, form: n % FORMS.length, art: null };
+  const fitting = FITTING[choice.art ?? word].length;
+  return {
+    tone: choice.tone ?? tonesFor(choice.art ?? word)[n % fitting],
+    form: choice.form ?? (n + Math.floor(n / fitting)) % FORMS.length,
+    art: choice.art,
+  };
 }
 
-/** A look as it was kept (anything may be there), or null. */
-export function readLook(kept: string | null): Look | null {
+/** A choice as it was kept (anything may be there), or none. */
+export function readChoice(kept: string | null): Choice {
   try {
     const { tone, form, art } = JSON.parse(kept ?? "null") ?? {};
-    const within = (n: unknown, list: readonly unknown[]) => Number.isInteger(n) && (n as number) >= 0 && (n as number) < list.length;
-    if (!within(tone, TONES) || !within(form, FORMS) || !(art === null || ART_NAMES.includes(art))) return null;
+    const one = (n: unknown, list: readonly unknown[]) => n === null || (Number.isInteger(n) && (n as number) >= 0 && (n as number) < list.length);
+    if (!one(tone, TONES) || !one(form, FORMS) || !(art === null || ART_NAMES.includes(art))) return NO_CHOICE;
     return { tone, form, art };
   } catch {
-    return null;
+    return NO_CHOICE;
   }
 }
 
