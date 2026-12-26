@@ -86,21 +86,121 @@ const THINGS = {
     { d: "M-150 -260h300a30 30 0 0 1 30 30v110a30 30 0 0 1 -30 30h-190l-70 62v-62h-40a30 30 0 0 1 -30 -30v-110a30 30 0 0 1 30 -30z", fill: "#ffffff" },
     { d: "M-110 -200h220M-110 -150h140", line: "#b9b6cc" },
   ],
+  chip: [
+    { d: "M-75 -330v320M-25 -330v320M25 -330v320M75 -330v320M-160 -245h320M-160 -195h320M-160 -145h320M-160 -95h320", width: 14 },
+    { d: "M-104 -290h208a16 16 0 0 1 16 16v208a16 16 0 0 1 -16 16h-208a16 16 0 0 1 -16 -16v-208a16 16 0 0 1 16 -16z", fill: "#7ccba2" },
+    { d: "M-62 -232h124v124h-124z", fill: "#fff3d6" },
+    { d: "M-30 -190h60M-30 -150h36", line: "#b9b6cc" },
+    { d: circle(-90, -260, 6), fill: "#3d3a50", line: "" },
+  ],
+  rocket: [
+    { d: "M-44 -96c-14 40 10 56 44 96c34 -40 58 -56 44 -96z", fill: "#ffd05c" },
+    { d: "M-84 -220l-62 84v72l70 -46zM84 -220l62 84v72l-70 -46z", fill: "#ff9d8a" },
+    { d: "M0 -420c66 58 92 130 92 206c0 44 -8 80 -20 118h-144c-12 -38 -20 -74 -20 -118c0 -76 26 -148 92 -206z", fill: "#ffffff" },
+    { d: "M0 -420c32 28 54 60 69 94h-138c15 -34 37 -66 69 -94z", fill: "#ff9d8a" },
+    { d: circle(0, -232, 38), fill: "#bfe3ff" },
+    { d: "M-40 -140h80", line: "#b9b6cc" },
+  ],
+  car: [
+    { d: "M-215 -58v-66c0 -24 16 -36 40 -40l58 -10l48 -72c8 -12 20 -18 34 -18h104c16 0 28 6 36 18l46 72l32 8c22 6 32 20 32 42v66z", fill: "#ff9d8a" },
+    { d: "M-88 -174l38 -56c4 -6 10 -8 16 -8h32v64zM24 -238h42c8 0 14 4 18 10l34 54h-94z", fill: "#bfe3ff" },
+    { d: "M-24 -140h30M54 -140h30", width: 6 },
+    { d: "M-215 -112h26M189 -112h26", line: "#ffd05c", width: 14 },
+    { d: circle(-118, -50, 48), fill: "#3d3a50" },
+    { d: circle(118, -50, 48), fill: "#3d3a50" },
+    { d: circle(-118, -50, 20), fill: "#ffffff", line: "" },
+    { d: circle(118, -50, 20), fill: "#ffffff", line: "" },
+  ],
+  hospital: [
+    { d: "M-190 -200h380v200h-380z", fill: "#fffdf6" },
+    { d: "M-100 -320h200v320h-200z", fill: "#ffffff" },
+    { d: circle(0, -238, 50), fill: "#ffffff", line: "#ff9d8a" },
+    { d: "M-11 -270h22v21h21v22h-21v21h-22v-21h-21v-22h21z", fill: "#ff9d8a", line: "" },
+    { d: "M-42 -120h84v120h-84zM0 -120v120", fill: "#bfe3ff" },
+    { d: "M-168 -150h44v44h-44zM124 -150h44v44h-44zM-168 -78h44v44h-44zM124 -78h44v44h-44z", fill: "#bfe3ff", width: 5 },
+  ],
+  phone: [
+    { d: "M-72 -350h144a28 28 0 0 1 28 28v294a28 28 0 0 1 -28 28h-144a28 28 0 0 1 -28 -28v-294a28 28 0 0 1 28 -28z", fill: "#d5d9ff" },
+    { d: "M-76 -304h152v244h-152z", fill: "#ffffff", width: 5 },
+    { d: "M-22 -327h44M-18 -30h36" },
+    { d: "M-54 -282h44v44h-44z", fill: "#ff9d8a", width: 5 },
+    { d: "M10 -282h44v44h-44z", fill: "#ffd05c", width: 5 },
+    { d: "M-54 -216h44v44h-44z", fill: "#7ccba2", width: 5 },
+    { d: "M10 -216h44v44h-44z", fill: "#bfe3ff", width: 5 },
+    { d: "M-54 -138h108M-54 -104h70", line: "#b9b6cc" },
+  ],
+  robot: [
+    { d: "M0 -322v-46", width: 9 },
+    { d: circle(0, -384, 18), fill: "#ffd05c" },
+    { d: "M-80 -110h160l22 110h-204z", fill: "#d5d9ff" },
+    { d: "M-158 -250h36v76h-36zM122 -250h36v76h-36z", fill: "#ff9d8a" },
+    { d: "M-92 -322h184a34 34 0 0 1 34 34v150a34 34 0 0 1 -34 34h-184a34 34 0 0 1 -34 -34v-150a34 34 0 0 1 34 -34z", fill: "#ffffff" },
+    { d: "M-78 -276h156a18 18 0 0 1 18 18v82a18 18 0 0 1 -18 18h-156a18 18 0 0 1 -18 -18v-82a18 18 0 0 1 18 -18z", fill: "#bfe3ff", width: 5 },
+    { d: `${circle(-42, -224, 11)}${circle(42, -224, 11)}`, fill: "#3d3a50", line: "" },
+    { d: "M-22 -196c12 14 32 14 44 0" },
+    { d: circle(0, -52, 20), fill: "#ffd05c", width: 5 },
+  ],
+  chart: [
+    { d: "M-120 -40l-24 40M120 -40l24 40" },
+    { d: "M-190 -330h380v290h-380z", fill: "#ffffff" },
+    { d: "M-140 -84v-104h50v104zM-60 -84v-70h50v70zM20 -84v-124h50v124zM100 -84v-92h50v92z", fill: "#d5d9ff", width: 5 },
+    { d: "M-160 -84h320", width: 6 },
+    // no arrow and no way up or down: a drawing must not say where a price goes
+    { d: "M-116 -262l80 32l80 -48l80 36", line: "#ff9d8a", width: 10 },
+  ],
+  bank: [
+    { d: "M-196 -36h392v36h-392z", fill: "#d5d9ff" },
+    { d: "M-170 -206h340v170h-340z", fill: "#fffdf6" },
+    { d: "M-146 -206h44v170h-44zM-62 -206h44v170h-44zM18 -206h44v170h-44zM102 -206h44v170h-44z", fill: "#ffffff" },
+    { d: "M-196 -244h392v38h-392z", fill: "#d5d9ff" },
+    { d: "M-206 -244l206 -116l206 116z", fill: "#fff3d6" },
+    { d: circle(0, -288, 26), fill: "#ffd05c", width: 5 },
+  ],
 } satisfies Record<string, Stroke[]>;
 
-export const HILL: Stroke = { d: "M0 480C260 415 820 415 1080 480V560H0z", fill: "#a9dcc0", line: "" };
+export type ThingName = keyof typeof THINGS;
 
-/** What stands on the hill: the thing, where its bottom middle is, and its size. */
-export const SCENES: Record<ArtName, [keyof typeof THINGS, number, number, number][]> = {
-  돈: [["clock", 300, 485, 1.15], ["coins", 690, 500, 1.3], ["coin", 915, 505, 0.9]],
+/** The hill of a scene (1080 × 560); its color comes with the card's. */
+export const HILL = "M0 480C260 415 820 415 1080 480V560H0z";
+
+/** What stands on the hill: the thing, where its bottom middle is, and its size. The first one stands alone in the covers with one drawing. */
+export const SCENES: Record<ArtName, [ThingName, number, number, number][]> = {
+  돈: [["coins", 690, 500, 1.3], ["coin", 915, 505, 0.9], ["clock", 300, 485, 1.15]],
   집: [["house", 390, 490, 1], ["tree", 720, 485, 1.05], ["tree", 880, 495, 0.7]],
   가게: [["store", 360, 490, 1.05], ["coins", 760, 500, 1.1]],
   달력: [["calendar", 350, 490, 1.1], ["clock", 760, 490, 1.1]],
   서류: [["paper", 390, 495, 1.05], ["pencil", 640, 495, 1.15], ["coin", 820, 500, 1]],
   지구: [["globe", 380, 490, 1.1], ["box", 760, 500, 1.2]],
+  반도체: [["chip", 350, 500, 1.1], ["phone", 740, 500, 1]],
+  로켓: [["rocket", 370, 490, 0.95], ["globe", 760, 495, 0.95]],
+  자동차: [["car", 420, 500, 1.2], ["tree", 830, 490, 1.05]],
+  병원: [["hospital", 400, 490, 1.1], ["tree", 790, 490, 1], ["tree", 930, 500, 0.65]],
+  스마트폰: [["phone", 330, 495, 1.05], ["bubble", 730, 470, 1.1]],
+  AI: [["robot", 340, 495, 0.95], ["bubble", 750, 470, 1.1]],
+  그래프: [["chart", 380, 495, 1.1], ["coins", 800, 500, 1.1]],
+  은행: [["bank", 390, 490, 1.05], ["coins", 800, 500, 1.1]],
   기본: [["bulb", 330, 495, 1], ["bubble", 745, 470, 1.1]],
 };
 
-export function thing(name: keyof typeof THINGS): Stroke[] {
+/** About how wide and high each drawing is that can stand alone. */
+export const SIZES: Partial<Record<ThingName, [number, number]>> = {
+  coins: [250, 215],
+  house: [415, 405],
+  store: [425, 320],
+  calendar: [325, 335],
+  paper: [265, 335],
+  globe: [325, 325],
+  chip: [325, 335],
+  rocket: [300, 425],
+  car: [435, 270],
+  hospital: [385, 325],
+  phone: [205, 355],
+  robot: [325, 405],
+  chart: [385, 335],
+  bank: [415, 365],
+  bulb: [405, 380],
+};
+
+export function thing(name: ThingName): Stroke[] {
   return THINGS[name];
 }

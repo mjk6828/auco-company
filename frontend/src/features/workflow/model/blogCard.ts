@@ -2,11 +2,13 @@
  * ```카드 block in the 본문); the app reads them here and says where each shape goes. The text is untrusted: it is only
  * ever drawn as letters on a canvas, and what doesn't fit the few known forms is refused with a reason. */
 
+import { SCENES, SIZES, type ThingName } from "./cardArt";
+
 export const MAX_CARDS = 4;
 export const MAX_CARD_LINES = 20;
 export const MAX_CARD_CHARS = 1000;
 
-export const ART_NAMES = ["돈", "집", "가게", "달력", "서류", "지구", "기본"] as const;
+export const ART_NAMES = ["돈", "집", "가게", "달력", "서류", "지구", "반도체", "로켓", "자동차", "병원", "스마트폰", "AI", "그래프", "은행", "기본"] as const;
 export type ArtName = (typeof ART_NAMES)[number];
 
 interface Common {
@@ -187,19 +189,57 @@ export type Shape =
   | { kind: "box"; x: number; y: number; w: number; h: number; r: number; fill: string; line?: string }
   /** `y`: the middle of the line. */
   | { kind: "text"; x: number; y: number; text: string; font: CardFont; size: number; color: string; align: "left" | "center" | "right" }
-  /** A drawing of ours, 1080 × 560, with its top at y. */
-  | { kind: "art"; art: ArtName; y: number };
+  /** The hill a scene stands on, 1080 × 560, with its top at y. */
+  | { kind: "hill"; y: number; fill: string }
+  /** A drawing of ours; x and y: the middle of its bottom. */
+  | { kind: "thing"; name: ThingName; x: number; y: number; scale: number };
 
 export type Layout = { height: number; back: string; shapes: Shape[]; problem: null } | { problem: string };
 
 const INK = "#3d3a50";
 const SOFT = "#6f6b80";
-const GREEN = "#1f7a55";
-const LOOKS = [
-  { back: "#d9f0e3", tag: "#ffffff", tagInk: "#7a4a12" },
-  { back: "#fff8ec", tag: "#ffd9a8", tagInk: "#7a4a12" },
-  { back: "#eef0ff", tag: "#d5d9ff", tagInk: "#34397a" },
-];
+const WHITE = "#ffffff";
+
+/** The colors of a post's pictures. `deep` is for letters: readable on `back` and on white (and they on it). */
+export const TONES = [
+  { name: "민트", back: "#d9f0e3", hill: "#a9dcc0", bar: "#7ccba2", deep: "#1b7350" },
+  { name: "복숭아", back: "#ffe6dc", hill: "#ffc4ac", bar: "#ff9d8a", deep: "#ad3d20" },
+  { name: "하늘", back: "#dceefc", hill: "#a8d3f2", bar: "#7fbce8", deep: "#1c5f96" },
+  { name: "레몬", back: "#fff4bd", hill: "#f3dc7a", bar: "#f0cf4f", deep: "#785800" },
+  { name: "라벤더", back: "#e9e8ff", hill: "#c6c3f7", bar: "#a9a3ee", deep: "#5145a8" },
+  { name: "바다", back: "#d5f1f1", hill: "#9cdad9", bar: "#6cc7c6", deep: "#14696b" },
+  { name: "분홍", back: "#ffe3ec", hill: "#f9bdd0", bar: "#f291b2", deep: "#a8325f" },
+  { name: "살구", back: "#ffefd6", hill: "#ffd39a", bar: "#ffbd66", deep: "#98490c" },
+] as const;
+type Tone = (typeof TONES)[number];
+
+/** How a cover is laid out. */
+export const FORMS = ["언덕", "가운데", "큰 그림"] as const;
+
+/** How the pictures of one post look: all in one tone; `form` and `art` (null: the agent's word) are for its cover. */
+export interface Look {
+  tone: number;
+  form: number;
+  art: ArtName | null;
+}
+
+/** The look a run's pictures start with: 8 runs in a row have 8 tones, and tone and form together come back after 24. */
+export function lookOf(run: number): Look {
+  const n = Number.isSafeInteger(run) && run > 0 ? run : 0;
+  return { tone: n % TONES.length, form: n % FORMS.length, art: null };
+}
+
+/** A look as it was kept (anything may be there), or null. */
+export function readLook(kept: string | null): Look | null {
+  try {
+    const { tone, form, art } = JSON.parse(kept ?? "null") ?? {};
+    const within = (n: unknown, list: readonly unknown[]) => Number.isInteger(n) && (n as number) >= 0 && (n as number) < list.length;
+    if (!within(tone, TONES) || !within(form, FORMS) || !(art === null || ART_NAMES.includes(art))) return null;
+    return { tone, form, art };
+  } catch {
+    return null;
+  }
+}
 
 class TooLong extends Error {}
 
@@ -225,23 +265,26 @@ function wrap(text: string, width: number, fits: (s: string) => boolean): string
   return line ? [...lines, line] : lines;
 }
 
-/** Where every shape of the card goes. `index`: its place in the post (the colors). A text that is too long gets smaller
- * and wraps; when it still doesn't fit the card is refused, never cut. */
-export function layoutCard(card: Card, index: number, measure: Measure): Layout {
-  const look = LOOKS[index % LOOKS.length];
-  if (card.kind === "cover") {
-    // all of it smaller together until it stands above the drawing
+/** Where every shape of the card goes. A text that is too long gets smaller and wraps; when it still doesn't fit the card
+ * is refused, never cut. */
+export function layoutCard(card: Card, look: Look, measure: Measure): Layout {
+  const tone = TONES[look.tone];
+  if (card.kind !== "cover") return place(card, tone, measure);
+  const drawn = look.art ? { ...card, art: look.art } : card;
+  // all of it smaller together until it fits, and on the hill when the words are too many for the other forms
+  for (const form of look.form ? [look.form, 0] : [0])
     for (const scale of [1, 0.9, 0.8, 0.7, 0.6, 0.5]) {
-      const l = place(card, look, measure, scale);
+      const l = cover(drawn, tone, form, measure, scale);
       if (l.problem === null) return l;
     }
-  }
-  return place(card, look, measure, 1);
+  return { problem: TOO_LONG };
 }
 
-function place(card: Card, look: (typeof LOOKS)[number], measure: Measure, scale: number): Layout {
-  const shapes: Shape[] = [];
-  /** Puts the text with its top at y (or its middle, for a box) and gives the height it takes. */
+const TOO_LONG = "글이 너무 길어 다 들어가지 않아요";
+
+/** Puts words into `shapes`. */
+function writer(shapes: Shape[], measure: Measure, scale: number) {
+  /** The text at the largest size that fits, and the height it takes. */
   const fit = (text: string, font: CardFont, size: number, width: number, maxLines: number) => {
     for (let s = Math.max(MIN_TEXT, Math.round((size * scale) / 2) * 2); s >= MIN_TEXT; s -= 2) {
       const lines = wrap(text, width, (t) => measure(t, font, s) <= width);
@@ -251,43 +294,92 @@ function place(card: Card, look: (typeof LOOKS)[number], measure: Measure, scale
     }
     throw new TooLong();
   };
-  type Fitted = ReturnType<typeof fit>;
-  const put = (f: Fitted, font: CardFont, x: number, top: number, color: string, align: "left" | "center" | "right" = "left") =>
+  /** Its top at `top`. */
+  const put = (f: ReturnType<typeof fit>, font: CardFont, x: number, top: number, color: string, align: "left" | "center" | "right" = "left") =>
     f.lines.forEach((text, i) =>
       shapes.push({ kind: "text", x, y: top + (i + 0.5) * f.size * 1.3, text, font, size: f.size, color, align }),
     );
-  const pad = card.kind === "cover" ? 80 : 64;
+  /** The small words in their pill; `x`: its left, or its middle. Gives its height. */
+  const pill = (text: string, size: number, x: number, y: number, width: number, fill: string, ink: string, align: "left" | "center" = "left") => {
+    const t = fit(text, "display", size, width - 52, 1);
+    const w = measure(t.lines[0], "display", t.size) + 52;
+    const h = t.size + 28;
+    const left = align === "left" ? x : x - w / 2;
+    shapes.push({ kind: "box", x: left, y, w, h, r: h / 2, fill });
+    put(t, "display", left + 26, y + (h - t.height) / 2, ink);
+    return h;
+  };
+  return { fit, put, pill };
+}
+
+/** One drawing as large as it can be in w × h, standing at (x, y). */
+function alone(art: ArtName, x: number, y: number, w: number, h: number): Shape {
+  const name = SCENES[art][0][0];
+  const [tw, th] = SIZES[name] ?? [420, 420];
+  return { kind: "thing", name, x, y, scale: Math.min(w / tw, h / th) };
+}
+
+/** The square picture a post starts with. */
+function cover(card: Extract<Card, { kind: "cover" }>, tone: Tone, form: number, measure: Measure, scale: number): Layout {
+  const behind: Shape[] = [];
+  const words: Shape[] = [];
+  const { fit, put, pill } = writer(words, measure, scale);
+  const W = CARD_WIDTH;
+  // where the words go, and their colors
+  const at = [
+    { top: 80, bottom: 600, pad: 80, align: "left", pill: WHITE, pillInk: tone.deep, ink: INK, big: tone.deep },
+    { top: 120, bottom: 610, pad: 116, align: "center", pill: tone.back, pillInk: tone.deep, ink: INK, big: tone.deep },
+    { top: 576, bottom: 1036, pad: 80, align: "left", pill: tone.back, pillInk: tone.deep, ink: WHITE, big: tone.back },
+  ][form] as { top: number; bottom: number; pad: number; align: "left" | "center"; pill: string; pillInk: string; ink: string; big: string };
+  if (form === 0) {
+    behind.push({ kind: "hill", y: W - 560, fill: tone.hill });
+    for (const [name, x, y, size] of SCENES[card.art]) behind.push({ kind: "thing", name, x, y: W - 560 + y, scale: size });
+  } else if (form === 1) {
+    behind.push({ kind: "box", x: 56, y: 56, w: W - 112, h: W - 112, r: 56, fill: WHITE });
+    behind.push({ kind: "box", x: 230, y: 930, w: W - 460, h: 48, r: 24, fill: tone.hill });
+    behind.push(alone(card.art, W / 2, 954, 480, 310));
+  } else {
+    behind.push({ kind: "box", x: W / 2 - 225, y: 40, w: 450, h: 450, r: 225, fill: tone.hill });
+    behind.push(alone(card.art, W / 2, 478, 520, 400));
+    behind.push({ kind: "box", x: 0, y: 532, w: W, h: W - 532, r: 0, fill: tone.deep });
+  }
+  try {
+    const x = at.align === "left" ? at.pad : W / 2;
+    const inner = W - at.pad * 2;
+    let y = at.top;
+    if (card.top) y += pill(card.top, 36, x, y, inner, at.pill, at.pillInk, at.align) + (form ? 24 : 36);
+    const title = fit(card.title, "display", card.big ? 66 : 96, inner, card.big ? 2 : 3);
+    put(title, "display", x, y, at.ink, at.align);
+    y += title.height + 4;
+    if (card.big) {
+      const big = fit(card.big, "display", 150, inner, 1);
+      put(big, "display", x, y, at.big, at.align);
+      y += big.height;
+    }
+    if (card.bottom) {
+      const b = fit(card.bottom, "bold", 42, inner, 2);
+      put(b, "bold", x, y + 6, at.ink, at.align);
+      y += b.height + 6;
+    }
+    if (y > at.bottom) throw new TooLong();
+    // in the middle of its place, except over the hill
+    const down = form ? (at.bottom - y) / 2 : 0;
+    return { height: W, back: tone.back, shapes: [...behind, ...words.map((s) => ({ ...s, y: s.y + down }))], problem: null };
+  } catch (e) {
+    if (e instanceof TooLong) return { problem: TOO_LONG };
+    throw e;
+  }
+}
+
+/** The bars and the conditions. */
+function place(card: Exclude<Card, { kind: "cover" }>, tone: Tone, measure: Measure): Layout {
+  const shapes: Shape[] = [];
+  const { fit, put, pill } = writer(shapes, measure, 1);
+  const pad = 64;
   const inner = CARD_WIDTH - pad * 2;
   try {
     let y = pad;
-    if (card.top) {
-      const t = fit(card.top, "display", card.kind === "cover" ? 36 : 30, inner - 52, 1);
-      const w = measure(t.lines[0], "display", t.size) + 52;
-      const h = t.size + 28;
-      shapes.push({ kind: "box", x: pad, y, w, h, r: h / 2, fill: look.tag });
-      put(t, "display", pad + 26, y + (h - t.height) / 2, look.tagInk);
-      y += h + (card.kind === "cover" ? 36 : 20);
-    }
-    if (card.kind === "cover") {
-      const bottom = CARD_WIDTH - 480; // the drawing's things start below this
-      const title = fit(card.title, "display", card.big ? 66 : 96, inner, card.big ? 2 : 3);
-      put(title, "display", pad, y, INK);
-      y += title.height + 4;
-      if (card.big) {
-        const big = fit(card.big, "display", 150, inner, 1);
-        put(big, "display", pad, y, GREEN);
-        y += big.height;
-      }
-      if (card.bottom) {
-        const b = fit(card.bottom, "bold", 42, inner, 2);
-        put(b, "bold", pad, y + 6, INK);
-        y += b.height + 6;
-      }
-      if (y > bottom) throw new TooLong();
-      shapes.unshift({ kind: "art", art: card.art, y: CARD_WIDTH - 560 });
-      return { height: CARD_WIDTH, back: look.back, shapes, problem: null };
-    }
-
+    if (card.top) y += pill(card.top, 30, pad, y, inner, WHITE, tone.deep) + 20;
     const title = fit(card.title, "display", 60, inner, 2);
     put(title, "display", pad, y, INK);
     y += title.height + 32;
@@ -297,7 +389,7 @@ function place(card: Card, look: (typeof LOOKS)[number], measure: Measure, scale
 
     if (card.kind === "bars") {
       const row = 148;
-      box(pad, y, inner, card.bars.length * row + 44, "#ffffff");
+      box(pad, y, inner, card.bars.length * row + 44, WHITE);
       y += 22;
       const labels = card.bars.map((b) => fit(b.label, "display", 44, 330, 1));
       const longest = inner - 76 - 22 - Math.max(...labels.map((l) => measure(l.lines[0], "display", l.size)));
@@ -306,9 +398,9 @@ function place(card: Card, look: (typeof LOOKS)[number], measure: Measure, scale
         put(fit(b.name, "bold", 34, inner - 76, 1), "bold", pad + 38, y + 16, INK);
         // from 0 and to scale; a bar too short to see still gets a sliver unless it is 0
         const w = b.value === 0 ? 0 : Math.max(8, (b.value / most) * longest);
-        if (w) shapes.push({ kind: "box", x: pad + 38, y: y + 72, w, h: 52, r: Math.min(14, w / 2), fill: "#7ccba2", line: INK });
+        if (w) shapes.push({ kind: "box", x: pad + 38, y: y + 72, w, h: 52, r: Math.min(14, w / 2), fill: tone.bar, line: INK });
         const l = labels[i];
-        put(l, "display", pad + 38 + (w ? w + 22 : 0), y + 72 + (52 - l.height) / 2, GREEN);
+        put(l, "display", pad + 38 + (w ? w + 22 : 0), y + 72 + (52 - l.height) / 2, tone.deep);
         y += row;
       });
       y += 22;
@@ -316,9 +408,9 @@ function place(card: Card, look: (typeof LOOKS)[number], measure: Measure, scale
       card.items.forEach((item, i) => {
         const t = fit(item, "bold", 38, inner - 164, 2);
         const h = Math.max(122, t.height + 48);
-        box(pad, y, inner, h, "#ffffff");
-        shapes.push({ kind: "box", x: pad + 34, y: y + h / 2 - 33, w: 66, h: 66, r: 33, fill: look.back });
-        shapes.push({ kind: "text", x: pad + 67, y: y + h / 2, text: String(i + 1), font: "display", size: 38, color: look.tagInk, align: "center" });
+        box(pad, y, inner, h, WHITE);
+        shapes.push({ kind: "box", x: pad + 34, y: y + h / 2 - 33, w: 66, h: 66, r: 33, fill: tone.back });
+        shapes.push({ kind: "text", x: pad + 67, y: y + h / 2, text: String(i + 1), font: "display", size: 38, color: tone.deep, align: "center" });
         put(t, "bold", pad + 130, y + (h - t.height) / 2, INK);
         y += h + 20;
       });
@@ -328,17 +420,17 @@ function place(card: Card, look: (typeof LOOKS)[number], measure: Measure, scale
       const h = 118 + Math.max(...ends.map((e) => e.height));
       [`모두 "네"`, `하나라도 "아니요"`].forEach((name, i) => {
         const x = pad + i * (half + 24);
-        box(x, y, half, h, i ? "#d9f0e3" : "#ffe9c9");
+        box(x, y, half, h, i ? WHITE : tone.hill);
         put(fit(name, "bold", 32, half - 76, 1), "bold", x + 38, y + 32, INK);
-        put(ends[i], "display", x + 38, y + 84, i ? GREEN : INK);
+        put(ends[i], "display", x + 38, y + 84, i ? tone.deep : INK);
       });
       y += h;
     }
     const source = fit(card.source, "body", MIN_TEXT, right - pad, 3);
     put(source, "body", pad, y + 26, SOFT);
-    return { height: Math.ceil(y + 26 + source.height + 44), back: look.back, shapes, problem: null };
+    return { height: Math.ceil(y + 26 + source.height + 44), back: tone.back, shapes, problem: null };
   } catch (e) {
-    if (e instanceof TooLong) return { problem: "글이 너무 길어 다 들어가지 않아요" };
+    if (e instanceof TooLong) return { problem: TOO_LONG };
     throw e;
   }
 }

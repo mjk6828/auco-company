@@ -558,6 +558,7 @@ function DeliverableCard({
           format={format}
           title={run.title}
           date={new Date(run.created_at)}
+          run={run.id}
         />
       )}
       <div className="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label="결과물 평가">

@@ -1,4 +1,4 @@
-import { HILL, SCENES, thing, type Stroke } from "../model/cardArt";
+import { HILL, thing, type Stroke } from "../model/cardArt";
 import { CARD_WIDTH, type CardFont, type Layout, type Measure } from "../model/blogCard";
 
 /** The letters of the app as the canvas needs them. Hangul comes in slices, so the ones for this text are fetched first. */
@@ -60,16 +60,13 @@ export function drawCard(canvas: HTMLCanvasElement, layout: Extract<Layout, { pr
   pen.fillStyle = layout.back;
   pen.fillRect(0, 0, canvas.width, canvas.height);
   for (const s of layout.shapes) {
-    if (s.kind === "art") {
+    if (s.kind === "hill" || s.kind === "thing") {
       pen.save();
-      pen.translate(0, s.y);
-      stroke(pen, HILL);
-      for (const [name, x, y, scale] of SCENES[s.art]) {
-        pen.save();
-        pen.translate(x, y);
-        pen.scale(scale, scale);
-        for (const part of thing(name)) stroke(pen, part);
-        pen.restore();
+      pen.translate(s.kind === "hill" ? 0 : s.x, s.y);
+      if (s.kind === "hill") stroke(pen, { d: HILL, fill: s.fill, line: "" });
+      else {
+        pen.scale(s.scale, s.scale);
+        for (const part of thing(s.name)) stroke(pen, part);
       }
       pen.restore();
     } else if (s.kind === "box") {

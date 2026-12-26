@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CARD_WIDTH, cardWords, layoutCard, type Card, type Layout } from "../model/blogCard";
+import { ART_NAMES, CARD_WIDTH, FORMS, TONES, cardWords, layoutCard, lookOf, readLook, type Card, type Layout, type Look } from "../model/blogCard";
 import { blogPieces, charCount, fileName, type BlogFields, type BlogPiece } from "../model/exportResult";
 import { cardPng, drawCard, loadCardFonts, type CardFonts } from "./blogCardImage";
 import { FAILED, copyImage, copyRich, copyText, download } from "./clipboard";
@@ -13,12 +13,13 @@ type Step = { kind: "title"; text: string } | BlogPiece;
 /** 📝 the post as pieces to paste in order into the blog's write page: the title, then words and 🎨 pictures in turn (Naver
  * takes them only apart), each with 복사, and one button that copies the next. A piece stays marked as copied: the owner
  * goes back and forth between two windows. */
-export function BlogPanel({ fields, fileTitle, date }: { fields: BlogFields; fileTitle: string; date: Date | null }) {
+export function BlogPanel({ fields, fileTitle, date, run }: { fields: BlogFields; fileTitle: string; date: Date | null; /** The run's id: its pictures' look. */ run: number }) {
+  const [look, setLook] = useState<Look>(() => keptLook(run) ?? lookOf(run));
   const cards = useMemo(() => blogPieces(fields).pieces.some((p) => p.kind === "image"), [fields]);
   const fonts = useCardFonts(cards ? fields.body : "");
   const { pieces, tags, problems } = useMemo(
-    () => blogPieces(fields, (card, i) => fonts && layoutCard(card, i, fonts.measure).problem),
-    [fields, fonts],
+    () => blogPieces(fields, (card) => fonts && layoutCard(card, look, fonts.measure).problem),
+    [fields, fonts, look],
   );
   const [copied, setCopied] = useState<number[]>([]);
   const [last, setLast] = useState(-1);
@@ -27,6 +28,8 @@ export function BlogPanel({ fields, fileTitle, date }: { fields: BlogFields; fil
   const steps: Step[] = [...(fields.title ? [{ kind: "title" as const, text: fields.title }] : []), ...pieces];
   const pictures = steps.some((s) => s.kind === "image");
   const waiting = cards && !fonts;
+  const first = steps.find((s) => s.kind === "image" && s.card.kind === "cover");
+  const coverArt = first?.kind === "image" && first.card.kind === "cover" ? first.card.art : null;
   const nameOf = (s: Step, i: number) =>
     `${i + 1}. ${s.kind === "title" ? "제목" : s.kind === "image" ? `그림 ${s.n}` : pictures ? "글" : `본문${tags && "·태그"}`}`;
   const left = steps.map((_, i) => i).filter((i) => !copied.includes(i));
@@ -40,7 +43,7 @@ export function BlogPanel({ fields, fileTitle, date }: { fields: BlogFields; fil
         : s.kind === "text"
           ? copyRich(s.html, s.plain)
           : fonts
-            ? copyImage(cardPng(layoutCard(s.card, s.index, fonts.measure), fonts))
+            ? copyImage(cardPng(layoutCard(s.card, look, fonts.measure), fonts))
             : Promise.reject(new Error("not ready"));
     work.then(
       (rich) => {
@@ -52,9 +55,20 @@ export function BlogPanel({ fields, fileTitle, date }: { fields: BlogFields; fil
     );
   }
 
+  /** The pictures copied before are the old ones, so they are to be copied again. */
+  function change(to: Partial<Look>) {
+    const changed = { ...look, ...to };
+    setLook(changed);
+    keepLook(run, changed);
+    setCopied((c) => c.filter((i) => steps[i]?.kind !== "image"));
+    setLast(-1);
+    const again = copied.some((i) => steps[i]?.kind === "image");
+    setNote(again ? { line: "그림 모양이 바뀌었어요. 네이버에 이미 넣은 그림은 지우고 다시 복사해 주세요.", bad: false } : null);
+  }
+
   function save(s: Extract<Step, { kind: "image" }>) {
     if (!fonts) return;
-    cardPng(layoutCard(s.card, s.index, fonts.measure), fonts).then(
+    cardPng(layoutCard(s.card, look, fonts.measure), fonts).then(
       (png) => download(fileName(`${fileTitle} 그림 ${s.n}`, date, "png"), png),
       () => setNote({ line: "그림을 저장하지 못했어요.", bad: true }),
     );
@@ -80,6 +94,33 @@ export function BlogPanel({ fields, fileTitle, date }: { fields: BlogFields; fil
           ⚠️ {p}
         </p>
       ))}
+      {fonts && pictures && (
+        <div className="flex flex-wrap items-center gap-1 text-xs text-ink-soft" role="group" aria-label="그림 모양 바꾸기">
+          <span>그림 모양</span>
+          <button type="button" className="btn btn-ghost !px-2 !py-0.5 text-xs" onClick={() => change({ tone: (look.tone + 1) % TONES.length })}>
+            🎨 다른 색 ({TONES[look.tone].name})
+          </button>
+          {coverArt && (
+            <>
+              <button type="button" className="btn btn-ghost !px-2 !py-0.5 text-xs" onClick={() => change({ form: (look.form + 1) % FORMS.length })}>
+                📐 다른 배치 ({FORMS[look.form]})
+              </button>
+              <label className="flex items-center gap-1">
+                🖼 표지 그림
+                <select
+                  className="rounded-lg border-2 border-[#cfeedd] bg-white px-1 py-0.5 text-xs"
+                  value={look.art ?? coverArt}
+                  onChange={(e) => change({ art: ART_NAMES.find((a) => a === e.target.value) ?? null })}
+                >
+                  {ART_NAMES.map((a) => (
+                    <option key={a}>{a}</option>
+                  ))}
+                </select>
+              </label>
+            </>
+          )}
+        </div>
+      )}
       {waiting ? (
         <p className="px-2 py-1 text-sm text-ink-soft">🎨 그림을 그리고 있어요…</p>
       ) : (
@@ -97,7 +138,7 @@ export function BlogPanel({ fields, fileTitle, date }: { fields: BlogFields; fil
                   ⬇️
                 </button>
               </CopyRow>
-              {fonts && <Picture card={s.card} index={s.index} fonts={fonts} />}
+              {fonts && <Picture card={s.card} look={look} fonts={fonts} />}
               {s.warnings.map((w) => (
                 <p key={w} className="break-words px-2 text-xs text-[#a86a10]">
                   👀 {w}
@@ -138,6 +179,25 @@ export function BlogPanel({ fields, fileTitle, date }: { fields: BlogFields; fil
   );
 }
 
+const lookKey = (run: number) => `auco:card-look:${run}`;
+
+/** The look the owner chose for this run in this browser. */
+function keptLook(run: number): Look | null {
+  try {
+    return readLook(localStorage.getItem(lookKey(run)));
+  } catch {
+    return null;
+  }
+}
+
+function keepLook(run: number, look: Look) {
+  try {
+    localStorage.setItem(lookKey(run), JSON.stringify(look));
+  } catch {
+    // only for next time: the picture has changed anyway
+  }
+}
+
 /** `text`: all the letters the pictures may need ("" no pictures). */
 function useCardFonts(text: string): CardFonts | null {
   const [fonts, setFonts] = useState<CardFonts | null>(null);
@@ -153,10 +213,10 @@ function useCardFonts(text: string): CardFonts | null {
 }
 
 /** The picture as it will be copied (click: larger). */
-function Picture({ card, index, fonts }: { card: Card; index: number; fonts: CardFonts }) {
+function Picture({ card, look, fonts }: { card: Card; look: Look; fonts: CardFonts }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [large, setLarge] = useState(false);
-  const layout: Layout = useMemo(() => layoutCard(card, index, fonts.measure), [card, index, fonts]);
+  const layout: Layout = useMemo(() => layoutCard(card, look, fonts.measure), [card, look, fonts]);
   useEffect(() => {
     if (ref.current && layout.problem === null) drawCard(ref.current, layout, fonts);
   }, [layout, fonts]);
