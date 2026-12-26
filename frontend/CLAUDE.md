@@ -29,7 +29,7 @@ src/
 │  ├─ divisions/               🏢 본부 보드(DivisionBoard: 본부 이슈 등록·본부 회의록·나누기 안 카드 SplitCard·팀 몫 진행판·본부 보고), model/board, 팀 정보는 /api/offices를 직접 읽음(office에 기대지 않음)
 │  ├─ issues/                  📌 이슈 보드(IssueBoard)·상세·회의록·업무 계획 카드, 🐙 GitHub 가져오기(GitHubImport)·보고 올리기(GitHubReportPost: 미리 보기에서 고친 글만, 경고 문구), ✅ 완료의 GitHub 닫기 체크(기본 꺼짐), model/github: 링크는 github.com 이슈·댓글 주소만 href, 이슈 훅, 보드 계산
 │  ├─ workflow/                📋 레시피(코드 이름은 workflow) 화면(WorkflowStudio: 레시피 카드 RecipeCard·편집·실행 보기),
-│  │                           실행 보기(RunView: 단계 목록, 🙋 고르기 PickCard(후보는 에이전트 출력이라 글자로만, 번호와 task_id만 보냄; 편집기 스위치 ChooseBox), 그림은 "자세히", 🎁 결과물 카드·📋 복사·👍✏️👎 평가·💬 이 결과로 레시피 고치기(편집기를 열고 그 실행을 보며 바로 고치기,
+│  │                           실행 보기(RunView: 단계 목록, 🙋 고르기 PickCard(후보는 에이전트 출력이라 글자로만, 번호와 task_id만 보냄; 편집기 스위치 ChooseBox; 끝난 실행의 `pick_again`은 같은 카드로 🙋 다른 후보로 또 하기 → 새 실행을 엶), 그림은 "자세히", 🎁 결과물 카드·📋 복사·👍✏️👎 평가·💬 이 결과로 레시피 고치기(편집기를 열고 그 실행을 보며 바로 고치기,
 │  │                           레시피가 지워진 실행엔 없음), 결과물 모양별 ResultTools: 📝 블로그 차례로 복사(BlogPanel: 제목 → 글·🎨 그림 조각 → 태그를 끝에 붙인 마지막 글, 네이버 글쓰기 열기 링크는 상수 주소만; 그림은 직원이 ```카드에 쓴 글·숫자를 앱이 canvas에 글자로만 그림 — model/blogCard 읽기·숫자 대조·배치, model/cardArt 원본 그림, components/blogCardImage; "## 본문"이 없으면 통째로 블로그용 복사)·📺 유튜브 칸별 복사·⬇️ 파일 저장, model/exportResult), WorkflowCanvas(SVG 화살표 + 노드 카드,
 │  │                           📤 발행(components/Publish: 결과물 카드의 📤 올리기 미리 보기 — sticky Modal, 본문은 textarea 글만, PR 링크는 github.com PR 주소만 href —,
 │  │                           레시피 카드의 발행 기록·🤖 제안·"자동 올리기를 껐어요", 편집 화면의 발행 단계·브랜치 칸; model/publish, usePublications·usePublishPreview),

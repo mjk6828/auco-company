@@ -376,7 +376,8 @@ class ListRecipeUsage:
     def __call__(self, office_id: int) -> list[RecipeUsage]:
         out: list[RecipeUsage] = []
         for wf in self.workflows.list_by_office(office_id):
-            done = [r.id for r in self.runs.list_by_workflow(wf.id or 0, AVG_RUNS * 4) if r.status is RunStatus.DONE]
+            recent = self.runs.list_by_workflow(wf.id or 0, AVG_RUNS * 4, whole=True)
+            done = [r.id for r in recent if r.status is RunStatus.DONE]
             per_run: dict[int, Totals] = {}
             for rec in self.log.for_runs([i for i in done if i is not None]):
                 per_run.setdefault(rec.tag.run_id or 0, Totals()).add(rec.numbers)

@@ -81,5 +81,10 @@ class FoundPages:
         while len(self._runs) > MAX_RUNS:
             self._runs.popitem(last=False)
 
+    def take_over(self, run: RunKey, earlier: RunKey) -> None:
+        """🙋 a run that goes on from an earlier one's research has seen what that one saw."""
+        if earlier in self._runs:
+            self.add(run, tuple(self._runs[earlier]))
+
     def has(self, run: RunKey, key: str) -> bool:
         return key in self._runs.get(run, ())

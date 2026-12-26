@@ -236,13 +236,16 @@ export interface WorkflowRun {
   choosing?: Choosing[];
   /** 🙋 step → what the owner picked (`own`: their words, else agent output: text only). */
   picks?: Record<string, { name: string; own: boolean }>;
+  /** 🙋 다른 후보로 또 하기: the run whose earlier steps' results this one took over. */
+  again_of?: number | null;
 }
 
 /** 🙋 a step waiting for the owner's pick, and what its report (`task_id`) offers (agent output: text only). */
 export interface ToPick {
   node: string;
   task_id: number;
-  offers: { name: string; why: string }[];
+  /** `picked`: already picked from this research (only in `pick_again`). */
+  offers: { name: string; why: string; picked?: boolean }[];
 }
 
 /** 🎁 one finished result on the shelf. */
@@ -269,6 +272,8 @@ export interface RunDetail {
   /** Every task the run made, oldest first (a retried node has more than one). Results are agent output. */
   tasks: Task[];
   to_pick?: ToPick[];
+  /** 🙋 steps to pick from again, once the run is over. */
+  pick_again?: ToPick[];
 }
 
 /** ⏰ a workflow's schedule (backend work/application/schedules.py `ScheduleView`). Times: this computer's. */

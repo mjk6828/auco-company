@@ -10,7 +10,7 @@ import { useSchedules } from "../hooks/useSchedules";
 import { useWorkflows } from "../hooks/useWorkflows";
 import { newRecipeOf } from "../model/aiDraft";
 import { lastRunOf, ratingEmoji } from "../model/recipe";
-import { statusLook } from "../model/run";
+import { pickedNames, statusLook } from "../model/run";
 import { schedulesOf } from "../model/schedule";
 import type { WorkflowDraft } from "../types";
 import { DraftDialog } from "./DraftDialog";
@@ -130,6 +130,7 @@ export function WorkflowStudio({
                 onClick={() => go({ kind: "run", id: r.id })}
               >
                 <span className="block truncate">{r.title}</span>
+                {pickedNames(r) && <span className="block truncate text-[11px] text-ink-soft">🙋 {pickedNames(r)}</span>}
                 <span className={`mt-0.5 inline-block rounded-full px-2 text-[11px] ${statusLook(r).cls}`}>
                   {statusLook(r).label}
                 </span>
@@ -227,6 +228,10 @@ export function WorkflowStudio({
             approvals={approvals}
             workflows={workflows}
             onFixRecipe={(id, runId, words) => go({ kind: "workflow", id, fix: { runId, words, n: ++fixes } })}
+            onStarted={(r) => {
+              changed(r);
+              go({ kind: "run", id: r.id });
+            }}
           />
         )}
         {!shown && loaded && workflows.length === 0 && (

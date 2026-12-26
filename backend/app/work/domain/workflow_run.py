@@ -22,11 +22,13 @@ from typing import Any, Optional
 from ...shared.domain import Conflict, Invalid, iso, utcnow
 from ...shared.prompt_blocks import visible_text
 from . import grants as step_grants
-from .workflow import STEP_GONE, Edge, Node, Workflow, between, forward, is_branch, parents, topological
+from .workflow import STEP_GONE, Edge, Node, Workflow, after, between, forward, is_branch, parents, topological
 
 MAX_FAILURE = 300
 MAX_OWN_PICK = 200  # 🙋 직접 적기
 PICK_ONE = "하나를 고르거나 직접 적어 주세요."
+NOT_OVER = "아직 끝나지 않은 실행이에요. 끝난 뒤에 다시 골라 주세요."
+MEMBERS_GONE = "남은 노드의 직원이 사무실에 없어요. 워크플로우에서 직원을 바꿔 새로 실행해 주세요."
 NOT_PICKED = "고르지 않아서 다음 예약 때 넘어갔어요."
 MAX_ROUNDS = 2  # ↩ times one 다시 arrow may be taken in a run
 MAX_RUNS_PER_NODE = 3  # a run runs at most (nodes × this) steps, ↩ included
@@ -107,6 +109,7 @@ class WorkflowRun:
     # 🔀 every pick: {node, source, target (None: no path, the run goes on), again, when, by: app|owner, reason, at}
     choices: list[dict[str, Any]] = field(default_factory=list)
     picked: dict[str, Pick] = field(default_factory=dict)  # 🙋 step → what the owner picked from its report
+    again_of: Optional[int] = None  # 🙋 다른 후보로 또 하기: the run that did the steps before the pick
     version: int = 1  # bumped by every change: the repository's conditional save checks it
     id: Optional[int] = None
     created_at: datetime = field(default_factory=utcnow)
@@ -130,6 +133,75 @@ class WorkflowRun:
         )
         run._settle()
         return run
+
+    # ---------- 🙋 다른 후보로 또 하기 (docs/specs/2026-12-26-pick-again.md) ----------
+
+    def can_pick_again(self) -> list[str]:
+        """The 🙋 steps whose report is there to pick from again, once the run is over (or stopped)."""
+        if self.status.is_active:
+            return []
+        done = [i for i in self.order() if self.node(i).choose and self.states[i] is NodeState.DONE]
+        return [i for i in done if after(self.edges, i)]  # a last step's pick leads nowhere
+
+    def pick_again(
+        self, node_id: str, pick: Pick, members: set[int], recipe: Optional[Workflow]
+    ) -> tuple[WorkflowRun, list[str]]:
+        """A new run of this one's picture that goes on from another pick, and the steps whose results it takes over:
+        the 🙋 step and the finished ones not after it. Every step after it runs from the start. This run stays.
+        🔑 only what its steps and the recipe as it is now both allow: a grant taken back stays taken back."""
+        self.node(node_id)
+        if self.status.is_active:
+            raise Conflict(NOT_OVER)
+        if node_id not in self.can_pick_again():
+            raise Conflict("다시 고를 수 있는 단계가 아니에요.")
+        later = after(self.edges, node_id) - {node_id}
+        worked = (NodeState.DONE, NodeState.PASSED, NodeState.WAITING, NodeState.CHOOSING, NodeState.PICK)
+        kept = {i for i, s in self.states.items() if s in worked and i not in later and i != node_id}
+        now = {(n.id, n.employee_id): n.grants for n in recipe.nodes} if recipe else {}
+        run = WorkflowRun(
+            office_id=self.office_id,
+            workflow_id=self.workflow_id,
+            title=self.title,
+            nodes=tuple(
+                replace(n, grants=tuple(g for g in n.grants if g in now.get((n.id, n.employee_id), ())))
+                for n in self.nodes
+            ),
+            edges=self.edges,
+            inputs=dict(self.inputs),
+            states={i: s if i in kept else NodeState.PENDING for i, s in self.states.items()},
+            deliverable=self.deliverable,
+            rounds={k: v for k, v in self.rounds.items() if any(e.key == k and e.source in kept for e in self.edges)},
+            choices=[dict(c) for c in self.choices if c["node"] in kept],
+            picked={i: p for i, p in self.picked.items() if i in kept},
+            again_of=self.again_of or self.id,
+        )
+        for i in kept:
+            run.states[i] = self._left_at(i)
+        run.states[node_id] = NodeState.WAITING
+        run.hand_off(node_id, pick)
+        if not run.still_to_run() <= members:
+            raise Conflict(MEMBERS_GONE)
+        return run, [i for i in run.order() if i == node_id or (i in kept and run.states[i] is not NodeState.PASSED)]
+
+    def _left_at(self, node_id: str) -> NodeState:
+        """Where a step whose work is done really was. ■ (and ⏰ moving on) marks one that still waited for the owner's
+        ✋ check, 🙋 pick or 🔀 path as done: a run that goes on from here asks for it."""
+        state = self.states[node_id]
+        if state is NodeState.CHOOSING:
+            return NodeState.PICK
+        if state is not NodeState.DONE:
+            return state
+        node = self.node(node_id)
+        last = next((c for c in reversed(self.choices) if c["node"] == node_id), None)
+        chosen = last is not None and not last.get("again")
+        # a step after it that got to work shows it was handed on (one cut off at work doesn't: it is asked again)
+        idle = (NodeState.PENDING, NodeState.SKIPPED, NodeState.PASSED)
+        went_on = chosen or any(e.source == node_id and self.states[e.target] not in idle for e in forward(self.edges))
+        if node.choose and node_id not in self.picked:
+            return NodeState.WAITING
+        if node.confirm and not node.choose and self.status is RunStatus.CANCELLED and not went_on:
+            return NodeState.WAITING
+        return NodeState.PICK if is_branch(self.edges, node_id) and not chosen else state
 
     # ---------- reading ----------
 
@@ -356,7 +428,7 @@ class WorkflowRun:
         if self.status is not RunStatus.FAILED:
             raise Conflict("멈춘 워크플로우만 다시 할 수 있어요.")
         if not self.still_to_run() <= members:
-            raise Conflict("남은 노드의 직원이 사무실에 없어요. 워크플로우에서 직원을 바꿔 새로 실행해 주세요.")
+            raise Conflict(MEMBERS_GONE)
         for i, s in self.states.items():
             if s is NodeState.FAILED:
                 self.states[i] = NodeState.PENDING

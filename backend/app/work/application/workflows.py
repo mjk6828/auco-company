@@ -13,6 +13,7 @@ from ...shared.events import EventBus
 from ..domain import meeting_brief as brief
 from ..domain.candidates import candidates
 from ..domain.events import RunChanged, TaskChanged, WorkflowRemoved, WorkflowSaved
+from ..domain.found_pages import FoundPages, run_key
 from ..domain.ports import (
     MemberDirectory,
     RunRepository,
@@ -25,7 +26,7 @@ from ..domain.ports import (
 from ..domain.result_title import matches, result_title
 from ..domain.task import Task, TaskKind, TaskStatus
 from ..domain.workflow import KEEP, Edge, FieldHint, Node, PublishTarget, Workflow
-from ..domain.workflow_run import NodeState, Pick, Rating, RunStatus, WorkflowRun
+from ..domain.workflow_run import PICK_ONE, NodeState, Pick, Rating, RunStatus, WorkflowRun
 from .use_cases import CancelTask, TaskView, task_view
 
 log = logging.getLogger(__name__)
@@ -37,6 +38,8 @@ CANCEL_TRIES = 30
 RESTARTED = "서버가 다시 켜지면서 하던 노드가 멈췄어요."
 LEFT = "노드를 맡은 직원이 사무실을 떠났어요."
 MISSING = "노드를 맡은 직원이 사무실에 없어요."
+BUSY = "이 레시피가 지금 일하고 있어요. 끝난 뒤에 골라 주세요."
+BUSY_AGAIN = "이 실행에서 다른 후보로 이어 한 실행이 일하고 있어요. 끝난 뒤에 다시 해 주세요."
 CHANGED = "그사이 워크플로우가 바뀌었어요. 다시 확인해 주세요."
 
 
@@ -106,6 +109,7 @@ class PickView:
 class OfferView:
     name: str  # agent output: text only
     why: str
+    picked: bool = False  # 🙋 already picked from this research
 
 
 @dataclass(frozen=True)
@@ -137,6 +141,7 @@ class RunView:
     choices: list[dict[str, Any]] = field(default_factory=list)  # 🔀 every pick, oldest first
     choosing: list[ChoosingView] = field(default_factory=list)  # 🔀 nodes waiting for a path
     picks: dict[str, PickView] = field(default_factory=dict)  # 🙋 step → what the owner picked
+    again_of: Optional[int] = None  # 🙋 the run whose earlier steps' results it took over
 
 
 @dataclass(frozen=True)
@@ -144,6 +149,7 @@ class RunDetail:
     run: RunView
     tasks: list[TaskView]  # every task the run made, oldest first (a retried node has more than one)
     to_pick: list[ToPickView] = field(default_factory=list)  # 🙋 steps waiting for the owner's pick
+    pick_again: list[ToPickView] = field(default_factory=list)  # 🙋 다른 후보로 또 하기, once it is over
 
 
 def _node_views(nodes: tuple[Node, ...]) -> list[NodeView]:
@@ -211,6 +217,7 @@ def run_view(r: WorkflowRun) -> RunView:
             for i in r.choosing()
         ],
         picks={k: PickView(p.name, p.own) for k, p in r.picked.items()},
+        again_of=r.again_of,
     )
 
 
@@ -218,8 +225,21 @@ def _last_done(tasks: list[Task], node_id: str) -> Optional[Task]:
     return next((t for t in reversed(tasks) if t.node_id == node_id and t.status is TaskStatus.DONE), None)
 
 
-def _offers(task: Task) -> list[OfferView]:
-    return [OfferView(c.name, c.why) for c in candidates(task.result or "")]
+def _offers(task: Task, picked: Iterable[str] = ()) -> list[OfferView]:
+    """`picked`: the whole text of what was already picked from it."""
+    gone = set(picked)
+    return [OfferView(c.name, c.why, c.text in gone) for c in candidates(task.result or "")]
+
+
+def _working(runs: Iterable[WorkflowRun]) -> bool:
+    return any(r.status.is_active and not r.only_waits_for_a_pick() for r in runs)
+
+
+def _same_research(runs: RunRepository, run: WorkflowRun) -> list[WorkflowRun]:
+    """The run that did the research, and every one that went on from it."""
+    first = run.again_of or run.id or 0
+    source = runs.get(first)
+    return ([source] if source else []) + runs.list_again(first)
 
 
 @dataclass(frozen=True)
@@ -658,6 +678,47 @@ class HandOffNode(_Runs):
         return Pick(one.text, one.name)
 
 
+class PickAgain(HandOffNode):
+    """🙋 다른 후보로 또 하기: another pick from a finished run's report, as a new run. The steps up to the pick are not
+    done again: their results are copied into it."""
+
+    def __init__(  # noqa: PLR0913
+        self,
+        runs: RunRepository,
+        tasks: TaskRepository,
+        members: MemberDirectory,
+        queue: TaskQueue,
+        bus: EventBus,
+        workflows: WorkflowRepository,
+        found: FoundPages,
+    ) -> None:
+        super().__init__(runs, tasks, members, queue, bus)
+        self.workflows, self.found = workflows, found
+
+    async def __call__(self, run_id: int, node_id: str, choice: Optional[ChoiceIn] = None) -> RunView:
+        source = _load_run(self.runs, run_id)
+        if choice is None:
+            raise Invalid(PICK_ONE)
+        recipe = self.workflows.get(source.workflow_id) if source.workflow_id is not None else None
+        pick = self._picked(source, node_id, choice)
+        run, kept = source.pick_again(node_id, pick, self._present(source), recipe)
+        others = _same_research(self.runs, source)
+        if source.workflow_id is not None:
+            others += self.runs.list_unfinished(source.workflow_id)
+        if _working(others):
+            raise Conflict(BUSY)  # both would write the same files
+        run = self.runs.add(run)
+        self.found.take_over(run_key(run.id or 0, run.created_at), run_key(run_id, source.created_at))
+        earlier = self.tasks.list_by_run(run_id)
+        for i in kept:
+            done = _last_done(earlier, i)
+            if done is not None:
+                self.tasks.save(self.tasks.add(done.taken_over(run.id or 0)))  # save: its diary line
+        more = self._advance(run)
+        await self._announce(_Changes(run=run, tasks=more.tasks + self._final_report(run)))
+        return run_view(run)
+
+
 class RetryRun(_Runs):
     """🔁 실패한 곳부터 다시: the failed nodes run again (with the same earlier results)."""
 
@@ -665,6 +726,8 @@ class RetryRun(_Runs):
         run = _load_run(self.runs, run_id)
         version = run.version
         run.retry(self._present(run))
+        if _working(r for r in _same_research(self.runs, run) if r.id != run.id):
+            raise Conflict(BUSY_AGAIN)  # 🙋 both would write the same files
         if not self.runs.save(run, expect=version):
             raise Conflict(CHANGED)
         done = self._advance(run)
@@ -780,7 +843,14 @@ class GetRun:
         tasks = self.tasks.list_by_run(run_id)
         waiting = [n.id for n in run.nodes if n.choose and run.states[n.id] is NodeState.WAITING]
         to_pick = [ToPickView(i, t.id or 0, _offers(t)) for i in waiting if (t := _last_done(tasks, i))]
-        return RunDetail(run_view(run), [task_view(t) for t in tasks], to_pick)
+        again = []
+        if ids := run.can_pick_again():
+            family = _same_research(self.runs, run)
+            for i in ids:
+                if t := _last_done(tasks, i):
+                    picked = [r.picked[i].text for r in family if i in r.picked and not r.picked[i].own]
+                    again.append(ToPickView(i, t.id or 0, _offers(t, picked)))
+        return RunDetail(run_view(run), [task_view(t) for t in tasks], to_pick, again)
 
 
 class ClearOfficeWorkflows:

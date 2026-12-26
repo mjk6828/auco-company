@@ -304,6 +304,7 @@ def create_app(
     run_deps = (run_repo, task_repo, members, queue, bus)
     start_run, advance_run = workflow_cases.StartRun(*run_deps, workflow_repo), workflow_cases.AdvanceRun(*run_deps)
     hand_off_node, retry_run = workflow_cases.HandOffNode(*run_deps), workflow_cases.RetryRun(*run_deps)
+    pick_again = workflow_cases.PickAgain(*run_deps, workflow_repo, found_pages)
     cancel_run = workflow_cases.CancelRun(run_repo, task_repo, cancel, bus)
     rate_run = workflow_cases.RateRun(run_repo, bus)
     pick_path = run_paths.PickPath(*run_deps)
@@ -527,6 +528,7 @@ def create_app(
             workflow_cases.ListResults(run_repo, task_repo),
             get_run,
             hand_off_node,
+            pick_again,
             retry_run,
             cancel_run,
             rate_run,
