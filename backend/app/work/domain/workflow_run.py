@@ -155,8 +155,8 @@ class WorkflowRun:
         if node_id not in self.can_pick_again():
             raise Conflict("다시 고를 수 있는 단계가 아니에요.")
         later = after(self.edges, node_id) - {node_id}
-        over = (NodeState.DONE, NodeState.PASSED)
-        kept = {i for i, s in self.states.items() if s in over and i not in later and i != node_id}
+        worked = (NodeState.DONE, NodeState.PASSED, NodeState.WAITING, NodeState.CHOOSING, NodeState.PICK)
+        kept = {i for i, s in self.states.items() if s in worked and i not in later and i != node_id}
         now = {(n.id, n.employee_id): n.grants for n in recipe.nodes} if recipe else {}
         run = WorkflowRun(
             office_id=self.office_id,
@@ -175,15 +175,33 @@ class WorkflowRun:
             picked={i: p for i, p in self.picked.items() if i in kept},
             again_of=self.again_of or self.id,
         )
-        for i in kept:  # 🔀 stopped before its path was picked: the owner picks it
-            last = next((c for c in reversed(run.choices) if c["node"] == i), None)
-            if run.states[i] is NodeState.DONE and is_branch(run.edges, i) and (last is None or last.get("again")):
-                run.states[i] = NodeState.PICK
+        for i in kept:
+            run.states[i] = self._left_at(i)
         run.states[node_id] = NodeState.WAITING
         run.hand_off(node_id, pick)
         if not run.still_to_run() <= members:
             raise Conflict(MEMBERS_GONE)
-        return run, [i for i in run.order() if i == node_id or run.states[i] in (NodeState.DONE, NodeState.PICK)]
+        return run, [i for i in run.order() if i == node_id or (i in kept and run.states[i] is not NodeState.PASSED)]
+
+    def _left_at(self, node_id: str) -> NodeState:
+        """Where a step whose work is done really was. ■ (and ⏰ moving on) marks one that still waited for the owner's
+        ✋ check, 🙋 pick or 🔀 path as done: a run that goes on from here asks for it."""
+        state = self.states[node_id]
+        if state is NodeState.CHOOSING:
+            return NodeState.PICK
+        if state is not NodeState.DONE:
+            return state
+        node = self.node(node_id)
+        last = next((c for c in reversed(self.choices) if c["node"] == node_id), None)
+        chosen = last is not None and not last.get("again")
+        # a step after it that got to work shows it was handed on (one cut off at work doesn't: it is asked again)
+        idle = (NodeState.PENDING, NodeState.SKIPPED, NodeState.PASSED)
+        went_on = chosen or any(e.source == node_id and self.states[e.target] not in idle for e in forward(self.edges))
+        if node.choose and node_id not in self.picked:
+            return NodeState.WAITING
+        if node.confirm and not node.choose and self.status is RunStatus.CANCELLED and not went_on:
+            return NodeState.WAITING
+        return NodeState.PICK if is_branch(self.edges, node_id) and not chosen else state
 
     # ---------- reading ----------
 

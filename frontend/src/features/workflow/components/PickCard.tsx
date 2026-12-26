@@ -22,6 +22,11 @@ export function ChooseBox({ node, onChange }: { node: WorkflowNode; onChange: (c
   );
 }
 
+/** Opened by a button that went away: the keyboard goes on from here. */
+function focusOnce(el: HTMLElement | null) {
+  el?.focus();
+}
+
 /** 🙋 A step waiting for the owner's pick: its report, what it offers, or the owner's own line (the report and the
  * offers are agent output: text only). Choosing marks it; the button sends it. */
 export function PickCard({
@@ -58,7 +63,9 @@ export function PickCard({
   return (
     <section className="card flex flex-col gap-3 border-2 border-[#ffb7cd] p-4" aria-label="고르기">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="font-display text-lg">{again ? "🙋 이번에는 무엇으로 할까요?" : "🙋 하나를 골라 주세요"}</h3>
+        <h3 className="font-display text-lg outline-none" tabIndex={again ? -1 : undefined} ref={again ? focusOnce : undefined}>
+          {again ? "🙋 이번에는 무엇으로 할까요?" : "🙋 하나를 골라 주세요"}
+        </h3>
         {onClose && (
           <button type="button" className="btn btn-ghost !py-1" onClick={onClose}>
             닫기

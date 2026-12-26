@@ -3,6 +3,7 @@ Docs: docs/specs/2026-12-26-pick-again.md"""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 
@@ -13,9 +14,12 @@ from app.work.domain.found_pages import FoundPages
 from app.work.domain.ports import AgentEnd, AgentOutcome
 from app.work.domain.workflow import Edge, Node, Workflow
 from app.work.domain.workflow_run import NodeState, Pick, RunStatus, WorkflowRun
+from tests.fakes import FakeTracker
 
 from ..conftest import Api
 from .test_pick_flow import hand_off, prompts, recipe, waiting
+from .test_publish_flow import recipe as publishing
+from .test_usage_flow import USED
 from .test_workflow_flow import detail, run
 from .test_workflow_schedule import plan, runs, tick, when
 
@@ -126,6 +130,71 @@ def test_the_unattended_check_does_not_count_it(api: Api):
     assert api.call("GET", f"/api/workflows/{wf['id']}/readiness")["runs_seen"] == 1
 
 
+def test_the_failed_run_waits_while_the_new_one_works(api: Api):
+    office = api.office()
+    wf = recipe(api, office)
+    usual = api.runner.outcome
+    api.runner.outcome = lambda r: (
+        AgentOutcome(AgentEnd.FAILED, error="멈춤", session_id="s") if r.prompt.startswith("초안") else usual(r)
+    )
+    r = run(api, wf)
+    waiting(api, r["id"])
+    hand_off(api, r["id"], text="하나")
+    api.wait(lambda: detail(api, r["id"])["run"]["status"] == "failed", "stopped")
+    api.runner.outcome, api.runner.hold = usual, True
+    new = again(api, r["id"], text="둘")
+    api.call("POST", f"/api/runs/{r['id']}/retry", 409)
+    api.runner.hold = False
+    api.wait(lambda: api.runner.running(), "working")
+    api.runner.release(api.runner.running()[0])
+    prompts(api, new["id"])
+    api.call("POST", f"/api/runs/{r['id']}/retry")
+    api.wait(lambda: detail(api, r["id"])["run"]["status"] == "done", "retried")
+
+
+def test_the_recipe_mean_is_of_whole_runs(api: Api):
+    office = api.office()
+    wf = recipe(api, office)
+    usual = api.runner.outcome
+    api.runner.outcome = lambda r: replace(usual(r), usage=USED)
+    r = run(api, wf)
+    waiting(api, r["id"])
+    hand_off(api, r["id"], text="하나")
+    prompts(api, r["id"])
+    prompts(api, again(api, r["id"], text="둘")["id"])
+    [mean] = api.call("GET", f"/api/offices/{office['id']}/recipe-usage")
+    assert (mean["runs"], mean["avg_tokens"]) == (1, 90)  # three steps, not a mean with the two of the new run
+
+
+def test_it_never_goes_into_the_first_runs_pull_request(api: Api, tracker: FakeTracker):
+    """The blanks are the same, so is the branch: 🤖 leaves it alone, and 📤 is refused once the branch went up."""
+    tracker.branches = {f"auco/fix-{i}" for i in range(6)}
+    office, wf = publishing(api)
+    nodes = [{**n, "confirm": n["id"] == "a", "choose": n["id"] == "a"} for n in wf["nodes"]]
+    body = {k: wf[k] for k in ("title", "edges", "version", "publish_to", "publish_stage")}
+    wf = api.call("PUT", f"/api/workflows/{wf['id']}", json={**body, "nodes": nodes})
+
+    def whole(i: int) -> int:
+        r = run(api, wf, 이슈="버그", 이름=f"fix-{i}")
+        waiting(api, r["id"])
+        hand_off(api, r["id"], text="하나")
+        api.wait(lambda: detail(api, r["id"])["run"]["status"] == "done", "done")
+        return r["id"]
+
+    for i in range(5):
+        last = whole(i)
+        api.call("POST", f"/api/runs/{last}/publish", 201, json={"title": f"t{i}"})
+        api.call("PUT", f"/api/runs/{last}/rating", json={"rating": "used"})
+    api.call("PUT", f"/api/workflows/{wf['id']}/auto-publish", json={"on": True})
+    new = again(api, last, text="둘")["id"]
+    api.wait(lambda: detail(api, new)["run"]["status"] == "done", "done")
+    assert not api.c.app.state.auto_publish._jobs and len(tracker.pulls) == 5
+    assert f"#{last}이 이 브랜치(auco/fix-4)" in api.call("GET", f"/api/runs/{new}/publish")["problem"]
+    api.call("POST", f"/api/runs/{new}/publish", 400, json={"title": "또"})
+    assert len(tracker.pulls) == 5
+    assert api.call("GET", f"/api/workflows/{wf['id']}")["publish_stage"] == "auto"
+
+
 # ---------- the aggregate ----------
 
 A, B, C, D = (Node(i, 1, "일") for i in "abcd")
@@ -173,6 +242,34 @@ def test_a_branch_cut_off_before_its_path_is_left_to_the_owner():
     states = {"a": NodeState.DONE, "b": NodeState.SKIPPED, "c": NodeState.DONE, "d": NodeState.SKIPPED}
     new, kept = over(wf, states, status=RunStatus.CANCELLED).pick_again("a", Pick.written("x"), {1}, wf)
     assert new.states["c"] is NodeState.PICK and new.status is RunStatus.WAITING and sorted(kept) == ["a", "c"]
+
+
+@pytest.mark.parametrize("beside", [{"choose": True}, {}])
+def test_a_check_or_pick_the_owner_never_gave_is_asked_for(beside: dict):
+    """■ marks a step that still waited for the owner as done: the new run does not take that for a yes."""
+    ask = Node("a", 1, "조사", True, choose=True)
+    wf = picture(ask, Node("b", 1, "일", True, **beside), C, edges=(Edge("a", "c"), Edge("b", "c")))
+    r = over(wf, {"a": NodeState.WAITING, "b": NodeState.WAITING, "c": NodeState.PENDING}, status=RunStatus.WAITING)
+    r.cancel()
+    new, kept = r.pick_again("a", Pick.written("x"), {1}, wf)
+    assert new.states["b"] is NodeState.WAITING and new.ready() == [] and new.status is RunStatus.WAITING
+    assert sorted(kept) == ["a", "b"]
+
+
+def test_a_check_already_given_is_not_asked_again():
+    ask = Node("b", 1, "조사", True, choose=True)
+    wf = picture(Node("a", 1, "일", True), ask, C, edges=(Edge("a", "b"), Edge("b", "c")))
+    states = {"a": NodeState.DONE, "b": NodeState.DONE, "c": NodeState.SKIPPED}
+    new, _ = over(wf, states, status=RunStatus.CANCELLED).pick_again("b", Pick.written("x"), {1}, wf)
+    assert new.states["a"] is NodeState.DONE and new.ready() == ["c"]
+
+
+def test_a_step_waiting_beside_a_failed_one_keeps_its_work():
+    ask = Node("a", 1, "조사", True, choose=True)
+    wf = picture(ask, B, Node("d", 1, "일", True), edges=(Edge("a", "b"),))
+    states = {"a": NodeState.DONE, "b": NodeState.FAILED, "d": NodeState.WAITING}
+    new, kept = over(wf, states, status=RunStatus.FAILED).pick_again("a", Pick.written("x"), {1}, wf)
+    assert new.states["d"] is NodeState.WAITING and new.ready() == ["b"] and sorted(kept) == ["a", "d"]
 
 
 def test_the_last_step_offers_nothing_to_pick_again():

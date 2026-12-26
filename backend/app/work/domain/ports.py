@@ -219,8 +219,8 @@ class RunRepository(Protocol):
         ...
 
     def list_by_office(self, office_id: int, limit: int) -> list[WorkflowRun]: ...
-    def list_by_workflow(self, workflow_id: int, limit: int) -> list[WorkflowRun]:
-        """Newest first."""
+    def list_by_workflow(self, workflow_id: int, limit: int, whole: bool = False) -> list[WorkflowRun]:
+        """Newest first. `whole`: without 🙋 다른 후보로 또 하기 runs, which skipped the first steps."""
         ...
 
     def list_done(self, office_id: int, before: Optional[int], limit: int) -> list[WorkflowRun]:

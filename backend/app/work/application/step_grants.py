@@ -92,7 +92,7 @@ class CheckReadiness:
             raise NotFound("워크플로우를 찾을 수 없어요.")
         ended = (RunStatus.DONE, RunStatus.FAILED)
         # 🙋 다른 후보로 또 하기 skipped the first steps: no proof that they don't ask
-        whole = [r for r in self.runs.list_by_workflow(workflow_id, RUNS_LOOKED) if r.again_of is None]
+        whole = self.runs.list_by_workflow(workflow_id, RUNS_LOOKED, whole=True)
         seen = [r for r in whole if r.status in ended][:RUNS_SEEN]
         if not seen:
             return ReadinessView(0, "unknown")

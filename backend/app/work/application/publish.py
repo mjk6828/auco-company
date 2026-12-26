@@ -48,6 +48,7 @@ GONE = "레시피가 지워져서 올릴 곳을 알 수 없어요."
 NOT_GITHUB = "사무실 폴더가 GitHub 저장소(origin)가 아니에요."
 ALREADY = "이 실행은 이미 올렸어요."
 BUSY = "지금 올리고 있어요. 끝나면 다시 확인해 주세요."
+SAME_BRANCH = "같은 조사로 먼저 한 실행 #{run}이 이 브랜치({branch})를 이미 올렸어요. 그 PR에 섞이지 않게 멈췄어요."
 NO_FOLDER = "사무실 폴더를 찾을 수 없어요."
 AUTO_FAILED = "자동으로 올리지 못해서 확인 후 올리기로 바꿨어요: {reason}"
 THUMBS_DOWN = "👎 못 썼어요가 있어서 확인 후 올리기로 바꿨어요."
@@ -152,6 +153,10 @@ class _Publishing:
         repo = await self.tracker.repo_of(place.workdir)
         if repo is None:
             raise Invalid(NOT_GITHUB)
+        first = run.again_of or run.id or 0  # 🙋 다른 후보로 또 하기 keeps the blanks, so the branch is the same one
+        for other in {first, *(r.id or 0 for r in self.runs.list_again(first))} - {run.id}:
+            if (up := self._published(other)) is not None and (up.repo, up.branch) == (repo, branch):
+                raise Invalid(SAME_BRANCH.format(run=other, branch=branch))
         return _Plan(run, wf, place.workdir, repo, branch)
 
     def _result(self, run: WorkflowRun) -> str:
@@ -331,6 +336,8 @@ class ReactToRuns:
             return
         if wf.auto_since is None or run.created_at < wf.auto_since:
             return  # started before 🤖 was on (a rating announces old runs again): those wait for 📤 올리기
+        if run.again_of is not None:
+            return  # 🙋 다른 후보로 또 하기: the same branch as the first one, so the owner decides
         if run.id in self._started or self.publish.publications.list_by_run(run.id):
             return
         self._started.add(run.id)

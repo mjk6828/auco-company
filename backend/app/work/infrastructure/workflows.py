@@ -456,15 +456,12 @@ class SqlRunRepository:
             )
             return _readable(s.exec(q).all(), _run)
 
-    def list_by_workflow(self, workflow_id: int, limit: int) -> list[WorkflowRun]:
+    def list_by_workflow(self, workflow_id: int, limit: int, whole: bool = False) -> list[WorkflowRun]:
         with self.db.session() as s:
-            q = (
-                select(WorkflowRunRow)
-                .where(WorkflowRunRow.workflow_id == workflow_id)
-                .order_by(col(WorkflowRunRow.id).desc())
-                .limit(limit)
-            )
-            return _readable(s.exec(q).all(), _run)
+            q = select(WorkflowRunRow).where(WorkflowRunRow.workflow_id == workflow_id)
+            if whole:
+                q = q.where(col(WorkflowRunRow.again_of).is_(None))
+            return _readable(s.exec(q.order_by(col(WorkflowRunRow.id).desc()).limit(limit)).all(), _run)
 
     def list_done(self, office_id: int, before: Optional[int], limit: int) -> list[WorkflowRun]:
         with self.db.session() as s:

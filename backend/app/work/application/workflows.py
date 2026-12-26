@@ -39,6 +39,7 @@ RESTARTED = "서버가 다시 켜지면서 하던 노드가 멈췄어요."
 LEFT = "노드를 맡은 직원이 사무실을 떠났어요."
 MISSING = "노드를 맡은 직원이 사무실에 없어요."
 BUSY = "이 레시피가 지금 일하고 있어요. 끝난 뒤에 골라 주세요."
+BUSY_AGAIN = "이 실행에서 다른 후보로 이어 한 실행이 일하고 있어요. 끝난 뒤에 다시 해 주세요."
 CHANGED = "그사이 워크플로우가 바뀌었어요. 다시 확인해 주세요."
 
 
@@ -228,6 +229,10 @@ def _offers(task: Task, picked: Iterable[str] = ()) -> list[OfferView]:
     """`picked`: the whole text of what was already picked from it."""
     gone = set(picked)
     return [OfferView(c.name, c.why, c.text in gone) for c in candidates(task.result or "")]
+
+
+def _working(runs: Iterable[WorkflowRun]) -> bool:
+    return any(r.status.is_active and not r.only_waits_for_a_pick() for r in runs)
 
 
 def _same_research(runs: RunRepository, run: WorkflowRun) -> list[WorkflowRun]:
@@ -700,7 +705,7 @@ class PickAgain(HandOffNode):
         others = _same_research(self.runs, source)
         if source.workflow_id is not None:
             others += self.runs.list_unfinished(source.workflow_id)
-        if any(r.status.is_active and not r.only_waits_for_a_pick() for r in others):
+        if _working(others):
             raise Conflict(BUSY)  # both would write the same files
         run = self.runs.add(run)
         self.found.take_over(run_key(run.id or 0, run.created_at), run_key(run_id, source.created_at))
@@ -721,6 +726,8 @@ class RetryRun(_Runs):
         run = _load_run(self.runs, run_id)
         version = run.version
         run.retry(self._present(run))
+        if _working(r for r in _same_research(self.runs, run) if r.id != run.id):
+            raise Conflict(BUSY_AGAIN)  # 🙋 both would write the same files
         if not self.runs.save(run, expect=version):
             raise Conflict(CHANGED)
         done = self._advance(run)

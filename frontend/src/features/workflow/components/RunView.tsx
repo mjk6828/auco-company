@@ -69,6 +69,7 @@ export function RunView({
   const [stopping, setStopping] = useState(false);
   const [graph, setGraph] = useState(false);
   const [again, setAgain] = useState<string | null>(null); // 🙋 the step being picked from again
+  const [closed, setClosed] = useState<string | null>(null); // … whose card was just closed: focus goes back to its button
   const sending = useRef(false);
 
   if (!run) return <div className="card flex flex-1 items-center justify-center text-ink-soft">{error ?? "불러오는 중…"}</div>;
@@ -81,6 +82,7 @@ export function RunView({
   const waiting = run.nodes.filter((n) => canHandOff(run, n.id) && !n.choose);
   const toPick = (detail?.to_pick ?? []).filter((p) => canHandOff(run, p.node));
   const pickAgain = onStarted && !isActive(run) ? (detail?.pick_again ?? []) : [];
+  const picking = pickAgain.some((p) => p.node === again); // its card shows the note itself
   const picks = ownerPicks(run);
   const names = stepNames(run, nameOf);
   const asking = detail ? askingNodes(detail.tasks, approvals) : new Set<string>();
@@ -119,7 +121,10 @@ export function RunView({
         )}
         <span className="ml-auto" />
         {run.status === "failed" && (
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => act(() => workflowApi.retry(run.id))}>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => {
+              setAgain(null);
+              act(() => workflowApi.retry(run.id));
+            }}>
             🔁 실패한 곳부터 다시
           </button>
         )}
@@ -170,7 +175,7 @@ export function RunView({
         </p>
       ))}
       {run.again_of != null && (
-        <p className="text-xs text-ink-soft">고르기 전 단계의 결과는 실행 #{run.again_of}에서 가져왔어요. 다시 하지 않았어요.</p>
+        <p className="text-xs text-ink-soft">고르기 전 단계는 다시 하지 않고 앞 실행의 결과를 가져왔어요(처음 조사: 실행 #{run.again_of}).</p>
       )}
       {pickAgain.map((p) =>
         again === p.node ? (
@@ -184,6 +189,7 @@ export function RunView({
             problem={note}
             onClose={() => {
               setAgain(null);
+              setClosed(p.node);
               setNote(null);
             }}
             onPick={(pick) => act(() => workflowApi.pickAgain(run.id, p.node, pick), onStarted)}
@@ -193,6 +199,7 @@ export function RunView({
             key={`again-${p.node}`}
             type="button"
             className="btn btn-ghost self-start"
+            autoFocus={closed === p.node}
             onClick={() => {
               setAgain(p.node);
               setNote(null);
@@ -207,7 +214,7 @@ export function RunView({
           채운 칸: {Object.entries(run.inputs).map(([k, v]) => `${k} = ${shortValue(v)}`).join(" · ")}
         </p>
       )}
-      {note && !again && <p className="text-sm text-[#d14b4b]">{note}</p>}
+      {note && !picking && <p className="text-sm text-[#d14b4b]">{note}</p>}
       {asking.size > 0 && (
         <p className="rounded-xl border-2 border-[#ffd36e] bg-[#fffaf0] px-3 py-2 text-sm" role="status">
           🙋 {asking.size}곳에서 직원이 허락을 기다려요. 답할 때까지 그 단계는 멈춰 있어요.{" "}
