@@ -45,6 +45,10 @@ export function StepGrants({
   const choices = grantChoices(node, kinds, readiness);
   const bundles = choices.filter((c) => c.from === "bundle");
   const asked = choices.filter((c) => c.from === "asked");
+  const add = (next: WorkflowDraft) => {
+    setAll(true); // a new one goes last: never fold away what was just allowed
+    onChange(next);
+  };
   const rulesOf = (g: string) => (isBundle(g) ? (kinds.find((k) => k.key === g)?.rules ?? []) : [g]).map((r) => revealHidden(r).text);
 
   return (
@@ -107,12 +111,12 @@ export function StepGrants({
               title="앱이 정한 묶음"
               choices={bundles}
               full={full}
-              onPick={(g) => onChange(addGrant(draft, nodeId, g))}
-              onPickAll={draft.nodes.length > 1 ? (g) => onChange(addGrantToAll(draft, g)) : undefined}
+              onPick={(g) => add(addGrant(draft, nodeId, g))}
+              onPickAll={draft.nodes.length > 1 ? (g) => add(addGrantToAll(draft, g)) : undefined}
             />
           )}
           {asked.length > 0 && (
-            <Choices title="지난 실행에서 물어본 것" choices={asked} full={full} onPick={(g) => onChange(addGrant(draft, nodeId, g))} />
+            <Choices title="지난 실행에서 물어본 것" choices={asked} full={full} onPick={(g) => add(addGrant(draft, nodeId, g))} />
           )}
           {kinds.length > 0 && bundles.length === 0 && asked.length === 0 && (
             <p className="text-xs text-ink-soft">더할 수 있는 허락을 다 넣었어요.</p>

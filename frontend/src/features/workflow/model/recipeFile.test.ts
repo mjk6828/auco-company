@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Workflow, WorkflowNode } from "../types";
-import { problems } from "./graph";
+import { MAX_GRANTS } from "./grants";
+import { MAX_NODES, MAX_PROMPT, problems } from "./graph";
 import { guideOf, recipeBody } from "./recipe";
-import { draftFromFile, guessStaff, offered, privateHints, readRecipeFile, recipeFileText } from "./recipeFile";
+import { MAX_FILE_BYTES, draftFromFile, guessStaff, offered, privateHints, readRecipeFile, recipeFileText } from "./recipeFile";
 
 const staff = [
   { id: 11, name: "도토리", role: "리서처" },
@@ -49,6 +50,19 @@ describe("⬇️ 내보내기", () => {
     expect(back).toMatchObject({ title: w.title, about: w.about, nodes: w.nodes, edges: w.edges, fields: w.fields, deliverable: "n2", result_format: "blog" });
     expect(back.publish_to ?? null).toBeNull();
     expect(problems(back, [11, 12]).save).toEqual([]);
+  });
+  it("a completely full recipe still fits, with every grant", () => {
+    const nodes = Array.from({ length: MAX_NODES }, (_, n) =>
+      node(`n${n + 1}`, 11, {
+        prompt: "가".repeat(MAX_PROMPT),
+        grants: Array.from({ length: MAX_GRANTS }, (_, i) => `Bash(echo ${"가".repeat(280)}${i})`),
+      }),
+    );
+    const text = recipeFileText(recipe({ nodes, edges: [], deliverable: "n1", result_node: "n1" }), staff);
+    expect(new TextEncoder().encode(text).length).toBeLessThan(MAX_FILE_BYTES);
+    const read = readRecipeFile(text);
+    expect(read.steps.map((s) => s.grants.length)).toEqual(nodes.map(() => MAX_GRANTS));
+    expect(read.dropped).toBe(0);
   });
   it("points at private-looking words by place, without repeating them", () => {
     const w = recipe();
