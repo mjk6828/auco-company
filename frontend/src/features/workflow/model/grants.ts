@@ -3,7 +3,7 @@ import type { GrantKind, Readiness, ReadinessAsk, Workflow, WorkflowDraft, Workf
 import { draftOf } from "./graph";
 
 /** 🔑 per step, bundles included (checked again by the backend: work/domain/grants.py). */
-export const MAX_GRANTS = 12;
+export const MAX_GRANTS = 40;
 
 /** The note when a step's employee changed and its grants went (they never pass to someone else). */
 export const GRANTS_CLEARED = "🔑 담당이 바뀌어 허락을 비웠어요.";

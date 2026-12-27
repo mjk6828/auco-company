@@ -42,7 +42,7 @@ MAX_EDGES_IN = 40
 MAX_PROMPT_IN = 8000
 MAX_INPUTS_IN = 10
 MAX_VALUE_IN = 40_000  # one filled-in blank (the domain gives the friendly message)
-MAX_GRANTS_IN = 30
+MAX_GRANTS_IN = 100
 
 
 class NodeBody(BaseModel):

@@ -5,6 +5,9 @@ import { revealHidden } from "@/shared/text";
 import { GRANTS_CLEARED, MAX_GRANTS, addGrant, addGrantToAll, grantChoices, grantLabel, grantsOf, isBundle, removeGrant } from "../model/grants";
 import type { GrantKind, Readiness, WorkflowDraft } from "../types";
 
+/** Chips shown before "N개 더 보기": a step can remember up to MAX_GRANTS. */
+const SHOWN = 8;
+
 /**
  * 🔑 이 단계에서 묻지 않는 일: the step's grants as chips (🗑 each) and ＋ 허락 더하기 — the app's bundles and what this
  * recipe's recent runs asked (no free text). Only for this step of this recipe, on top of the employee's 항상 허용.
@@ -33,9 +36,11 @@ export function StepGrants({
   onChange: (next: WorkflowDraft) => void;
 }) {
   const [picking, setPicking] = useState(false);
+  const [all, setAll] = useState(false);
   const node = draft.nodes.find((n) => n.id === nodeId);
   if (!node) return null;
   const grants = grantsOf(node);
+  const hidden = grants.length > SHOWN + 1 ? grants.length - SHOWN : 0;
   const full = grants.length >= MAX_GRANTS;
   const choices = grantChoices(node, kinds, readiness);
   const bundles = choices.filter((c) => c.from === "bundle");
@@ -49,7 +54,7 @@ export function StepGrants({
           🔑 이 단계에서 묻지 않는 일
         </span>
         {grants.length === 0 && <span className="text-xs text-ink-soft">없어요 · 필요하면 직원이 물어봐요</span>}
-        {grants.map((g) => (
+        {(all || !hidden ? grants : grants.slice(0, SHOWN)).map((g) => (
           <span
             key={g}
             className="flex max-w-full items-center gap-1 rounded-full border-2 border-[#f5d48a] bg-white py-0.5 pl-2 pr-1 text-xs"
@@ -66,6 +71,16 @@ export function StepGrants({
             </button>
           </span>
         ))}
+        {hidden > 0 && (
+          <button
+            type="button"
+            className="rounded-full px-2 py-0.5 text-xs text-ink-soft underline hover:bg-white"
+            aria-expanded={all}
+            onClick={() => setAll((v) => !v)}
+          >
+            {all ? "접기" : `${hidden}개 더 보기`}
+          </button>
+        )}
         <button
           type="button"
           className="rounded-full border-2 border-dashed border-[#f5d48a] px-2 py-0.5 text-xs text-[#a07400] hover:bg-white disabled:opacity-50"

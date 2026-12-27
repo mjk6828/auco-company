@@ -7,6 +7,7 @@ from concurrent.futures import Future
 from pathlib import Path
 
 from app.work.domain.found_pages import run_key
+from app.work.domain.grants import MAX_GRANTS
 from app.work.domain.ports import AgentOutput
 from app.work.domain.task import LogKind
 
@@ -99,7 +100,7 @@ def test_one_press_gives_a_reading_bundle_to_every_step_and_the_rest_of_the_run(
     api.runner.hold = True
     office = api.office()
     a1, a2 = api.hire(office["id"], "토리"), api.hire(office["id"], "하나")
-    full = [f"Bash(npm run t{i})" for i in range(12)]
+    full = [f"Bash(npm run t{i})" for i in range(MAX_GRANTS)]
     body = {
         "title": "글",
         "nodes": [node("n1", a1, "{이름} 조사"), node("n2", a2, "쓰기"), node("n3", a2, "검토", grants=full)],
@@ -197,7 +198,7 @@ def test_a_new_run_with_a_deleted_runs_id_gets_none_of_its_pages(api: Api):
 
 
 def test_every_step_says_so_when_the_asking_step_or_another_has_no_room(api: Api):
-    full = [f"Bash(npm run t{i})" for i in range(12)]
+    full = [f"Bash(npm run t{i})" for i in range(MAX_GRANTS)]
     office, wf, task = recipe(api, grants=full)
     held = read(api, task["id"], "https://www.fsc.go.kr/a")
     [a] = wait_pending(api, office["id"])
