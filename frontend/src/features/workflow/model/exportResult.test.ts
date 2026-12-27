@@ -8,8 +8,10 @@ const ALLOWED = new Set(["h2", "h3", "p", "strong", "em", "ul", "ol", "li", "blo
 /** The only other attributes: constants. */
 const CELL = 'style="border:1px solid #d5d5d5"';
 const TABLE = 'table border="1" style="border-collapse:collapse"';
-const STYLES = new Set([`td ${CELL}`, `th ${CELL}`, TABLE, 'span style="font-size:21pt"', 'span style="font-size:19pt"', 'span style="font-size:19px;color:#1f7a55"', 'span style="font-size:19px"', 'span style="font-size:16px;color:#1f7a55"', 'span style="font-size:13px;color:#666666"', 'p style="text-align:center"']);
+const STYLES = new Set([`td ${CELL}`, `th ${CELL}`, TABLE, 'span style="font-size:21pt"', 'span style="font-size:19pt"', 'span style="font-size:19px;color:#1f7a55"', 'span style="font-size:19px;color:#000000"', 'span style="font-size:15px;color:#000000;font-weight:normal"', 'span style="font-size:16px;color:#1f7a55"', 'span style="font-size:13px;color:#666666;font-weight:normal"', 'p style="text-align:center"']);
 const GAP = "<p><br></p>";
+/** An ordinary line of the 📝 pieces. */
+const own = (t: string) => `<span style="font-size:15px;color:#000000;font-weight:normal">${t}</span>`;
 const h2 = (t: string) => `<h2><span style="font-size:21pt"><strong>${t}</strong></span></h2>`;
 const h3 = (t: string) => `<h3><span style="font-size:19pt"><strong>${t}</strong></span></h3>`;
 
@@ -332,12 +334,12 @@ describe("blogPieces: tags", () => {
       expect(pieces).toHaveLength(1);
       const c = pieces[0] as Extract<BlogPiece, { kind: "text" }>;
       expectSafe(c.html);
-      expect(c.html).toMatch(/\n<p><br><\/p>\n<p>#가 #나다 #a__b #c__d<\/p>$/);
+      expect(c.html.endsWith(`\n${GAP}\n<p>${own("#가 #나다 #a__b #c__d")}</p>`)).toBe(true);
       expect(c.plain).toMatch(/\n\n#가 #나다 #a__b #c__d$/);
     }
   });
   it("adds nothing without tags, or when the body already ends with them", () => {
-    expect(blogPieces(f("글", ""))).toEqual({ pieces: [{ kind: "text", html: "<p>글</p>", plain: "글", start: "글" }], tags: "", problems: [] });
+    expect(blogPieces(f("글", ""))).toEqual({ pieces: [{ kind: "text", html: `<p>${own("글")}</p>`, plain: "글", start: "글" }], tags: "", problems: [] });
     expect(blogPieces(f("글\n\n#가 #나", "가, 나")).pieces).toMatchObject([{ plain: "글\n\n#가 #나" }]);
   });
 });
@@ -459,13 +461,31 @@ describe("blogPieces: pictures and the look", () => {
   it("makes the bold first line under a heading green, and only there", () => {
     const html = (body: string) => (blogPieces(f(body)).pieces[0] as Extract<BlogPiece, { kind: "text" }>).html;
     const green = (t: string) => `<span style="font-size:16px;color:#1f7a55"><strong>${t}</strong></span>`;
-    expect(html("**처음**\n다음")).toBe(`<p>${green("처음")}<br>다음</p>`);
+    expect(html("**처음**\n다음")).toBe(`<p>${green("처음")}<br>${own("다음")}</p>`);
     expect(html("### 1. 소제목\n**핵심**\n\n**아님**")).toBe(
-      `<p><span style="font-size:19px;color:#1f7a55"><strong>▌</strong></span><span style="font-size:19px"><strong> 1. 소제목</strong></span></p>\n<p><br></p>\n<p>${green("핵심")}</p>\n<p><br></p>\n<p><strong>아님</strong></p>`,
+      `<p><span style="font-size:19px;color:#1f7a55"><strong>▌</strong></span><span style="font-size:19px;color:#000000"><strong> 1. 소제목</strong></span></p>\n<p><br></p>\n<p>${green("핵심")}</p>\n<p><br></p>\n<p>${own("<strong>아님</strong>")}</p>`,
     );
-    expect(html("**일부**만")).toBe("<p><strong>일부</strong>만</p>");
-    expect(html("가\n\n---\n\n나")).toBe("<p>가</p>\n<hr>\n<p><br></p>\n<p>나</p>");
+    expect(html("**일부**만")).toBe(`<p>${own("<strong>일부</strong>만")}</p>`);
+    expect(html("가\n\n---\n\n나")).toBe(`<p>${own("가")}</p>\n<hr>\n<p><br></p>\n<p>${own("나")}</p>`);
     expect(html(`글\n\n${"### <img src=x onerror=alert(1)>"}`)).not.toContain("<img");
+  });
+  it("gives every ordinary line its own look, so Naver doesn't carry on the one before it", () => {
+    const b = blogPieces(f(`${cover}\n가 <b>\n나\n\n- [링크](https://a.com)\n\n> 인용\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n\`\`\`\n<ls>\n\`\`\``, "가"));
+    const html = (b.pieces[1] as Extract<BlogPiece, { kind: "text" }>).html;
+    expectSafe(html);
+    for (const t of ["가 &lt;b&gt;", "나", '<a href="https://a.com" rel="noopener noreferrer">링크</a>', "인용", "1", "2", "&lt;ls&gt;", "#가"]) expect(html, t).toContain(own(t));
+    const bare = html.replace(/<span [^>]*>.*?<\/span>/g, "").replace(/<th [^>]*>[^<]*<\/th>/g, "").replace(/<[^>]*>/g, "").trim();
+    expect(bare).toBe("");
+  });
+  it("ends with a plain empty line only when a picture comes right after a key line or a heading", () => {
+    const first = (body: string) => (blogPieces(f(body)).pieces[0] as Extract<BlogPiece, { kind: "text" }>).html;
+    const ends = (body: string) => first(body).endsWith(`\n${GAP}`);
+    expect(ends(`### 1. 가\n**핵심**\n\n${cover}\n뒤`)).toBe(true);
+    expect(ends(`**처음**\n${cover}\n뒤`)).toBe(true);
+    expect(ends(`글\n\n### 1. 가\n${cover}\n뒤`)).toBe(true);
+    expect(ends(`### 1. 가\n**핵심**\n보통\n${cover}\n뒤`)).toBe(false);
+    expect(ends(`글\n\n**강조**\n\n${cover}\n뒤`)).toBe(false);
+    expect(ends("### 1. 가\n**핵심**")).toBe(false);
   });
   it("is one line of words where there are no pictures", () => {
     expect(plainText(`앞\n${cover}\n뒤`)).toBe("앞\n\n[그림: 표지 <b>설명</b>]\n\n뒤");
