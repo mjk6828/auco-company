@@ -372,7 +372,8 @@ const KEY_LINE = /^\*\*(?=\S)([^*\n]*\S)\*\*$/;
 
 /** An ordinary line says so itself: Naver gives a pasted line without a look the look of the line the cursor was on, so
  * after a key line and a picture the rest of the post came out bold and colored (2026-12-27). 15px is Naver's own size. */
-const ordinary = (html: string) => (html ? `<span style="font-size:15px;color:#000000;font-weight:normal">${html}</span>` : "");
+const ordinary = (html: string, head = false) => // the head of a table stays as bold as Naver makes it
+  html ? `<span style="font-size:15px;color:#000000${head ? "" : ";font-weight:normal"}">${html}</span>` : "";
 
 /** The last line of these blocks is a key line or a heading. */
 function endsColored(blocks: Block[], opening: boolean): boolean {
@@ -458,8 +459,8 @@ export function blogHtml(markdown: string): string {
 const EMPTY_LINE = "<p><br></p>";
 const CELL = 'style="border:1px solid #d5d5d5"';
 
-/** `look` goes around each line (headings and the head of a table keep their own). */
-function blockHtml(b: Block, look: (html: string) => string = (html) => html): string {
+/** `look` goes around each line (headings keep their own); `head`: in the first row of a table. */
+function blockHtml(b: Block, look: (html: string, head?: boolean) => string = (html) => html): string {
   switch (b.kind) {
     case "heading": {
       const tag = b.level <= 2 ? "h2" : "h3";
@@ -483,7 +484,7 @@ function blockHtml(b: Block, look: (html: string) => string = (html) => html): s
     case "table": {
       const [head, ...rows] = b.rows;
       const tr = (cells: string[], tag: "th" | "td") =>
-        `<tr>${cells.map((c) => `<${tag} ${CELL}>${tag === "th" ? inlineHtml(c) : look(inlineHtml(c))}</${tag}>`).join("")}</tr>`;
+        `<tr>${cells.map((c) => `<${tag} ${CELL}>${look(inlineHtml(c), tag === "th")}</${tag}>`).join("")}</tr>`;
       return `<table border="1" style="border-collapse:collapse"><tbody>${tr(head, "th")}${rows.map((r) => tr(r, "td")).join("")}</tbody></table>`;
     }
   }

@@ -8,7 +8,7 @@ const ALLOWED = new Set(["h2", "h3", "p", "strong", "em", "ul", "ol", "li", "blo
 /** The only other attributes: constants. */
 const CELL = 'style="border:1px solid #d5d5d5"';
 const TABLE = 'table border="1" style="border-collapse:collapse"';
-const STYLES = new Set([`td ${CELL}`, `th ${CELL}`, TABLE, 'span style="font-size:21pt"', 'span style="font-size:19pt"', 'span style="font-size:19px;color:#1f7a55"', 'span style="font-size:19px;color:#000000"', 'span style="font-size:15px;color:#000000;font-weight:normal"', 'span style="font-size:16px;color:#1f7a55"', 'span style="font-size:13px;color:#666666;font-weight:normal"', 'p style="text-align:center"']);
+const STYLES = new Set([`td ${CELL}`, `th ${CELL}`, TABLE, 'span style="font-size:21pt"', 'span style="font-size:19pt"', 'span style="font-size:19px;color:#1f7a55"', 'span style="font-size:19px;color:#000000"', 'span style="font-size:15px;color:#000000"', 'span style="font-size:15px;color:#000000;font-weight:normal"', 'span style="font-size:16px;color:#1f7a55"', 'span style="font-size:13px;color:#666666;font-weight:normal"', 'p style="text-align:center"']);
 const GAP = "<p><br></p>";
 /** An ordinary line of the 📝 pieces. */
 const own = (t: string) => `<span style="font-size:15px;color:#000000;font-weight:normal">${t}</span>`;
@@ -474,7 +474,8 @@ describe("blogPieces: pictures and the look", () => {
     const html = (b.pieces[1] as Extract<BlogPiece, { kind: "text" }>).html;
     expectSafe(html);
     for (const t of ["가 &lt;b&gt;", "나", '<a href="https://a.com" rel="noopener noreferrer">링크</a>', "인용", "1", "2", "&lt;ls&gt;", "#가"]) expect(html, t).toContain(own(t));
-    const bare = html.replace(/<span [^>]*>.*?<\/span>/g, "").replace(/<th [^>]*>[^<]*<\/th>/g, "").replace(/<[^>]*>/g, "").trim();
+    for (const t of ["a", "b"]) expect(html).toContain(`<th ${CELL}>${own(t).replace(";font-weight:normal", "")}</th>`);
+    const bare = html.replace(/<span [^>]*>.*?<\/span>/g, "").replace(/<[^>]*>/g, "").trim();
     expect(bare).toBe("");
   });
   it("ends with a plain empty line only when a picture comes right after a key line or a heading", () => {
