@@ -70,13 +70,13 @@ function wrap(text: string, fits: (s: string) => boolean): string[] {
   return line ? [...lines, line] : lines;
 }
 
-/** The same number of lines, but as even as can be: no last word alone on its line. */
-function even(text: string, width: number, wide: (s: string) => number): string[] {
-  const loose = wrap(text, (t) => wide(t) <= width);
+/** `loose` in the same number of lines, but as even as can be: no last word alone on its line. */
+function even(loose: string[], text: string, width: number, wide: (s: string) => number): string[] {
   if (loose.length < 2) return loose;
-  for (let w = Math.ceil(width / 2); w < width; w += 8) {
+  const word = Math.max(...text.split(" ").map(wide));
+  for (let w = Math.max(word, Math.ceil(width / 2)); w < width; w += 16) {
     const lines = wrap(text, (t) => wide(t) <= w);
-    if (lines.length === loose.length && !text.split(" ").some((word) => wide(word) > w)) return lines;
+    if (lines.length === loose.length) return lines;
   }
   return loose;
 }
@@ -93,10 +93,11 @@ function writer(shapes: Shape[], measure: Measure, scale: number) {
   const fit = (text: string, font: CardFont, size: number, width: number, maxLines: number): Fitted => {
     for (let s = Math.max(MIN_TEXT, Math.round((size * scale) / 2) * 2); s >= MIN_TEXT; s -= 2) {
       const wide = (t: string) => measure(t, font, s);
-      const lines = font === "heavy" ? even(text, width, wide) : wrap(text, (t) => wide(t) <= width);
+      const lines = wrap(text, (t) => wide(t) <= width);
       // a word cut in two is the last resort: smaller letters first
-      const cut = s > MIN_TEXT && text.split(" ").some((w) => wide(w) > width);
-      if (lines.length <= maxLines && !cut) return { font, size: s, lines, height: lines.length * s * 1.3 };
+      const cut = text.split(" ").some((w) => wide(w) > width);
+      if (lines.length <= maxLines && !(cut && s > MIN_TEXT))
+        return { font, size: s, lines: font === "heavy" && !cut ? even(lines, text, width, wide) : lines, height: lines.length * s * 1.3 };
     }
     throw new TooLong();
   };
@@ -118,7 +119,7 @@ function gridOf(cells: Cell[], w: Writer, width: number, sizes: [number, number,
   const made = cells.map((c) => ({
     name: w.fit(c.name, "body", sizes[0], cw - pad * 2, 2),
     value: w.fit(c.value, "heavy", sizes[1], cw - pad * 2, 1),
-    note: c.note ? w.fit(c.note, "body", sizes[2], cw - pad * 2, 2) : null,
+    note: c.note ? w.fit(c.note, "body", sizes[2], cw - pad * 2, 3) : null,
   }));
   // names and values stand in line across the row
   const most = (of: (m: (typeof made)[number]) => number) => Math.max(...made.map(of));
@@ -277,7 +278,8 @@ function rowsOf(bars: Bar[], tone: Tone, w: Writer, measure: Measure, x: number,
 function columnsOf(bars: Bar[], w: Writer, x: number, top: number, width: number): number {
   const pad = 30;
   const plot = 330;
-  const cw = (width - pad * 2) / bars.length;
+  const left = pad + 34; // the 0 stands before the columns
+  const cw = (width - left - pad) / bars.length;
   const high = Math.max(0, ...bars.map((b) => b.to));
   const low = Math.min(0, ...bars.map((b) => b.from));
   const labels = bars.map((b) => w.fit(b.label, "heavy", 40, cw - 16, 2));
@@ -292,7 +294,7 @@ function columnsOf(bars: Bar[], w: Writer, x: number, top: number, width: number
   w.box(x, top, width, end - top, WHITE);
   const thick = Math.min(170, cw * 0.6);
   bars.forEach((b, i) => {
-    const mid = x + pad + (i + 0.5) * cw;
+    const mid = x + left + (i + 0.5) * cw;
     const down = b.to <= 0 && b.from < 0;
     // a point is drawn from 0, a range between its ends
     const [from, to] = b.from === b.to ? [Math.min(0, b.from), Math.max(0, b.to)] : [b.from, b.to];

@@ -64,8 +64,13 @@ export function isCardLine(line: string): boolean {
   return ITEM.test(line) || fieldOf(line) !== null;
 }
 
-/** "가 | 나", also written as a markdown row. */
-const columns = (row: string) => row.replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+/** "가 | 나", also written as a markdown row (`| 가 | 나 |`). `count`: how many there should be, when an empty cell at both
+ * ends looks just like such a row. */
+function columns(row: string, count = 0): string[] {
+  const all = row.split("|").map((c) => c.trim());
+  const edged = all.length > 2 && all[0] === "" && all[all.length - 1] === "";
+  return edged && all.length !== count ? all.slice(1, -1) : all;
+}
 
 /** "이름 | 값 | 덧붙임" (null: a name or value is missing). */
 function cellsOf(items: string[]): Cell[] | null {
@@ -116,7 +121,8 @@ export function readCard(lines: string[]): ReadCard {
   switch (get("모양")) {
     case "표지": {
       const art = ART_NAMES.find((a) => a === get("그림")) ?? "기본";
-      const cells = cellsOf(items);
+      // a plain list on a cover was never drawn
+      const cells = cellsOf(items.some((i) => i.includes("|")) ? items : []);
       if (!cells) return no("숫자 칸에 이름이나 값이 없어요");
       if (cells.length && (cells.length < 2 || cells.length > 4)) return no("숫자 칸은 2~4개여야 해요");
       return { card: { ...common, kind: "cover", big: get("크게"), bottom: get("아래"), art, cells }, problem: null };
@@ -156,7 +162,7 @@ export function readCard(lines: string[]): ReadCard {
       if (!get("머리")) return no("표의 머리가 없어요");
       if (head.length < 2 || head.length > 5) return no("표는 2~5칸이어야 해요");
       if (items.length < 2 || items.length > 6) return no("표는 2~6줄이어야 해요");
-      const rows = items.map(columns);
+      const rows = items.map((i) => columns(i, head.length));
       if (rows.some((row) => row.length !== head.length)) return no("표의 칸 수가 머리와 달라요");
       if (!source) return no("출처가 없어요");
       return { card: { ...common, kind: "table", head, rows: rows.map((row) => row.map((c) => c || "–")), source }, problem: null };
@@ -192,6 +198,8 @@ export function numbersIn(text: string): number[] {
   const out: number[] = [];
   let unit = 0; // of the number just read (0: none, so the next one starts anew)
   let end = -1;
+  // "8~13만원": the unit is of both
+  text = text.replace(/(\d[\d,.]{0,20})(\s?[~〜～]\s?[+−–-]?)(\d[\d,.]{0,20}\s?)(조|억|천만|백만|만|천|백)/g, "$1$4$2$3$4");
   for (const m of text.matchAll(/(\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d+(?:\.\d+)?)(?:\s?(조|억|천만|백만|만|천|백))?/g)) {
     const times = m[2] ? UNITS[m[2]] : 1;
     const value = Number((Number(m[1].replace(/,/g, "")) * times).toPrecision(12)); // 2.3 × 1억 is 230,000,000 sharp
@@ -204,6 +212,13 @@ export function numbersIn(text: string): number[] {
     end = m.index + m[0].length;
   }
   return out;
+}
+
+/** Whether the words say up (1) or down (-1): by ▲ or ▼, else by the sign of their first number. */
+function saidDirection(label: string): number {
+  if (/[▲▼]/.test(label)) return label.includes("▲") ? (label.includes("▼") ? 0 : 1) : -1;
+  const sign = /^[^\d+−–-]*([+−–-])?\s?\d/.exec(label)?.[1];
+  return sign ? (sign === "+" ? 1 : -1) : 0;
 }
 
 /** How much one number of the post is over another ("얼마나 오를까"). Not for small ones: those come out by chance. */
@@ -235,12 +250,12 @@ export function cardWarnings(card: Card, post: string): string[] {
       if (said.length !== ends.length) return [];
       return ends.flatMap((end, i) => (end > 0 || said[i] > 0 ? [{ name: b.name, step: said[i] / end }] : []));
     });
-    const same = (a: number, b: number) => a === b || Math.abs(a - b) <= 0.02 * Math.max(a, b);
+    const same = (a: number, b: number) => a === b || (Number.isFinite(a + b) && Math.abs(a - b) <= 0.02 * Math.max(a, b));
     const agree = (x: number) => steps.filter((s) => same(s.step, x)).length;
     const most = Math.max(0, ...steps.map((s) => agree(s.step)));
     const off = most > 1 ? steps.filter((s) => agree(s.step) < most) : steps.length > 1 ? steps : [];
     if (off.length) out.push(`막대 길이와 적힌 숫자가 달라요: ${[...new Set(off.map((b) => b.name))].join(" · ")}`);
-    const turned = card.bars.filter((b) => (/^\s*[▼−-]/.test(b.label) && b.to > 0) || (/^\s*[▲+]/.test(b.label) && b.from < 0));
+    const turned = card.bars.filter((b) => (saidDirection(b.label) < 0 && b.from >= 0 && b.to > 0) || (saidDirection(b.label) > 0 && b.to <= 0 && b.from < 0));
     if (turned.length) out.push(`막대 방향과 적힌 글의 오르내림이 달라요: ${turned.map((b) => b.name).join(" · ")}`);
   }
   return out;

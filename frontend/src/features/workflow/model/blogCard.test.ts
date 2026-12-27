@@ -68,6 +68,11 @@ describe("readCard", () => {
     expect(card(SIGNED)).toMatchObject({ bars: [{ from: 8, to: 13 }, { from: -5, to: 0 }, { from: -3, to: -3 }] });
     expect(card(SIGNED.replace("-5~0", "0 ~ −5"))).toMatchObject({ bars: [{}, { from: -5, to: 0 }, {}] });
   });
+  it("keeps empty cells at the edges of a table, and draws a cover with a plain list as before", () => {
+    const t = (rows: string) => card(`모양: 표\n제목: 가\n머리: | 값 | 변화\n${rows}\n출처: 나`);
+    expect(t("- | 28 |\n- DDR5 | 30 | \n- | 가 | 1 | 2 |")).toMatchObject({ head: ["", "값", "변화"], rows: [["–", "28", "–"], ["DDR5", "30", "–"], ["가", "1", "2"]] });
+    expect(card(`${COVER}\n- 반도체 이야기`)).toMatchObject({ kind: "cover", cells: [] });
+  });
   it("says what is wrong with them", () => {
     expect(problem(`${COVER}\n- 하나 | 1`)).toBe("숫자 칸은 2~4개여야 해요");
     expect(problem(`${COVER}\n- 하나 | 1\n- 둘`)).toBe("숫자 칸에 이름이나 값이 없어요");
@@ -147,7 +152,18 @@ describe("numbers", () => {
     expect(cardWarnings(card(SIGNED), fore)).toEqual([]);
     expect(cardWarnings(card(SIGNED.replace("8~13 |", "8~31 |")), fore)).toEqual(["막대 길이와 적힌 숫자가 달라요: 2026년 4분기"]);
   });
+  it("reads a range with one unit, and says nothing about one over 0", () => {
+    expect(numbersIn("8~13만원, 1만~2만원, 2026~2027년")).toEqual([80000, 130000, 10000, 20000, 2026, 2027]);
+    const c = (a: string) => card(`모양: 막대\n제목: 가\n- 가 | ${a}\n- 나 | 50000 | 5만원\n- 다 | 70000 | 7만원\n출처: 라`);
+    expect(cardWarnings(c("80000~130000 | 8~13만원"), "8~13만원 5만원 7만원")).toEqual([]);
+    expect(cardWarnings(card(SIGNED.replace("8~13 | +8~13%", "-5~3 | −5~3%")), "2026 4 5 3 2027 1 0")).toEqual([]);
+  });
+  it("tells of a bar whose words have a number and it has none", () => {
+    expect(cardWarnings(card("모양: 막대\n제목: 가\n- 가 | 0 | 8%\n- 나 | 5 | 5%\n- 다 | 3 | 3%\n출처: 라"), "8 5 3")).toEqual(["막대 길이와 적힌 숫자가 달라요: 가"]);
+  });
   it("tells of a bar that goes the other way than its words", () => {
+    for (const label of ["–3%", "약 -3%", "▼ 3%", "값 ▼3%"]) expect(cardWarnings(card(SIGNED.replace("-3 | ▼ 3%", `3 | ${label}`)), "2026 4 8 13 2027 1 5 0 3"), label).toEqual(["막대 방향과 적힌 글의 오르내림이 달라요: 견줌"]);
+    expect(cardWarnings(card(SIGNED.replace("▼ 3%", "+3%")), "2026 4 8 13 2027 1 5 0 3")).toEqual(["막대 방향과 적힌 글의 오르내림이 달라요: 견줌"]);
     expect(cardWarnings(card(SIGNED.replace("-3 |", "3 |")), "2026 4 8 13 2027 1 5 0 3")).toEqual(["막대 방향과 적힌 글의 오르내림이 달라요: 견줌"]);
   });
 });
@@ -191,6 +207,8 @@ describe("layoutCard", () => {
       COVER.replace("2027년 최저임금", "청년 월세 지원 신청 방법과 대상 정리"),
       CELLS.replace("D램 계약가", "아주 긴 이름을 가진 D램 계약가").replace("▼ 16%", "약 2조 5천억원"),
       `${CELLS}\n- 넷째 칸 이름 | 1,234,567원`,
+      "모양: 막대\n제목: 가\n- 하나 | 0 | 하락 28.20달러\n- 둘 | 1 | 1\n- 셋 | -9 | -9\n- 넷 | 2 | 2\n- 다섯 | 3 | 3\n출처: 나",
+      NUMBERS.replace("23개월 만의 첫 하락", "삼성전자 최저임금으로 스물세 달 만에 처음으로 내렸어요"),
       SIGNED.replace("2026년 4분기", "2026년 마지막 분기 전망"),
       TABLE.replace("128Gb MLC 낸드", "128Gb MLC 낸드 플래시 메모리 카드와 USB에 쓰는 칩").replace("| 계약가 | 28.20달러", "| 큰 업체끼리 정하는 값 | 28.20달러에서 조금 더"),
     ];
@@ -240,6 +258,15 @@ describe("layoutCard", () => {
     expect(layoutCard(card(COVER.replace("2027년 최저임금", "가나다 ".repeat(90))), plain, measure).problem).toBe(tooLong);
     expect(layoutCard(card(BARS.replace("+18,240원", "가".repeat(30))), plain, measure).problem).toBe(tooLong);
     expect(layoutCard(card(TABLE.replace("계약가", "가".repeat(60))), plain, measure).problem).toBe(tooLong);
+  });
+  it("gives up soon on a title without end", () => {
+    let calls = 0;
+    const count: Measure = (t, f, s) => (calls++, measure(t, f, s));
+    for (const c of [`모양: 표지\n제목: ${"가".repeat(950)}`, `모양: 표지\n제목: 가\n크게: ${"가".repeat(940)}`, `모양: 표지\n제목: ${"가 ".repeat(470)}`]) {
+      calls = 0;
+      expect(layoutCard(card(c), plain, count).problem).not.toBeNull();
+      expect(calls).toBeLessThan(500_000);
+    }
   });
   it("is square for a cover, in the post's tone", () => {
     for (const form of FORMS.keys())
