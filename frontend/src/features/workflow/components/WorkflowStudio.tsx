@@ -14,6 +14,7 @@ import { schedulesOf } from "../model/schedule";
 import type { WorkflowDraft } from "../types";
 import { DraftDialog } from "./DraftDialog";
 import { RecipeCard } from "./RecipeCard";
+import { RecipeImportDialog } from "./RecipeImportDialog";
 import { ResultShelf } from "./ResultShelf";
 import { RunList } from "./RunList";
 import { RunView } from "./RunView";
@@ -25,8 +26,8 @@ type Fix = { runId: number; words: string; n: number };
 
 type View =
   | { kind: "workflow"; id: number; schedules?: boolean; fix?: Fix }
-  // `start`: a ✨ AI draft to begin from (each new recipe opens a fresh editor: `n`)
-  | { kind: "new"; start?: WorkflowDraft; advice?: string; asked?: AskedFirst; n?: number }
+  // `start`: a ✨ AI draft (or 📦 a recipe from a `file`) to begin from (each new recipe opens a fresh editor: `n`)
+  | { kind: "new"; start?: WorkflowDraft; file?: boolean; advice?: string; asked?: AskedFirst; n?: number }
   // `again`: opened to pick another candidate 🙋 (each press opens it afresh)
   | { kind: "run"; id: number; fromShelf?: boolean; again?: number }
   | { kind: "results" }
@@ -71,7 +72,9 @@ export function WorkflowStudio({
   const dirty = useRef(false);
   const [leaving, setLeaving] = useState<View | undefined>(undefined);
   const arriving = leaving?.kind === "new" && leaving.start !== undefined;
+  const arrivingFile = leaving?.kind === "new" && leaving.file === true;
   const [drawing, setDrawing] = useState(false);
+  const [importing, setImporting] = useState(false); // 📦 파일로 가져오기
   const [looking, setLooking] = useState(""); // 🎁 what is searched for, kept while a result is open
   const markDirty = (d: boolean) => {
     dirty.current = d;
@@ -109,6 +112,9 @@ export function WorkflowStudio({
         >
           ＋ 새 레시피
         </button>
+        <button type="button" className="btn btn-ghost" onClick={() => setImporting(true)} title="내보낸 레시피 파일을 새 레시피로 열어요">
+          📦 파일로 가져오기
+        </button>
         <button
           type="button"
           className={`btn ${shown?.kind === "results" ? "btn-primary" : "btn-ghost"}`}
@@ -135,13 +141,15 @@ export function WorkflowStudio({
         {leaving !== undefined && (
           <p className="flex flex-wrap items-center gap-2 rounded-2xl bg-[#fff3d6] px-3 py-2 text-sm" role="alert">
             {arriving
-              ? "✨ 초안이 왔어요. 저장하지 않은 지금 레시피를 버리고 초안을 열까요?"
+              ? arrivingFile
+                ? "저장하지 않은 레시피가 있어요. 버리고 파일의 레시피를 열까요?"
+                : "✨ 초안이 왔어요. 저장하지 않은 지금 레시피를 버리고 초안을 열까요?"
               : "저장하지 않은 레시피가 있어요. 버리고 이동할까요?"}
             <button type="button" className="btn btn-danger !py-1" onClick={() => leave(leaving)}>
-              {arriving ? "버리고 초안 열기" : "버리고 이동"}
+              {arrivingFile ? "버리고 파일 열기" : arriving ? "버리고 초안 열기" : "버리고 이동"}
             </button>
             <button type="button" className="btn btn-ghost !py-1" onClick={() => setLeaving(undefined)}>
-              {arriving ? "초안 버리기" : "계속 고치기"}
+              {arriving && !arrivingFile ? "초안 버리기" : "계속 고치기"}
             </button>
           </p>
         )}
@@ -151,6 +159,7 @@ export function WorkflowStudio({
             officeId={officeId}
             workflow={null}
             initial={shown.start}
+            fromFile={shown.file}
             advice={shown.advice}
             asked={shown.asked}
             employees={employees}
@@ -229,6 +238,9 @@ export function WorkflowStudio({
             <button type="button" className="btn btn-primary mt-2" onClick={() => setDrawing(true)}>
               ＋ 새 레시피
             </button>
+            <button type="button" className="btn btn-ghost" onClick={() => setImporting(true)}>
+              📦 파일로 가져오기
+            </button>
           </div>
         )}
         {!shown && workflows.length > 0 && (
@@ -254,6 +266,16 @@ export function WorkflowStudio({
           </div>
         )}
       </section>
+      {importing && (
+        <RecipeImportDialog
+          employees={employees}
+          onClose={() => setImporting(false)}
+          onOpen={(d) => {
+            setImporting(false);
+            go({ kind: "new", start: d, file: true, n: ++drafts });
+          }}
+        />
+      )}
       {drawing && (
         <DraftDialog
           officeId={officeId}

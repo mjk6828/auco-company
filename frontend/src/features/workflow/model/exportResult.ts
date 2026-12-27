@@ -640,7 +640,7 @@ function ymd(date: Date): string {
 
 /** "레시피 이름 2026-12-21.md": characters files can't have (/ \ : * ? " < > | and control characters) taken out, at
  * most 80 characters before the extension. */
-export function fileName(title: string, date: Date | null, ext: "md" | "txt" | "png"): string {
+export function fileName(title: string, date: Date | null, ext: "md" | "txt" | "png" | "auco.json"): string {
   const day = date && !Number.isNaN(date.getTime()) ? ymd(date) : "";
   const clean = (s: string) =>
     s
