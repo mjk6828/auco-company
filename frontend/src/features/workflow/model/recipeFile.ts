@@ -1,5 +1,4 @@
 import type { Employee } from "@/features/staff";
-import { revealHidden } from "@/shared/text";
 import type { FieldGuide, GrantKind, ResultFormat, Workflow, WorkflowDraft, WorkflowEdge, WorkflowNode } from "../types";
 import { MAX_WHEN, fullEdge } from "./branch";
 import { formatOf } from "./exportResult";
@@ -111,6 +110,8 @@ const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null 
 const visible = (s: string) => s.replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, (c) => (c === "\n" || c === "\t" || c === "\u200d" ? c : ""));
 const oneLine = (s: string) => visible(s.replace(/\s/g, " ")).replace(/\s+/g, " ").trim();
 const lengthOf = (s: string) => Array.from(s).length;
+/** A name or role, cut short: only a hint, so a long or strange one never stops a file. */
+const hint = (v: unknown) => (typeof v === "string" ? Array.from(oneLine(v)).slice(0, MAX_WHO).join("") : "");
 
 function str(d: Json, key: string, what: string, max: number, lines = false): string {
   const v = d[key] ?? "";
@@ -128,7 +129,17 @@ function list(d: Json, key: string, what: string, max: number): Json[] {
 }
 
 const position = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= MAX_POSITION;
-const RULE = /^(?:@[a-z][a-z-]{0,30}|WebSearch|WebFetch\(domain:[a-z0-9.-]{3,253}\)|Bash\([^\n]{1,300}\))$/;
+
+const LABEL = "[a-z0-9](?:[a-z0-9-]*[a-z0-9])?";
+const RULE = new RegExp(`^(?:@[a-z][a-z-]{0,30}|WebSearch|WebFetch\\(domain:(?![\\d.]+\\))${LABEL}(?:\\.${LABEL})+\\)|Bash\\((?!-)(.{1,300})\\))$`, "u");
+// never remembered by an approval card: rule syntax, joined commands, what can't be seen (backend approval.py `bash_rule`)
+const NEVER = /[()*,\\;&|`<>]|\$\{|[\p{C}\p{Zl}\p{Zp}]|(?! )\p{Zs}|^\s|\s$/u;
+
+/** 🔑 looks like a grant this app makes. Which commands are too risky is the backend's to say (when saving). */
+function grantShaped(g: unknown): g is string {
+  const m = typeof g === "string" ? RULE.exec(g) : null;
+  return m !== null && !(m[1] !== undefined && NEVER.test(m[1]));
+}
 
 /** Reads a file's text; throws an Error in plain Korean when it can't be a recipe. */
 export function readRecipeFile(text: string): RecipeFile {
@@ -143,17 +154,20 @@ export function readRecipeFile(text: string): RecipeFile {
   if (d.auco_recipe > RECIPE_FILE_VERSION) throw new Error("더 새로운 앱에서 만든 파일이에요. 앱을 업데이트한 뒤 가져와 주세요.");
 
   let dropped = 0;
+  const ids = new Map<string, string>(); // the file's ids → ours (n1, n2…): a stranger's id never gets further
   const steps = list(d, "steps", "단계", MAX_NODES).map((s, i): FileStep => {
     const at = `${i + 1}번째 단계`;
     if (typeof s.id !== "string" || !/^[A-Za-z0-9]{1,12}$/.test(s.id)) throw new Error(`파일의 ${at} 이름이 올바르지 않아요.`);
+    if (ids.has(s.id)) throw new Error("파일에 이름이 같은 단계가 둘 있어요.");
+    ids.set(s.id, `n${i + 1}`);
     const who = isObject(s.who) ? s.who : {};
     const raw = Array.isArray(s.grants) ? s.grants : [];
-    const grants = [...new Set(raw.filter((g): g is string => typeof g === "string" && RULE.test(g) && !revealHidden(g).hidden))];
+    const grants = [...new Set(raw.filter(grantShaped))];
     dropped += new Set(raw).size - Math.min(grants.length, MAX_GRANTS);
     const placed = position(s.x) && position(s.y);
     return {
-      id: s.id,
-      who: { name: str(who, "name", `${at} 담당`, MAX_WHO), role: str(who, "role", `${at} 직무`, MAX_WHO) },
+      id: ids.get(s.id)!,
+      who: { name: hint(who.name), role: hint(who.role) },
       prompt: str(s, "prompt", `${at} 지시`, MAX_PROMPT, true),
       confirm: s.confirm === true || s.choose === true,
       choose: s.choose === true,
@@ -163,12 +177,13 @@ export function readRecipeFile(text: string): RecipeFile {
     };
   });
   if (steps.length === 0) throw new Error("파일에 단계가 없어요.");
-  if (new Set(steps.map((s) => s.id)).size !== steps.length) throw new Error("파일에 이름이 같은 단계가 둘 있어요.");
 
   const arrows = list(d, "arrows", "화살표", MAX_EDGES).map((a): Required<WorkflowEdge> => {
-    if (typeof a.source !== "string" || typeof a.target !== "string") throw new Error("파일의 화살표 모양이 이상해요.");
+    const source = ids.get(a.source as string);
+    const target = ids.get(a.target as string);
+    if (!source || !target) throw new Error("파일의 화살표가 없는 단계를 가리켜요.");
     const otherwise = a.otherwise === true;
-    return { source: a.source, target: a.target, when: otherwise ? "" : str(a, "when", "화살표 조건", MAX_WHEN), otherwise, again: a.again === true };
+    return { source, target, when: otherwise ? "" : str(a, "when", "화살표 조건", MAX_WHEN), otherwise, again: a.again === true };
   });
   checkArrows(steps, arrows);
 
@@ -188,7 +203,7 @@ export function readRecipeFile(text: string): RecipeFile {
     title: str(d, "title", "이름", MAX_TITLE),
     about: str(d, "about", "한 줄 설명", MAX_ABOUT),
     result_format: formatOf(d.result_format),
-    deliverable: steps.some((s) => s.id === d.deliverable) ? (d.deliverable as string) : null,
+    deliverable: ids.get(d.deliverable as string) ?? null,
     fields,
     steps,
     arrows,
@@ -214,7 +229,7 @@ function checkArrows(steps: FileStep[], arrows: Required<WorkflowEdge>[]) {
 
 /** Who does each step here: the same name and role, else the same name, else the same role (null: nobody like that). */
 export function guessStaff(file: RecipeFile, employees: Member[]): Record<string, number | null> {
-  const same = (a: string, b: string) => a !== "" && oneLine(a).normalize("NFC") === oneLine(b).normalize("NFC");
+  const same = (a: string, b: string) => a !== "" && hint(a.normalize("NFC")) === hint(b.normalize("NFC"));
   return Object.fromEntries(
     file.steps.map(({ id, who }) => {
       const found =

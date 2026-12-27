@@ -41,7 +41,7 @@ export function RecipeExportDialog({ workflow: w, employees, onClose }: { workfl
           </div>
         )}
         <p className="text-xs text-ink-soft">지시에 적은 글은 그대로 담겨요. 앱이 다 찾아내지는 못하니, 남에게 주기 전에 직접 한 번 읽어 보세요.</p>
-        {saved && <p role="status">✅ 다운로드 폴더에 저장했어요: {saved}</p>}
+        {saved && <p role="status">✅ 파일로 내려받았어요: {saved}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn btn-ghost" onClick={onClose}>
             닫기

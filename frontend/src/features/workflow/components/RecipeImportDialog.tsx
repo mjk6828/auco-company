@@ -15,6 +15,7 @@ import type { WorkflowDraft } from "../types";
  * open it unsaved in the editor. The file may be someone else's: its words are shown as text only. */
 export function RecipeImportDialog({ employees, onOpen, onClose }: { employees: Employee[]; onOpen: (d: WorkflowDraft) => void; onClose: () => void }) {
   const [file, setFile] = useState<RecipeFile | null>(null);
+  const [picked, setPicked] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [staff, setStaff] = useState<Record<string, number | null>>({});
   const [on, setOn] = useState<Record<string, string[]>>({});
@@ -25,10 +26,14 @@ export function RecipeImportDialog({ employees, onOpen, onClose }: { employees: 
     if (!f) return;
     const turn = ++picking.current;
     setFile(null);
+    setPicked(f.name);
     setError(null);
     try {
       if (f.size > MAX_FILE_BYTES) throw new Error("파일이 너무 커요. 이 앱에서 내보낸 레시피 파일인지 확인해 주세요.");
-      const read = readRecipeFile(await f.text());
+      const text = await f.text().catch(() => {
+        throw new Error("파일을 읽지 못했어요. 다시 골라 주세요.");
+      });
+      const read = readRecipeFile(text);
       if (turn !== picking.current) return;
       setFile(read);
       setStaff(guessStaff(read, employees));
@@ -61,12 +66,14 @@ export function RecipeImportDialog({ employees, onOpen, onClose }: { employees: 
   return (
     <Modal title="📦 파일로 레시피 가져오기" onClose={onClose} width={file ? 680 : 460} sticky={file !== null}>
       <div className="flex flex-col gap-3 text-sm">
-        <label className="flex flex-col gap-1">
-          <span className="label">{file ? "다른 파일 고르기" : "내보낸 레시피 파일(.auco.json)을 골라 주세요"}</span>
+        <p>내보낸 레시피 파일(.auco.json)을 골라 주세요.</p>
+        <label className="flex flex-wrap items-center gap-2 rounded-2xl focus-within:ring-2 focus-within:ring-brand">
+          <span className="btn btn-ghost cursor-pointer">📂 {picked ? "다른 파일 고르기" : "파일 고르기"}</span>
+          {picked && <span className="min-w-0 break-all text-xs text-ink-soft">{picked}</span>}
           <input
             type="file"
             accept=".json,application/json"
-            className="input !py-1.5 text-sm"
+            className="sr-only"
             onChange={(e) => {
               void pick(e.target.files?.[0]);
               e.target.value = ""; // the same file can be picked again after it changed
@@ -147,10 +154,10 @@ export function RecipeImportDialog({ employees, onOpen, onClose }: { employees: 
                       <p className="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-cream px-3 py-2 text-xs">{s.prompt}</p>
                     </details>
                     {file.arrows
-                      .filter((a) => a.source === s.id && (a.when || a.otherwise))
+                      .filter((a) => a.source === s.id && (a.when || a.otherwise || a.again))
                       .map((a) => (
                         <p key={a.target} className="break-words text-xs text-ink-soft">
-                          {a.again ? "↩" : "🔀"} {whenOf(a)} → {numberOf(a.target)}번째 단계
+                          {a.again ? "↩" : "🔀"} {a.otherwise ? "그 밖에" : whenOf(a) || "(조건 없음)"} → {numberOf(a.target)}번째 단계
                         </p>
                       ))}
                     {grants.length > 0 && (

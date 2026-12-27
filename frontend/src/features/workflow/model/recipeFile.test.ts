@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Workflow, WorkflowNode } from "../types";
 import { problems } from "./graph";
-import { recipeBody } from "./recipe";
+import { guideOf, recipeBody } from "./recipe";
 import { draftFromFile, guessStaff, offered, privateHints, readRecipeFile, recipeFileText } from "./recipeFile";
 
 const staff = [
@@ -75,7 +75,7 @@ describe("⬆️ 가져오기", () => {
   it("refuses arrows that can't be drawn", () => {
     const arrow = (source: string, target: string, again = false) => ({ source, target, when: again ? "또" : "", otherwise: false, again });
     const bad = (...arrows: object[]) => expect(() => readRecipeFile(file((d) => (d.arrows = arrows as Record<string, unknown>[])))).toThrow("화살표를 그릴 수 없어요");
-    bad(arrow("n1", "n9"));
+    expect(() => readRecipeFile(file((d) => (d.arrows = [arrow("n1", "n9")])))).toThrow("없는 단계를 가리켜요");
     bad(arrow("n1", "n1"));
     bad(arrow("n1", "n2"), arrow("n1", "n2"));
     bad(arrow("n1", "n2"), arrow("n2", "n1"));
@@ -105,6 +105,42 @@ describe("⬆️ 가져오기", () => {
     expect(draftFromFile(read, { n1: 11 }, {}).nodes[0].grants).toEqual([]);
     expect(draftFromFile(read, { n1: 11 }, { n1: ["WebSearch", "Bash(rm -rf x)"] }).nodes[0].grants).toEqual(["WebSearch"]);
     expect(draftFromFile(read, { n1: null }, { n1: ["WebSearch"] }).nodes[0].grants).toEqual([]);
+  });
+  it("leaves out rules an approval card never makes, and counts characters like the server", () => {
+    const bad = ["Bash(a; b)", "Bash(a && b)", "Bash(ls *)", "Bash(ls\u00a0x)", "Bash(ls \u{e0041})", "Bash(-x)", "WebFetch(domain:1.2.3.4)", "WebFetch(domain:localhost)", "WebFetch(domain:-a.kr)"];
+    const good = [`Bash(echo ${"😀".repeat(290)})`, "WebFetch(domain:news.nate.com)"];
+    const read = readRecipeFile(file((d) => (d.steps[0].grants = [...bad, ...good])));
+    expect(read.steps[0].grants).toEqual(good);
+    expect(read.dropped).toBe(bad.length);
+    const long = readRecipeFile(file((d) => (d.steps[1].prompt = "😀".repeat(4000))));
+    expect(problems(draftFromFile(long, {}, {}), []).save).toEqual([]);
+  });
+  it("gives steps our own ids, so a name every object has can't break a screen", () => {
+    const text = file((d) => {
+      d.steps[0].id = "constructor";
+      d.steps[2].id = "toString";
+      d.steps[1].prompt = "{constructor} {valueOf}";
+      d.fields = { constructor: { hint: "무엇?" } };
+      d.deliverable = "toString";
+      d.arrows = [
+        { source: "n2", target: "constructor", when: "또", again: true },
+        { source: "constructor", target: "n2" },
+        { source: "n2", target: "toString", otherwise: true },
+      ];
+    });
+    const read = readRecipeFile(text);
+    expect(read.steps.map((s) => s.id)).toEqual(["n1", "n2", "n3"]);
+    expect(read.arrows.map((a) => `${a.source}>${a.target}`)).toEqual(["n2>n1", "n1>n2", "n2>n3"]);
+    expect(read.deliverable).toBe("n3");
+    expect(guideOf(read.fields, "constructor").hint).toBe("무엇?");
+    expect(guideOf(read.fields, "valueOf")).toEqual({ hint: "", example: "" });
+  });
+  it("never stops at a long or missing employee", () => {
+    const long = [{ id: 11, name: "가".repeat(80), role: "나".repeat(80) }];
+    const w = recipe();
+    w.nodes[1].employee_id = null;
+    const read = readRecipeFile(recipeFileText(w, long));
+    expect(guessStaff(read, long)).toEqual({ n1: 11, n2: null, n3: 11 });
   });
   it("lays out steps with no place, keeps one 긴 칸 and forgets a missing 결과물", () => {
     const read = readRecipeFile(

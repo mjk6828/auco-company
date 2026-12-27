@@ -4,7 +4,7 @@ import { money, tokens, useRecipeUsage, weekEstimate } from "@/features/usage";
 import { useRef, useState } from "react";
 import { Modal } from "@/shared/ui";
 import { workflowApi } from "../api";
-import { MAX_BLANK_VALUE } from "../model/graph";
+import { MAX_BLANK_VALUE, own } from "../model/graph";
 import { guideOf } from "../model/recipe";
 import {
   DAY_NAMES,
@@ -300,7 +300,7 @@ function ScheduleForm({
             className="input text-sm"
             // a pasted 긴 칸 text is refused with a message, never cut off silently
             maxLength={guideOf(fields, b).long ? undefined : MAX_BLANK_VALUE}
-            value={d.inputs[b] ?? ""}
+            value={own(d.inputs, b) ?? ""}
             onChange={(e) => setD({ ...d, inputs: { ...d.inputs, [b]: e.target.value } })}
           />
         </label>

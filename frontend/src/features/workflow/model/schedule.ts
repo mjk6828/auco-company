@@ -1,4 +1,5 @@
 import type { Schedule, ScheduleDraft } from "../types";
+import { own } from "./graph";
 
 /** 0 = Monday, as the server's. */
 export const DAY_NAMES = ["월", "화", "수", "목", "금", "토", "일"];
@@ -25,7 +26,7 @@ export function emptySchedule(blanks: string[]): ScheduleDraft {
 }
 
 export function draftOfSchedule(s: Schedule, blanks: string[]): ScheduleDraft {
-  return { days: [...s.days], at: s.at, inputs: Object.fromEntries(blanks.map((b) => [b, s.inputs[b] ?? ""])), enabled: s.enabled };
+  return { days: [...s.days], at: s.at, inputs: Object.fromEntries(blanks.map((b) => [b, own(s.inputs, b) ?? ""])), enabled: s.enabled };
 }
 
 export function toggleDay(days: number[], day: number): number[] {
@@ -38,14 +39,14 @@ export function scheduleProblem(d: ScheduleDraft, blanks: string[]): string | nu
   const m = /^([01][0-9]|2[0-3]):([0-5][0-9])$/.exec(d.at);
   if (!m) return "시각을 정해 주세요.";
   if (Number(m[2]) % STEP_MINUTES) return `시각은 ${STEP_MINUTES}분 단위로 정해 주세요.`;
-  const empty = d.enabled ? blanks.find((b) => !d.inputs[b]?.trim()) : undefined;
+  const empty = d.enabled ? blanks.find((b) => !own(d.inputs, b)?.trim()) : undefined;
   if (empty) return `빈칸 '${empty}'의 값을 채워 주세요.`;
   return null;
 }
 
 /** Blanks the picture has now that the schedule has no value for (the picture changed since). */
 export function missingBlanks(s: Schedule, blanks: string[]): string[] {
-  return blanks.filter((b) => !s.inputs[b]?.trim());
+  return blanks.filter((b) => !own(s.inputs, b)?.trim());
 }
 
 /** "오늘 오후 3:00", "내일 오전 9:00", "12월 22일 (월) 오전 9:00". */

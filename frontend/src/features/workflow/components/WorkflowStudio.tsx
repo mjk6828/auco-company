@@ -107,12 +107,13 @@ export function WorkflowStudio({
         <button
           type="button"
           className="btn btn-ghost"
+          disabled={arriving}
           onClick={() => setDrawing(true)}
           title="하고 싶은 일을 한 줄로 적으면 지금 직원들로 초안을 짜요"
         >
           ＋ 새 레시피
         </button>
-        <button type="button" className="btn btn-ghost" onClick={() => setImporting(true)} title="내보낸 레시피 파일을 새 레시피로 열어요">
+        <button type="button" className="btn btn-ghost" disabled={arriving} onClick={() => setImporting(true)} title="내보낸 레시피 파일을 새 레시피로 열어요">
           📦 파일로 가져오기
         </button>
         <button
@@ -149,7 +150,7 @@ export function WorkflowStudio({
               {arrivingFile ? "버리고 파일 열기" : arriving ? "버리고 초안 열기" : "버리고 이동"}
             </button>
             <button type="button" className="btn btn-ghost !py-1" onClick={() => setLeaving(undefined)}>
-              {arriving && !arrivingFile ? "초안 버리기" : "계속 고치기"}
+              {arrivingFile ? "파일 닫고 계속 고치기" : arriving ? "초안 버리기" : "계속 고치기"}
             </button>
           </p>
         )}
