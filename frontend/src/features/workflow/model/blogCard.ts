@@ -1,13 +1,12 @@
 /** 🎨 블로그 그림 카드 (docs/specs/2026-12-25-blog-look.md). An agent writes only the words and numbers of a card (a
- * ```카드 block in the 본문); the app reads them here and says where each shape goes. The text is untrusted: it is only
+ * ```카드 block in the 본문); the app reads them here and `cardLayout.ts` says where each shape goes. The text is untrusted: it is only
  * ever drawn as letters on a canvas, and what doesn't fit the few known forms is refused with a reason. */
-
-import { SCENES, SIZES, type ThingName } from "./cardArt";
 
 export const MAX_CARDS = 4;
 export const MAX_CARD_LINES = 20;
 export const MAX_CARD_CHARS = 1000;
 
+/** What a post is about, as the agent names it on the cover ("그림"): it decides the colors. */
 export const ART_NAMES = ["돈", "집", "가게", "달력", "서류", "지구", "반도체", "로켓", "자동차", "병원", "스마트폰", "AI", "그래프", "은행", "기본"] as const;
 export type ArtName = (typeof ART_NAMES)[number];
 
@@ -18,9 +17,23 @@ interface Common {
   /** Under the picture in the post, and what the picture says to a screen reader. */
   caption: string;
 }
+export interface Cell {
+  name: string;
+  value: string;
+  note: string;
+}
+/** `from` and `to` are the same unless the bar is a range. */
+export interface Bar {
+  name: string;
+  from: number;
+  to: number;
+  label: string;
+}
 export type Card =
-  | (Common & { kind: "cover"; big: string; bottom: string; art: ArtName })
-  | (Common & { kind: "bars"; bars: { name: string; value: number; label: string }[]; source: string })
+  | (Common & { kind: "cover"; big: string; bottom: string; art: ArtName; cells: Cell[] })
+  | (Common & { kind: "bars"; bars: Bar[]; source: string })
+  | (Common & { kind: "numbers"; cells: Cell[]; source: string })
+  | (Common & { kind: "table"; head: string[]; rows: string[][]; source: string })
   | (Common & { kind: "conditions"; items: string[]; all: string; otherwise: string; source: string });
 
 export type ReadCard = { card: Card; problem: null } | { card: null; problem: string };
@@ -36,7 +49,7 @@ function clean(s: string): string {
     .trim();
 }
 
-const FIELD_NAMES = ["모양", "위", "제목", "크게", "아래", "그림", "설명", "출처", "모두", "아니면"];
+const FIELD_NAMES = ["모양", "위", "제목", "크게", "아래", "그림", "설명", "출처", "모두", "아니면", "머리"];
 const ITEM = /^\s*[-*•]\s*(.*)$/;
 
 /** "이름: 값" with a name we know. */
@@ -49,6 +62,29 @@ function fieldOf(line: string): { name: string; value: string } | null {
 /** Whether the line can be one of a card (where a card that was never closed ends). */
 export function isCardLine(line: string): boolean {
   return ITEM.test(line) || fieldOf(line) !== null;
+}
+
+/** "가 | 나", also written as a markdown row. */
+const columns = (row: string) => row.replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+
+/** "이름 | 값 | 덧붙임" (null: a name or value is missing). */
+function cellsOf(items: string[]): Cell[] | null {
+  const cells = items.map((i) => {
+    const [name, value = "", ...note] = columns(i);
+    return { name, value, note: note.join(" ").trim() };
+  });
+  return cells.every((c) => c.name && c.value) ? cells : null;
+}
+
+const NUMBER = /^([+-]?)(\d{1,15}(?:\.\d{1,6})?)$/;
+/** "18240", "-8", "8~13" as the two ends of a bar, or null. */
+function rangeOf(text: string): [number, number] | null {
+  const ends = text.replace(/[,\s]/g, "").replace(/[−–]/g, "-").split(/[~〜～]/).map((t) => {
+    const m = NUMBER.exec(t);
+    return m ? Number(m[2]) * (m[1] === "-" ? -1 : 1) || 0 : NaN;
+  });
+  if (ends.length > 2 || ends.some(Number.isNaN)) return null;
+  return [Math.min(...ends), Math.max(...ends)];
 }
 
 /** The lines between ```카드 and ``` as a card, or why it can't be drawn. */
@@ -80,18 +116,22 @@ export function readCard(lines: string[]): ReadCard {
   switch (get("모양")) {
     case "표지": {
       const art = ART_NAMES.find((a) => a === get("그림")) ?? "기본";
-      return { card: { ...common, kind: "cover", big: get("크게"), bottom: get("아래"), art }, problem: null };
+      const cells = cellsOf(items);
+      if (!cells) return no("숫자 칸에 이름이나 값이 없어요");
+      if (cells.length && (cells.length < 2 || cells.length > 4)) return no("숫자 칸은 2~4개여야 해요");
+      return { card: { ...common, kind: "cover", big: get("크게"), bottom: get("아래"), art, cells }, problem: null };
     }
     case "막대": {
       if (items.length < 2 || items.length > 5) return no("막대는 2~5개여야 해요");
-      const bars = items.map((i) => {
-        const [name, value = "", ...label] = i.split("|").map((c) => c.trim());
-        const digits = value.replace(/,/g, "");
-        return { name, value: /^\d{1,15}(\.\d{1,6})?$/.test(digits) ? Number(digits) : NaN, label: label.join(" ") || value };
-      });
-      if (bars.some((b) => Number.isNaN(b.value))) return no("막대의 숫자가 이상해요");
-      if (bars.some((b) => !b.name)) return no("막대의 이름이 없어요");
-      if (bars.every((b) => b.value === 0)) return no("막대의 숫자가 모두 0이에요");
+      const bars: Bar[] = [];
+      for (const i of items) {
+        const [name, value = "", ...label] = columns(i);
+        const range = rangeOf(value);
+        if (!range) return no("막대의 숫자가 이상해요");
+        if (!name) return no("막대의 이름이 없어요");
+        bars.push({ name, from: range[0], to: range[1], label: label.join(" ").trim() || value });
+      }
+      if (bars.every((b) => b.from === 0 && b.to === 0)) return no("막대의 숫자가 모두 0이에요");
       if (!source) return no("출처가 없어요");
       return { card: { ...common, kind: "bars", bars, source }, problem: null };
     }
@@ -104,6 +144,23 @@ export function readCard(lines: string[]): ReadCard {
         problem: null,
       };
     }
+    case "숫자": {
+      if (items.length < 2 || items.length > 4) return no("숫자는 2~4개여야 해요");
+      const cells = cellsOf(items);
+      if (!cells) return no("숫자 칸에 이름이나 값이 없어요");
+      if (!source) return no("출처가 없어요");
+      return { card: { ...common, kind: "numbers", cells, source }, problem: null };
+    }
+    case "표": {
+      const head = columns(get("머리"));
+      if (!get("머리")) return no("표의 머리가 없어요");
+      if (head.length < 2 || head.length > 5) return no("표는 2~5칸이어야 해요");
+      if (items.length < 2 || items.length > 6) return no("표는 2~6줄이어야 해요");
+      const rows = items.map(columns);
+      if (rows.some((row) => row.length !== head.length)) return no("표의 칸 수가 머리와 달라요");
+      if (!source) return no("출처가 없어요");
+      return { card: { ...common, kind: "table", head, rows: rows.map((row) => row.map((c) => c || "–")), source }, problem: null };
+    }
     default:
       return no(get("모양") ? "모르는 모양이에요" : "모양이 없어요");
   }
@@ -112,12 +169,17 @@ export function readCard(lines: string[]): ReadCard {
 /** Everything the picture says, for a screen reader. */
 export function cardWords(card: Card): string {
   const head = [card.caption, card.top, card.title];
+  const said = (cells: Cell[]) => cells.map((c) => [c.name, c.value, c.note].filter(Boolean).join(" "));
   const rest =
     card.kind === "cover"
-      ? [card.big, card.bottom]
+      ? [card.big, ...said(card.cells), card.bottom]
       : card.kind === "bars"
         ? [...card.bars.map((b) => `${b.name} ${b.label}`), card.source]
-        : [...card.items, `모두 맞으면 ${card.all}`, `아니면 ${card.otherwise}`, card.source];
+        : card.kind === "numbers"
+          ? [...said(card.cells), card.source]
+          : card.kind === "table"
+            ? [...card.rows.map((row) => row.map((c, i) => `${card.head[i]} ${c}`.trim()).join(" ")), card.source]
+            : [...card.items, `모두 맞으면 ${card.all}`, `아니면 ${card.otherwise}`, card.source];
   return [...new Set([...head, ...rest])].filter(Boolean).join(", ");
 }
 
@@ -155,85 +217,72 @@ export function cardWarnings(card: Card, post: string): string[] {
   const known = new Set(numbersIn(post));
   const parts =
     card.kind === "cover"
-      ? [card.big, card.bottom]
+      ? [card.big, card.bottom, ...card.cells.flatMap((c) => [c.name, c.value, c.note])]
       : card.kind === "bars"
-        ? card.bars.flatMap((b) => [b.name, numbersIn(b.label).length || !b.value ? b.label : String(b.value)])
-        : [...card.items, card.all, card.otherwise];
+        ? card.bars.flatMap((b) => [b.name, b.label, ...(numbersIn(b.label).length ? [] : [b.from, b.to].filter(Boolean).map((n) => String(Math.abs(n))))])
+        : card.kind === "numbers"
+          ? card.cells.flatMap((c) => [c.name, c.value, c.note])
+          : card.kind === "table"
+            ? [...card.head, ...card.rows.flat()]
+            : [...card.items, card.all, card.otherwise];
   const strange = [...new Set([card.caption, card.top, card.title, ...parts].flatMap(numbersIn))].filter((n) => !known.has(n) && !isDifference(n, known));
   if (strange.length) out.push(`본문에 없는 숫자예요: ${strange.slice(0, 5).map((n) => n.toLocaleString("ko-KR")).join(" · ")}`);
   if (card.kind === "bars") {
     // the value may be in 만원 and the words in 억원, so what counts is that all bars have the same step between them
     const steps = card.bars.flatMap((b) => {
-      const said = numbersIn(b.label);
-      return said.length === 1 && (b.value > 0 || said[0] > 0) ? [{ name: b.name, step: said[0] / b.value }] : [];
+      const said = numbersIn(b.label).sort((x, y) => x - y);
+      const ends = (b.from === b.to ? [b.to] : [b.from, b.to]).map(Math.abs).sort((x, y) => x - y);
+      if (said.length !== ends.length) return [];
+      return ends.flatMap((end, i) => (end > 0 || said[i] > 0 ? [{ name: b.name, step: said[i] / end }] : []));
     });
     const same = (a: number, b: number) => a === b || Math.abs(a - b) <= 0.02 * Math.max(a, b);
     const agree = (x: number) => steps.filter((s) => same(s.step, x)).length;
     const most = Math.max(0, ...steps.map((s) => agree(s.step)));
     const off = most > 1 ? steps.filter((s) => agree(s.step) < most) : steps.length > 1 ? steps : [];
-    if (off.length) out.push(`막대 길이와 적힌 숫자가 달라요: ${off.map((b) => b.name).join(" · ")}`);
+    if (off.length) out.push(`막대 길이와 적힌 숫자가 달라요: ${[...new Set(off.map((b) => b.name))].join(" · ")}`);
+    const turned = card.bars.filter((b) => (/^\s*[▼−-]/.test(b.label) && b.to > 0) || (/^\s*[▲+]/.test(b.label) && b.from < 0));
+    if (turned.length) out.push(`막대 방향과 적힌 글의 오르내림이 달라요: ${turned.map((b) => b.name).join(" · ")}`);
   }
   return out;
 }
 
-// ---------- 배치 ----------
+// ---------- 모양 ----------
 
-export const CARD_WIDTH = 1080;
-export const MIN_TEXT = 26;
-
-export type CardFont = "display" | "body" | "bold";
-/** The width of the text in px. */
-export type Measure = (text: string, font: CardFont, size: number) => number;
-
-export type Shape =
-  | { kind: "box"; x: number; y: number; w: number; h: number; r: number; fill: string; line?: string }
-  /** `y`: the middle of the line. */
-  | { kind: "text"; x: number; y: number; text: string; font: CardFont; size: number; color: string; align: "left" | "center" | "right" }
-  /** The hill a scene stands on, 1080 × 560, with its top at y. */
-  | { kind: "hill"; y: number; fill: string }
-  /** A drawing of ours; x and y: the middle of its bottom. */
-  | { kind: "thing"; name: ThingName; x: number; y: number; scale: number };
-
-export type Layout = { height: number; back: string; shapes: Shape[]; problem: null } | { problem: string };
-
-const INK = "#3d3a50";
-const SOFT = "#6f6b80";
-const WHITE = "#ffffff";
-
-/** The colors of a post's pictures. `deep` is for letters: readable on `back` and on white (and they on it). */
+/** The colors of a post's pictures. `deep`: letters on `back` and on white (and in the post itself). `dark`: a ground for
+ * white letters. The order stays: a kept choice is a place in this list. */
 export const TONES = [
-  { name: "민트", back: "#d9f0e3", hill: "#a9dcc0", bar: "#7ccba2", deep: "#1b7350" },
-  { name: "복숭아", back: "#ffe6dc", hill: "#ffc4ac", bar: "#ff9d8a", deep: "#ad3d20" },
-  { name: "하늘", back: "#dceefc", hill: "#a8d3f2", bar: "#7fbce8", deep: "#1c5f96" },
-  { name: "레몬", back: "#fff4bd", hill: "#f3dc7a", bar: "#f0cf4f", deep: "#785800" },
-  { name: "라벤더", back: "#e9e8ff", hill: "#c6c3f7", bar: "#a9a3ee", deep: "#5145a8" },
-  { name: "바다", back: "#d5f1f1", hill: "#9cdad9", bar: "#6cc7c6", deep: "#14696b" },
-  { name: "분홍", back: "#ffe3ec", hill: "#f9bdd0", bar: "#f291b2", deep: "#a8325f" },
-  { name: "살구", back: "#ffefd6", hill: "#ffd39a", bar: "#ffbd66", deep: "#98490c" },
+  { name: "초록", back: "#f0f5f2", deep: "#1b7350", dark: "#153f32" },
+  { name: "벽돌", back: "#f8f3f0", deep: "#ad3d20", dark: "#552619" },
+  { name: "파랑", back: "#f0f4f8", deep: "#1c5f96", dark: "#14375a" },
+  { name: "황토", back: "#f7f5ed", deep: "#785800", dark: "#43360f" },
+  { name: "보라", back: "#f3f3f9", deep: "#5145a8", dark: "#2d2960" },
+  { name: "청록", back: "#f0f5f5", deep: "#14696b", dark: "#12414a" },
+  { name: "자주", back: "#f9f2f5", deep: "#a8325f", dark: "#53203a" },
+  { name: "밤색", back: "#f8f4ef", deep: "#98490c", dark: "#4d2d12" },
 ] as const;
-type Tone = (typeof TONES)[number];
+export type Tone = (typeof TONES)[number];
 type ToneName = Tone["name"];
 
 /** How a cover is laid out. */
-export const FORMS = ["언덕", "가운데", "큰 그림"] as const;
+export const FORMS = ["진한 바탕", "밝은 바탕", "위쪽 띠"] as const;
 
-/** The tones that suit each drawing, so a post's colors go with what it is about: the first is the most like it. */
+/** The tones that suit what a post is about: the first is the most like it. */
 export const FITTING: Record<ArtName, readonly ToneName[]> = {
-  돈: ["레몬", "살구", "민트"],
-  집: ["살구", "복숭아", "민트"],
-  가게: ["복숭아", "레몬", "살구"],
-  달력: ["분홍", "라벤더", "하늘"],
-  서류: ["하늘", "라벤더", "바다"],
-  지구: ["하늘", "민트", "바다"],
-  반도체: ["바다", "하늘", "라벤더"],
-  로켓: ["라벤더", "하늘", "바다"],
-  자동차: ["하늘", "복숭아", "레몬"],
-  병원: ["분홍", "민트", "바다"],
-  스마트폰: ["라벤더", "분홍", "하늘"],
-  AI: ["라벤더", "바다", "하늘"],
-  그래프: ["하늘", "민트", "라벤더"],
-  은행: ["민트", "하늘", "바다"],
-  기본: ["레몬", "라벤더", "민트"],
+  돈: ["황토", "밤색", "초록"],
+  집: ["밤색", "벽돌", "초록"],
+  가게: ["벽돌", "황토", "밤색"],
+  달력: ["자주", "보라", "파랑"],
+  서류: ["파랑", "보라", "청록"],
+  지구: ["파랑", "초록", "청록"],
+  반도체: ["청록", "파랑", "보라"],
+  로켓: ["보라", "파랑", "청록"],
+  자동차: ["파랑", "벽돌", "황토"],
+  병원: ["자주", "초록", "청록"],
+  스마트폰: ["보라", "자주", "파랑"],
+  AI: ["보라", "청록", "파랑"],
+  그래프: ["파랑", "초록", "보라"],
+  은행: ["초록", "파랑", "청록"],
+  기본: ["황토", "보라", "초록"],
 };
 
 /** All the tones, the fitting ones first. */
@@ -242,231 +291,34 @@ export function tonesFor(art: ArtName): number[] {
   return [...fitting, ...TONES.map((_, i) => i).filter((i) => !fitting.includes(i))];
 }
 
-/** How the pictures of one post look: all in one tone; `form` and `art` (null: the agent's word) are for its cover. */
+/** How the pictures of one post look: all in one tone; `form` is for its cover. */
 export interface Look {
   tone: number;
   form: number;
-  art: ArtName | null;
 }
 
 /** What the owner chose for a run (null: left to the app). */
 export type Choice = { [K in keyof Look]: Look[K] | null };
-export const NO_CHOICE: Choice = { tone: null, form: null, art: null };
+export const NO_CHOICE: Choice = { tone: null, form: null };
 
-/** The look of a run's pictures: a tone that suits the cover's drawing (`word`: the agent's), and one of the forms. Runs in
- * a row about the same thing differ: their looks come back after 9. */
-export function lookOf(run: number, word: ArtName, choice: Choice = NO_CHOICE): Look {
+/** The look of a run's pictures: a tone that suits what it is about, and one of the forms. Runs in a row about the same
+ * thing differ: their looks come back after 9. */
+export function lookOf(run: number, about: ArtName, choice: Choice = NO_CHOICE): Look {
   const n = Number.isSafeInteger(run) && run > 0 ? run : 0;
-  const fitting = FITTING[choice.art ?? word].length;
+  const fitting = FITTING[about].length;
   return {
-    tone: choice.tone ?? tonesFor(choice.art ?? word)[n % fitting],
+    tone: choice.tone ?? tonesFor(about)[n % fitting],
     form: choice.form ?? (n + Math.floor(n / fitting)) % FORMS.length,
-    art: choice.art,
   };
 }
 
 /** A choice as it was kept (anything may be there), or none. */
 export function readChoice(kept: string | null): Choice {
   try {
-    const { tone, form, art } = JSON.parse(kept ?? "null") ?? {};
+    const { tone, form } = JSON.parse(kept ?? "null") ?? {};
     const one = (n: unknown, list: readonly unknown[]) => n === null || (Number.isInteger(n) && (n as number) >= 0 && (n as number) < list.length);
-    if (!one(tone, TONES) || !one(form, FORMS) || !(art === null || ART_NAMES.includes(art))) return NO_CHOICE;
-    return { tone, form, art };
+    return one(tone, TONES) && one(form, FORMS) ? { tone, form } : NO_CHOICE;
   } catch {
     return NO_CHOICE;
-  }
-}
-
-class TooLong extends Error {}
-
-/** The text in lines no wider than `width`: at spaces, inside a word only when the word alone is too wide. */
-function wrap(text: string, width: number, fits: (s: string) => boolean): string[] {
-  const lines: string[] = [];
-  let line = "";
-  for (const word of text.split(" ")) {
-    if (line && fits(`${line} ${word}`)) {
-      line = `${line} ${word}`;
-      continue;
-    }
-    if (line) lines.push(line);
-    line = "";
-    for (const ch of fits(word) ? [word] : Array.from(word)) {
-      if (line && !fits(line + ch)) {
-        lines.push(line);
-        line = "";
-      }
-      line += ch;
-    }
-  }
-  return line ? [...lines, line] : lines;
-}
-
-/** Where every shape of the card goes. A text that is too long gets smaller and wraps; when it still doesn't fit the card
- * is refused, never cut. */
-export function layoutCard(card: Card, look: Look, measure: Measure): Layout {
-  const tone = TONES[look.tone];
-  if (card.kind !== "cover") return place(card, tone, measure);
-  const drawn = look.art ? { ...card, art: look.art } : card;
-  // all of it smaller together until it fits, and on the hill when the words are too many for the other forms
-  for (const form of look.form ? [look.form, 0] : [0])
-    for (const scale of [1, 0.9, 0.8, 0.7, 0.6, 0.5]) {
-      const l = cover(drawn, tone, form, measure, scale);
-      if (l.problem === null) return l;
-    }
-  return { problem: TOO_LONG };
-}
-
-const TOO_LONG = "글이 너무 길어 다 들어가지 않아요";
-
-/** Puts words into `shapes`. */
-function writer(shapes: Shape[], measure: Measure, scale: number) {
-  /** The text at the largest size that fits, and the height it takes. */
-  const fit = (text: string, font: CardFont, size: number, width: number, maxLines: number) => {
-    for (let s = Math.max(MIN_TEXT, Math.round((size * scale) / 2) * 2); s >= MIN_TEXT; s -= 2) {
-      const lines = wrap(text, width, (t) => measure(t, font, s) <= width);
-      // a word cut in two is the last resort: smaller letters first
-      const cut = s > MIN_TEXT && text.split(" ").some((w) => measure(w, font, s) > width);
-      if (lines.length <= maxLines && !cut) return { size: s, lines, height: lines.length * s * 1.3 };
-    }
-    throw new TooLong();
-  };
-  /** Its top at `top`. */
-  const put = (f: ReturnType<typeof fit>, font: CardFont, x: number, top: number, color: string, align: "left" | "center" | "right" = "left") =>
-    f.lines.forEach((text, i) =>
-      shapes.push({ kind: "text", x, y: top + (i + 0.5) * f.size * 1.3, text, font, size: f.size, color, align }),
-    );
-  /** The small words in their pill; `x`: its left, or its middle. Gives its height. */
-  const pill = (text: string, size: number, x: number, y: number, width: number, fill: string, ink: string, align: "left" | "center" = "left") => {
-    const t = fit(text, "display", size, width - 52, 1);
-    const w = measure(t.lines[0], "display", t.size) + 52;
-    const h = t.size + 28;
-    const left = align === "left" ? x : x - w / 2;
-    shapes.push({ kind: "box", x: left, y, w, h, r: h / 2, fill });
-    put(t, "display", left + 26, y + (h - t.height) / 2, ink);
-    return h;
-  };
-  return { fit, put, pill };
-}
-
-/** One drawing as large as it can be in w × h, standing at (x, y). */
-function alone(art: ArtName, x: number, y: number, w: number, h: number): Shape {
-  const name = SCENES[art][0][0];
-  const [tw, th] = SIZES[name] ?? [420, 420];
-  return { kind: "thing", name, x, y, scale: Math.min(w / tw, h / th) };
-}
-
-/** The square picture a post starts with. */
-function cover(card: Extract<Card, { kind: "cover" }>, tone: Tone, form: number, measure: Measure, scale: number): Layout {
-  const behind: Shape[] = [];
-  const words: Shape[] = [];
-  const { fit, put, pill } = writer(words, measure, scale);
-  const W = CARD_WIDTH;
-  // where the words go, and their colors
-  const at = [
-    { top: 80, bottom: 600, pad: 80, align: "left", pill: WHITE, pillInk: tone.deep, ink: INK, big: tone.deep },
-    { top: 120, bottom: 610, pad: 116, align: "center", pill: tone.back, pillInk: tone.deep, ink: INK, big: tone.deep },
-    { top: 576, bottom: 1036, pad: 80, align: "left", pill: tone.back, pillInk: tone.deep, ink: WHITE, big: tone.back },
-  ][form] as { top: number; bottom: number; pad: number; align: "left" | "center"; pill: string; pillInk: string; ink: string; big: string };
-  if (form === 0) {
-    behind.push({ kind: "hill", y: W - 560, fill: tone.hill });
-    for (const [name, x, y, size] of SCENES[card.art]) behind.push({ kind: "thing", name, x, y: W - 560 + y, scale: size });
-  } else if (form === 1) {
-    behind.push({ kind: "box", x: 56, y: 56, w: W - 112, h: W - 112, r: 56, fill: WHITE });
-    behind.push({ kind: "box", x: 230, y: 930, w: W - 460, h: 48, r: 24, fill: tone.hill });
-    behind.push(alone(card.art, W / 2, 954, 480, 310));
-  } else {
-    behind.push({ kind: "box", x: W / 2 - 225, y: 40, w: 450, h: 450, r: 225, fill: tone.hill });
-    behind.push(alone(card.art, W / 2, 478, 520, 400));
-    behind.push({ kind: "box", x: 0, y: 532, w: W, h: W - 532, r: 0, fill: tone.deep });
-  }
-  try {
-    const x = at.align === "left" ? at.pad : W / 2;
-    const inner = W - at.pad * 2;
-    let y = at.top;
-    if (card.top) y += pill(card.top, 36, x, y, inner, at.pill, at.pillInk, at.align) + (form ? 24 : 36);
-    const title = fit(card.title, "display", card.big ? 66 : 96, inner, card.big ? 2 : 3);
-    put(title, "display", x, y, at.ink, at.align);
-    y += title.height + 4;
-    if (card.big) {
-      const big = fit(card.big, "display", 150, inner, 1);
-      put(big, "display", x, y, at.big, at.align);
-      y += big.height;
-    }
-    if (card.bottom) {
-      const b = fit(card.bottom, "bold", 42, inner, 2);
-      put(b, "bold", x, y + 6, at.ink, at.align);
-      y += b.height + 6;
-    }
-    if (y > at.bottom) throw new TooLong();
-    // in the middle of its place, except over the hill
-    const down = form ? (at.bottom - y) / 2 : 0;
-    return { height: W, back: tone.back, shapes: [...behind, ...words.map((s) => ({ ...s, y: s.y + down }))], problem: null };
-  } catch (e) {
-    if (e instanceof TooLong) return { problem: TOO_LONG };
-    throw e;
-  }
-}
-
-/** The bars and the conditions. */
-function place(card: Exclude<Card, { kind: "cover" }>, tone: Tone, measure: Measure): Layout {
-  const shapes: Shape[] = [];
-  const { fit, put, pill } = writer(shapes, measure, 1);
-  const pad = 64;
-  const inner = CARD_WIDTH - pad * 2;
-  try {
-    let y = pad;
-    if (card.top) y += pill(card.top, 30, pad, y, inner, WHITE, tone.deep) + 20;
-    const title = fit(card.title, "display", 60, inner, 2);
-    put(title, "display", pad, y, INK);
-    y += title.height + 32;
-    const box = (x: number, top: number, w: number, h: number, fill: string) =>
-      shapes.push({ kind: "box", x, y: top, w, h, r: 32, fill, line: INK });
-    const right = CARD_WIDTH - pad;
-
-    if (card.kind === "bars") {
-      const row = 148;
-      box(pad, y, inner, card.bars.length * row + 44, WHITE);
-      y += 22;
-      const labels = card.bars.map((b) => fit(b.label, "display", 44, 330, 1));
-      const longest = inner - 76 - 22 - Math.max(...labels.map((l) => measure(l.lines[0], "display", l.size)));
-      const most = Math.max(...card.bars.map((b) => b.value));
-      card.bars.forEach((b, i) => {
-        put(fit(b.name, "bold", 34, inner - 76, 1), "bold", pad + 38, y + 16, INK);
-        // from 0 and to scale; a bar too short to see still gets a sliver unless it is 0
-        const w = b.value === 0 ? 0 : Math.max(8, (b.value / most) * longest);
-        if (w) shapes.push({ kind: "box", x: pad + 38, y: y + 72, w, h: 52, r: Math.min(14, w / 2), fill: tone.bar, line: INK });
-        const l = labels[i];
-        put(l, "display", pad + 38 + (w ? w + 22 : 0), y + 72 + (52 - l.height) / 2, tone.deep);
-        y += row;
-      });
-      y += 22;
-    } else {
-      card.items.forEach((item, i) => {
-        const t = fit(item, "bold", 38, inner - 164, 2);
-        const h = Math.max(122, t.height + 48);
-        box(pad, y, inner, h, WHITE);
-        shapes.push({ kind: "box", x: pad + 34, y: y + h / 2 - 33, w: 66, h: 66, r: 33, fill: tone.back });
-        shapes.push({ kind: "text", x: pad + 67, y: y + h / 2, text: String(i + 1), font: "display", size: 38, color: tone.deep, align: "center" });
-        put(t, "bold", pad + 130, y + (h - t.height) / 2, INK);
-        y += h + 20;
-      });
-      y += 14;
-      const half = (inner - 24) / 2;
-      const ends = [card.all, card.otherwise].map((t) => fit(t, "display", 58, half - 76, 2));
-      const h = 118 + Math.max(...ends.map((e) => e.height));
-      [`모두 "네"`, `하나라도 "아니요"`].forEach((name, i) => {
-        const x = pad + i * (half + 24);
-        box(x, y, half, h, i ? WHITE : tone.hill);
-        put(fit(name, "bold", 32, half - 76, 1), "bold", x + 38, y + 32, INK);
-        put(ends[i], "display", x + 38, y + 84, i ? tone.deep : INK);
-      });
-      y += h;
-    }
-    const source = fit(card.source, "body", MIN_TEXT, right - pad, 3);
-    put(source, "body", pad, y + 26, SOFT);
-    return { height: Math.ceil(y + 26 + source.height + 44), back: tone.back, shapes, problem: null };
-  } catch (e) {
-    if (e instanceof TooLong) return { problem: TOO_LONG };
-    throw e;
   }
 }
