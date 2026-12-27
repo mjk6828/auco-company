@@ -1,5 +1,4 @@
-import { HILL, thing, type Stroke } from "../model/cardArt";
-import { CARD_WIDTH, type CardFont, type Layout, type Measure } from "../model/blogCard";
+import { CARD_WIDTH, FIXED_WORDS, type CardFont, type Layout, type Measure } from "../model/cardLayout";
 
 /** The letters of the app as the canvas needs them. Hangul comes in slices, so the ones for this text are fetched first. */
 export interface CardFonts {
@@ -12,12 +11,11 @@ export interface CardFonts {
 const WAIT = 8000;
 
 export async function loadCardFonts(text: string): Promise<CardFonts> {
-  const display = getComputedStyle(document.documentElement).getPropertyValue("--font-jua").trim() || "sans-serif";
   const body = getComputedStyle(document.body).fontFamily || "sans-serif";
   const css = (font: CardFont, size: number) =>
-    font === "display" ? `400 ${size}px ${display}, ${body}` : `${font === "bold" ? 700 : 400} ${size}px ${body}`;
-  const letters = [...new Set(`${text}0123456789 모두 "네" 하나라도 "아니요"`)].join("");
-  const wanted = (["display", "body", "bold"] as const).map((f) => document.fonts.load(css(f, 40), letters));
+    `${{ heavy: 800, bold: 700, body: 400 }[font]} ${size}px ${body}`;
+  const letters = [...new Set(`${text}${FIXED_WORDS}`)].join("");
+  const wanted = (["heavy", "body", "bold"] as const).map((f) => document.fonts.load(css(f, 40), letters));
   const got = await Promise.race([
     Promise.all(wanted).catch(() => []),
     new Promise<FontFace[][]>((r) => setTimeout(() => r([]), WAIT)),
@@ -34,53 +32,19 @@ export async function loadCardFonts(text: string): Promise<CardFonts> {
   };
 }
 
-const INK = "#3d3a50";
-
-function stroke(pen: CanvasRenderingContext2D, s: Stroke) {
-  const path = new Path2D(s.d);
-  if (s.fill) {
-    pen.fillStyle = s.fill;
-    pen.fill(path);
-  }
-  if (s.line === "") return;
-  pen.strokeStyle = s.line ?? INK;
-  pen.lineWidth = s.width ?? 7;
-  pen.stroke(path);
-}
-
 /** Draws the card (letters only: nothing of the card is read as HTML, SVG or an address). */
 export function drawCard(canvas: HTMLCanvasElement, layout: Extract<Layout, { problem: null }>, fonts: CardFonts) {
   canvas.width = CARD_WIDTH;
   canvas.height = layout.height;
   const pen = canvas.getContext("2d");
   if (!pen) return;
-  pen.lineJoin = "round";
-  pen.lineCap = "round";
   pen.textBaseline = "middle";
   pen.fillStyle = layout.back;
   pen.fillRect(0, 0, canvas.width, canvas.height);
   for (const s of layout.shapes) {
-    if (s.kind === "hill" || s.kind === "thing") {
-      pen.save();
-      pen.translate(s.kind === "hill" ? 0 : s.x, s.y);
-      if (s.kind === "hill") stroke(pen, { d: HILL, fill: s.fill, line: "" });
-      else {
-        pen.scale(s.scale, s.scale);
-        for (const part of thing(s.name)) stroke(pen, part);
-      }
-      pen.restore();
-    } else if (s.kind === "box") {
-      pen.beginPath();
-      // the line is drawn inside, so boxes are as wide as they say
-      const edge = s.line ? 2 : 0;
-      pen.roundRect(s.x + edge, s.y + edge, Math.max(0, s.w - edge * 2), s.h - edge * 2, Math.max(0, s.r - edge));
+    if (s.kind === "box") {
       pen.fillStyle = s.fill;
-      pen.fill();
-      if (s.line) {
-        pen.strokeStyle = s.line;
-        pen.lineWidth = 4;
-        pen.stroke();
-      }
+      pen.fillRect(s.x, s.y, s.w, s.h);
     } else {
       pen.font = fonts.css(s.font, s.size);
       pen.fillStyle = s.color;

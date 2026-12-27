@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ART_NAMES, CARD_WIDTH, FORMS, NO_CHOICE, TONES, cardWords, layoutCard, lookOf, readChoice, tonesFor, type Card, type Choice, type Layout, type Look } from "../model/blogCard";
+import { FORMS, NO_CHOICE, TONES, cardWords, lookOf, readChoice, tonesFor, type Card, type Choice, type Look } from "../model/blogCard";
+import { CARD_WIDTH, layoutCard, type Layout } from "../model/cardLayout";
 import { blogPieces, charCount, fileName, type BlogFields, type BlogPiece } from "../model/exportResult";
 import { cardPng, drawCard, loadCardFonts, type CardFonts } from "./blogCardImage";
 import { FAILED, copyImage, copyRich, copyText, download } from "./clipboard";
@@ -8,7 +9,7 @@ import { CopyRow } from "./CopyRow";
 /** The write page of whoever is signed in to Naver. The app only opens it: the owner pastes and publishes. */
 const NAVER_WRITE = "https://blog.naver.com/GoBlogWrite.naver";
 
-const PLAIN: Look = { tone: 0, form: 0, art: null };
+const PLAIN: Look = { tone: 0, form: 0 };
 
 type Step = { kind: "title"; text: string } | BlogPiece;
 
@@ -27,7 +28,7 @@ export function BlogPanel({ fields, fileTitle, date, run }: { fields: BlogFields
       ),
     [fields, fonts],
   );
-  /** The drawing the agent named for the cover (null: no cover). */
+  /** What the agent says the post is about, on its cover (null: no cover). */
   const word = drawn.find((c) => c.kind === "cover")?.art ?? null;
   const look = useMemo(() => lookOf(run, word ?? "기본", choice), [run, word, choice]);
   const { pieces, tags, problems } = useMemo(
@@ -81,7 +82,7 @@ export function BlogPanel({ fields, fileTitle, date, run }: { fields: BlogFields
   }
 
   function nextTone() {
-    const tones = tonesFor(look.art ?? word ?? "기본");
+    const tones = tonesFor(word ?? "기본");
     change({ tone: tones[(tones.indexOf(look.tone) + 1) % tones.length] });
   }
 
@@ -120,26 +121,11 @@ export function BlogPanel({ fields, fileTitle, date, run }: { fields: BlogFields
             🎨 다른 색 ({TONES[look.tone].name})
           </button>
           {word && (
-            <>
-              <button type="button" className="btn btn-ghost !px-2 !py-0.5 text-xs" onClick={() => change({ form: (look.form + 1) % FORMS.length })}>
-                📐 다른 배치 ({FORMS[look.form]})
-              </button>
-              <label className="flex items-center gap-1">
-                🖼 표지 그림
-                <select
-                  className="rounded-lg border-2 border-[#cfeedd] bg-white px-1 py-0.5 text-xs"
-                  value={look.art ?? ""}
-                  onChange={(e) => change({ art: ART_NAMES.find((a) => a === e.target.value) ?? null })}
-                >
-                  <option value="">글에 맞춤 ({word})</option>
-                  {ART_NAMES.map((a) => (
-                    <option key={a}>{a}</option>
-                  ))}
-                </select>
-              </label>
-            </>
+            <button type="button" className="btn btn-ghost !px-2 !py-0.5 text-xs" onClick={() => change({ form: (look.form + 1) % FORMS.length })}>
+              📐 다른 표지 ({FORMS[look.form]})
+            </button>
           )}
-          {(choice.tone !== null || choice.form !== null || choice.art !== null) && (
+          {(choice.tone !== null || choice.form !== null) && (
             <button type="button" className="btn btn-ghost !px-2 !py-0.5 text-xs" onClick={() => change(NO_CHOICE)}>
               ↩ 처음 모양으로
             </button>
