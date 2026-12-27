@@ -327,9 +327,10 @@ export function blogPieces(fields: BlogFields, cannotDraw: (card: Card, index: n
     while (run.at(-1)?.kind === "rule") run.pop();
     const endTags = last && plainOf(run).trimEnd().split("\n").at(-1)?.trim() !== tags ? tags : "";
     if (!run.length && !caption && !endTags) return;
-    const html = [caption && `<p style="text-align:center"><span style="font-size:13px;color:#666666">${escapeHtml(caption)}</span></p>`];
-    const body = lookHtml(run, opening, color);
-    html.push(body, endTags && `<p>${escapeHtml(endTags)}</p>`);
+    const html = [caption && `<p style="text-align:center"><span style="font-size:13px;color:#666666;font-weight:normal">${escapeHtml(caption)}</span></p>`];
+    // the picture pasted next goes after a line of no look, not after a colored one
+    const body = lookHtml(run, opening, color) + (!last && endsColored(run, opening) ? `\n${EMPTY_LINE}` : "");
+    html.push(body, endTags && `<p>${ordinary(escapeHtml(endTags))}</p>`);
     pieces.push({
       kind: "text",
       html: html.filter(Boolean).join(`\n${EMPTY_LINE}\n`),
@@ -369,6 +370,19 @@ function cardLine(lines: string[]): string {
 const GREEN = "#1f7a55";
 const KEY_LINE = /^\*\*(?=\S)([^*\n]*\S)\*\*$/;
 
+/** An ordinary line says so itself: Naver gives a pasted line without a look the look of the line the cursor was on, so
+ * after a key line and a picture the rest of the post came out bold and colored (2026-12-27). 15px is Naver's own size. */
+const ordinary = (html: string, head = false) => // the head of a table stays as bold as Naver makes it
+  html ? `<span style="font-size:15px;color:#000000${head ? "" : ";font-weight:normal"}">${html}</span>` : "";
+
+/** The last line of these blocks is a key line or a heading. */
+function endsColored(blocks: Block[], opening: boolean): boolean {
+  const b = blocks.at(-1);
+  if (b?.kind === "heading") return true;
+  const first = blocks.length > 1 ? blocks.at(-2)?.kind === "heading" : opening;
+  return first && b?.kind === "para" && b.lines.length === 1 && KEY_LINE.test(b.lines[0]);
+}
+
 /** The blocks in the look of docs/specs/2026-12-25-blog-look.md: a colored bar before headings, and the bold first line
  * under a heading (or of the post) in that color. */
 function lookHtml(blocks: Block[], opening: boolean, color: string): string {
@@ -381,13 +395,13 @@ function lookHtml(blocks: Block[], opening: boolean, color: string): string {
       const first = key;
       key = b.kind === "heading";
       if (b.kind === "heading")
-        return `${gap}<p><span style="font-size:19px;color:${color}"><strong>▌</strong></span><span style="font-size:19px"><strong> ${inlineHtml(b.text)}</strong></span></p>`;
+        return `${gap}<p><span style="font-size:19px;color:${color}"><strong>▌</strong></span><span style="font-size:19px;color:#000000"><strong> ${inlineHtml(b.text)}</strong></span></p>`;
       if (first && b.kind === "para" && KEY_LINE.test(b.lines[0])) {
         const [line, ...rest] = b.lines;
         const colored = `<span style="font-size:16px;color:${color}">${inlineHtml(line)}</span>`;
-        return `${gap}<p>${[colored, ...rest.map(inlineHtml)].join("<br>")}</p>`;
+        return `${gap}<p>${[colored, ...rest.map((l) => ordinary(inlineHtml(l)))].join("<br>")}</p>`;
       }
-      return gap + blockHtml(b);
+      return gap + blockHtml(b, ordinary);
     })
     .join("\n");
 }
@@ -445,7 +459,8 @@ export function blogHtml(markdown: string): string {
 const EMPTY_LINE = "<p><br></p>";
 const CELL = 'style="border:1px solid #d5d5d5"';
 
-function blockHtml(b: Block): string {
+/** `look` goes around each line (headings keep their own); `head`: in the first row of a table. */
+function blockHtml(b: Block, look: (html: string, head?: boolean) => string = (html) => html): string {
   switch (b.kind) {
     case "heading": {
       const tag = b.level <= 2 ? "h2" : "h3";
@@ -453,23 +468,23 @@ function blockHtml(b: Block): string {
       return `<${tag}><span style="font-size:${size}"><strong>${inlineHtml(b.text)}</strong></span></${tag}>`;
     }
     case "para":
-      return `<p>${b.lines.map(inlineHtml).join("<br>")}</p>`;
+      return `<p>${b.lines.map((l) => look(inlineHtml(l))).join("<br>")}</p>`;
     case "rule":
       return "<hr>";
     case "card":
       return `<p>${escapeHtml(cardLine(b.lines))}</p>`;
     case "code":
-      return `<p>${b.lines.map(escapeHtml).join("<br>")}</p>`;
+      return `<p>${b.lines.map((l) => look(escapeHtml(l))).join("<br>")}</p>`;
     case "quote":
-      return `<blockquote>${b.lines.map(inlineHtml).join("<br>")}</blockquote>`;
+      return `<blockquote>${b.lines.map((l) => look(inlineHtml(l))).join("<br>")}</blockquote>`;
     case "list": {
       const tag = b.ordered ? "ol" : "ul";
-      return `<${tag}>${b.items.map((i) => `<li>${inlineHtml(i)}</li>`).join("")}</${tag}>`;
+      return `<${tag}>${b.items.map((i) => `<li>${look(inlineHtml(i))}</li>`).join("")}</${tag}>`;
     }
     case "table": {
       const [head, ...rows] = b.rows;
       const tr = (cells: string[], tag: "th" | "td") =>
-        `<tr>${cells.map((c) => `<${tag} ${CELL}>${inlineHtml(c)}</${tag}>`).join("")}</tr>`;
+        `<tr>${cells.map((c) => `<${tag} ${CELL}>${look(inlineHtml(c), tag === "th")}</${tag}>`).join("")}</tr>`;
       return `<table border="1" style="border-collapse:collapse"><tbody>${tr(head, "th")}${rows.map((r) => tr(r, "td")).join("")}</tbody></table>`;
     }
   }
