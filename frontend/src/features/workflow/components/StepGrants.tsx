@@ -5,6 +5,9 @@ import { revealHidden } from "@/shared/text";
 import { GRANTS_CLEARED, MAX_GRANTS, addGrant, addGrantToAll, grantChoices, grantLabel, grantsOf, isBundle, removeGrant } from "../model/grants";
 import type { GrantKind, Readiness, WorkflowDraft } from "../types";
 
+/** Chips shown before "N개 더 보기": a step can remember up to MAX_GRANTS. */
+const SHOWN = 8;
+
 /**
  * 🔑 이 단계에서 묻지 않는 일: the step's grants as chips (🗑 each) and ＋ 허락 더하기 — the app's bundles and what this
  * recipe's recent runs asked (no free text). Only for this step of this recipe, on top of the employee's 항상 허용.
@@ -33,13 +36,19 @@ export function StepGrants({
   onChange: (next: WorkflowDraft) => void;
 }) {
   const [picking, setPicking] = useState(false);
+  const [all, setAll] = useState(false);
   const node = draft.nodes.find((n) => n.id === nodeId);
   if (!node) return null;
   const grants = grantsOf(node);
+  const hidden = grants.length > SHOWN + 1 ? grants.length - SHOWN : 0;
   const full = grants.length >= MAX_GRANTS;
   const choices = grantChoices(node, kinds, readiness);
   const bundles = choices.filter((c) => c.from === "bundle");
   const asked = choices.filter((c) => c.from === "asked");
+  const add = (next: WorkflowDraft) => {
+    setAll(true); // a new one goes last: never fold away what was just allowed
+    onChange(next);
+  };
   const rulesOf = (g: string) => (isBundle(g) ? (kinds.find((k) => k.key === g)?.rules ?? []) : [g]).map((r) => revealHidden(r).text);
 
   return (
@@ -49,7 +58,7 @@ export function StepGrants({
           🔑 이 단계에서 묻지 않는 일
         </span>
         {grants.length === 0 && <span className="text-xs text-ink-soft">없어요 · 필요하면 직원이 물어봐요</span>}
-        {grants.map((g) => (
+        {(all || !hidden ? grants : grants.slice(0, SHOWN)).map((g) => (
           <span
             key={g}
             className="flex max-w-full items-center gap-1 rounded-full border-2 border-[#f5d48a] bg-white py-0.5 pl-2 pr-1 text-xs"
@@ -66,6 +75,16 @@ export function StepGrants({
             </button>
           </span>
         ))}
+        {hidden > 0 && (
+          <button
+            type="button"
+            className="rounded-full px-2 py-0.5 text-xs text-ink-soft underline hover:bg-white"
+            aria-expanded={all}
+            onClick={() => setAll((v) => !v)}
+          >
+            {all ? "접기" : `${hidden}개 더 보기`}
+          </button>
+        )}
         <button
           type="button"
           className="rounded-full border-2 border-dashed border-[#f5d48a] px-2 py-0.5 text-xs text-[#a07400] hover:bg-white disabled:opacity-50"
@@ -92,12 +111,12 @@ export function StepGrants({
               title="앱이 정한 묶음"
               choices={bundles}
               full={full}
-              onPick={(g) => onChange(addGrant(draft, nodeId, g))}
-              onPickAll={draft.nodes.length > 1 ? (g) => onChange(addGrantToAll(draft, g)) : undefined}
+              onPick={(g) => add(addGrant(draft, nodeId, g))}
+              onPickAll={draft.nodes.length > 1 ? (g) => add(addGrantToAll(draft, g)) : undefined}
             />
           )}
           {asked.length > 0 && (
-            <Choices title="지난 실행에서 물어본 것" choices={asked} full={full} onPick={(g) => onChange(addGrant(draft, nodeId, g))} />
+            <Choices title="지난 실행에서 물어본 것" choices={asked} full={full} onPick={(g) => add(addGrant(draft, nodeId, g))} />
           )}
           {kinds.length > 0 && bundles.length === 0 && asked.length === 0 && (
             <p className="text-xs text-ink-soft">더할 수 있는 허락을 다 넣었어요.</p>

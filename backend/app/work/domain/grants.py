@@ -24,7 +24,7 @@ from urllib.parse import urlparse
 from ...shared.domain import Invalid
 from .approval import bash_rule, webfetch_rule
 
-MAX_GRANTS = 12  # per step, bundles included
+MAX_GRANTS = 40  # per step, bundles included
 MAX_GOV_URL = 300  # 🏛️ a longer address could carry a text along: ask
 MAX_COMMAND = 1000  # a longer command is never matched to a bundle
 
