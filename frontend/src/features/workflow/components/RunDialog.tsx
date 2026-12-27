@@ -20,7 +20,7 @@ export function RunDialog({
   onRun: (inputs: Record<string, string>) => Promise<void>;
   onClose: () => void;
 }) {
-  const [values, setValues] = useState<Record<string, string>>({});
+  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(blanks.map((b) => [b, ""])));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);

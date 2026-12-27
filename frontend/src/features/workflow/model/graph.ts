@@ -16,6 +16,14 @@ export const MAX_POSITION = 4000;
 /** Same as the backend's `\{([\w ]{1,20})\}`. */
 const BLANK = /\{([\p{L}\p{N}_ ]{1,20})\}/gu;
 
+/** A record's own value: a blank may be named like something every object has (`{constructor}`). */
+export function own<T>(record: Record<string, T> | undefined, key: string): T | undefined {
+  return record && Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
+/** Characters as the server counts them (an emoji is one, not two). */
+const lengthOf = (s: string) => Array.from(s).length;
+
 export function emptyDraft(): WorkflowDraft {
   return { title: "", nodes: [], edges: [] };
 }
@@ -186,10 +194,10 @@ export interface Problems {
 export function problems(d: WorkflowDraft, memberIds: number[]): Problems {
   const save: string[] = [];
   if (!d.title.trim()) save.push("레시피 이름을 적어 주세요.");
-  if (d.title.trim().length > MAX_TITLE) save.push(`이름은 ${MAX_TITLE}자까지예요.`);
+  if (lengthOf(d.title.trim()) > MAX_TITLE) save.push(`이름은 ${MAX_TITLE}자까지예요.`);
   if (d.nodes.length === 0) save.push("＋ 단계 넣기로 첫 단계를 만들어 주세요.");
   if (blanksOf(d).length > MAX_BLANKS) save.push(`빈칸({이름})은 ${MAX_BLANKS}개까지예요.`);
-  if (d.nodes.some((n) => n.prompt.length > MAX_PROMPT)) save.push(`노드의 할 일은 ${MAX_PROMPT}자까지예요.`);
+  if (d.nodes.some((n) => lengthOf(n.prompt) > MAX_PROMPT)) save.push(`노드의 할 일은 ${MAX_PROMPT}자까지예요.`);
   save.push(...branchProblems(d));
   const loose = looseNodes(d);
   const nodes: Record<string, string[]> = {};

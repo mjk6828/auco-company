@@ -2,7 +2,7 @@ import type { Task } from "@/features/work";
 import type { FieldGuide, NodeState, RunRating, Workflow, WorkflowDraft, WorkflowEdge, WorkflowNode, WorkflowRun } from "../types";
 import { forward, fullEdge } from "./branch";
 import { formatOf } from "./exportResult";
-import { MAX_BLANK_VALUE, MAX_LONG_VALUE, blanksOf } from "./graph";
+import { MAX_BLANK_VALUE, MAX_LONG_VALUE, blanksOf, own } from "./graph";
 import { publishBody } from "./publish";
 
 /** Limits checked again by the backend (work/domain/workflow.py). */
@@ -113,7 +113,7 @@ export function recipeBody(d: WorkflowDraft): WorkflowDraft {
 
 /** A blank's guide (empty strings when none). */
 export function guideOf(fields: Record<string, FieldGuide> | undefined, blank: string): FieldGuide {
-  return fields?.[blank] ?? { hint: "", example: "" };
+  return own(fields, blank) ?? { hint: "", example: "" };
 }
 
 /** What a blank takes: a long one more. */

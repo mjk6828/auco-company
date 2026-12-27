@@ -35,6 +35,7 @@ import type { Because, GivenAnswer, RunLook, Schedule, Workflow, WorkflowDraft, 
 import { EdgeInspector } from "./EdgeInspector";
 import { NodeInspector } from "./NodeInspector";
 import { PublishSettings } from "./Publish";
+import { RecipeExportDialog } from "./RecipeExportDialog";
 import { RunDialog } from "./RunDialog";
 import { ScheduleDialog } from "./ScheduleDialog";
 import { StepList } from "./StepList";
@@ -75,6 +76,7 @@ export function WorkflowEditor({
   onOpenRun,
   showSchedules = false,
   initial,
+  fromFile = false,
   advice = "",
   asked,
   fix,
@@ -97,6 +99,8 @@ export function WorkflowEditor({
   showSchedules?: boolean;
   /** A new workflow's starting picture: a ✨ AI draft (unsaved; the owner reads and changes it, then saves). */
   initial?: WorkflowDraft;
+  /** 📦 `initial` came from a file, not from ✨. */
+  fromFile?: boolean;
   /** The draft's advice (agent output: text only). */
   advice?: string;
   /** 🙋 the answers the draft was made from. */
@@ -113,10 +117,14 @@ export function WorkflowEditor({
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [running, setRunning] = useState(false);
+  const [exporting, setExporting] = useState(false); // 📦 내보내기
   const [scheduling, setScheduling] = useState(showSchedules && workflow !== null);
   // new recipes and ✨ drafts open as a list; a saved one too unless it has branches
   const [mode, setMode] = useState<Mode>(() =>
-    workflow === null || chainOf(workflow.nodes, workflow.edges) !== null ? "list" : "picture",
+    // a file's recipe may have branches too: it opens like a saved one
+    chainOf((workflow ?? initial)?.nodes ?? [], (workflow ?? initial)?.edges ?? []) !== null || (workflow === null && !fromFile)
+      ? "list"
+      : "picture",
   );
   const sending = useRef(false);
   // 💬 말로 고치기: while it works the editor is locked; after, the app's marks and the ↩ stack (gone on 💾 저장)
@@ -356,7 +364,10 @@ export function WorkflowEditor({
       </div>
       {initial && workflow === null && (
         <div className="rounded-2xl border-2 border-dashed border-[#c9b8ff] bg-[#f6f2ff] px-3 py-2 text-sm" role="note">
-          <p>✨ AI 초안이에요. 단계를 읽어 보고 고친 뒤 💾 저장해 주세요. 저장하기 전에는 아무것도 실행되지 않아요.</p>
+          <p>
+            {fromFile ? "📦 파일에서 가져온 레시피예요." : "✨ AI 초안이에요."} 단계를 읽어 보고 고친 뒤 💾 저장해 주세요. 저장하기 전에는
+            아무것도 실행되지 않아요.
+          </p>
           {advice && <p className="mt-1 text-ink-soft">💡 {advice}</p>}
           {asked && <Reflected asked={asked} drafted={initial} draft={draft} employees={employees} />}
         </div>
@@ -416,6 +427,17 @@ export function WorkflowEditor({
               onClick={() => setScheduling(true)}
             >
               ⏰ 예약{schedules.length > 0 && ` ${schedules.filter((s) => s.enabled).length}/${schedules.length}`}
+            </button>
+          )}
+          {workflow && (
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={dirty}
+              title={dirty ? "먼저 💾 저장해 주세요." : "이 레시피를 파일로 저장해요"}
+              onClick={() => setExporting(true)}
+            >
+              📦 내보내기
             </button>
           )}
           {workflow &&
@@ -704,6 +726,7 @@ export function WorkflowEditor({
           onWorkflowSaved={onSaved}
         />
       )}
+      {exporting && workflow && <RecipeExportDialog workflow={workflow} employees={employees} onClose={() => setExporting(false)} />}
       {running && workflow && (
         <RunDialog title={workflow.title} blanks={blanks} fields={workflow.fields} onRun={start} onClose={() => setRunning(false)} />
       )}
