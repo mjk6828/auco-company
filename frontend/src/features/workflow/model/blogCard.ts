@@ -63,19 +63,30 @@ function clean(s: string): string {
     .trim();
 }
 
-const FIELD_NAMES = ["모양", "위", "제목", "크게", "아래", "그림", "설명", "출처", "모두", "아니면", "머리", "꼴", "날짜"];
+const FIELD_NAMES = ["모양", "위", "제목", "크게", "아래", "그림", "설명", "출처", "모두", "아니면", "머리"];
+/** Names only a cover with a 꼴 has: elsewhere such a line is words, as before there were any. */
+const SCENE_NAMES = [...FIELD_NAMES, "꼴", "날짜"];
 const ITEM = /^\s*[-*•]\s*(.*)$/;
 
 /** "이름: 값" with a name we know. */
-function fieldOf(line: string): { name: string; value: string } | null {
+function fieldOf(line: string, names = FIELD_NAMES): { name: string; value: string } | null {
   const m = /^\s*([^:：]{1,10}?)\s*[:：](.*)$/.exec(line);
   const name = m && clean(m[1]);
-  return name && FIELD_NAMES.includes(name) ? { name, value: clean(m[2]) } : null;
+  return name && names.includes(name) ? { name, value: clean(m[2]) } : null;
 }
 
-/** Whether the line can be one of a card (where a card that was never closed ends). */
-export function isCardLine(line: string): boolean {
-  return ITEM.test(line) || fieldOf(line) !== null;
+/** The names this card's lines can have. */
+function namesIn(lines: string[]): string[] {
+  const has = (name: string, value?: string) => lines.some((l) => {
+    const f = fieldOf(l, SCENE_NAMES);
+    return f?.name === name && (!value || f.value === value);
+  });
+  return has("모양", "표지") && has("꼴") ? SCENE_NAMES : FIELD_NAMES;
+}
+
+/** Whether the line can be one of the card with these lines before it (where a card that was never closed ends). */
+export function isCardLine(line: string, before: string[]): boolean {
+  return ITEM.test(line) || fieldOf(line, namesIn(before)) !== null;
 }
 
 /** "가 | 나", also written as a markdown row (`| 가 | 나 |`). `count`: how many there should be, when an empty cell at both
@@ -150,6 +161,7 @@ function readScene(kind: string, items: string[], get: (name: string) => string)
       return { kind, items: made.map(({ text, ok, fix }) => ({ text, ok, fix })) };
     }
     case "날짜": {
+      if (items.length) return "날짜에는 항목을 쓸 수 없어요";
       const m = /^(20\d\d)-(\d\d?)-(\d\d?)$/.exec(get("날짜").replace(/\s/g, ""));
       const [year, month, day] = m ? m.slice(1).map(Number) : [0, 0, 0];
       const d = new Date(Date.UTC(year, month - 1, day));
@@ -195,10 +207,11 @@ export function readCard(lines: string[]): ReadCard {
   if (lines.length > MAX_CARD_LINES || lines.reduce((n, l) => n + l.length, 0) > MAX_CARD_CHARS) return no("내용이 너무 길어요");
   const fields = new Map<string, string>();
   const items: string[] = [];
+  const names = namesIn(lines);
   let more: ((words: string) => void) | null = null; // a line without a name goes on with the one before it
   for (const line of lines) {
     if (!clean(line)) continue;
-    const f = fieldOf(line);
+    const f = fieldOf(line, names);
     const item = f ? null : ITEM.exec(line);
     if (f) {
       if (fields.has(f.name)) return no(`'${f.name}'이 두 번 나와요`);
@@ -335,7 +348,7 @@ export function cardWarnings(card: Card, post: string): string[] {
   const known = new Set(numbersIn(post));
   const parts =
     card.kind === "cover"
-      ? [card.big, card.bottom, ...(card.scene?.kind === "날짜" ? [`${card.scene.month}월 ${card.scene.day}일`] : card.scene ? sceneWords(card.scene) : []), ...card.cells.flatMap((c) => [c.name, c.value, c.note])]
+      ? [card.big, card.bottom, ...(card.scene?.kind === "흐름" ? card.scene.points.flatMap((p) => (numbersIn(p.label).length || !p.value ? [] : [String(Math.abs(p.value))])) : []), ...(card.scene?.kind === "날짜" ? [`${card.scene.month}월 ${card.scene.day}일`] : card.scene ? sceneWords(card.scene) : []), ...card.cells.flatMap((c) => [c.name, c.value, c.note])]
       : card.kind === "bars"
         ? card.bars.flatMap((b) => [b.name, b.label, ...(numbersIn(b.label).length ? [] : [b.from, b.to].filter(Boolean).map((n) => String(Math.abs(n))))])
         : card.kind === "numbers"
@@ -344,6 +357,11 @@ export function cardWarnings(card: Card, post: string): string[] {
             ? [...card.head, ...card.rows.flat()]
             : [...card.items, card.all, card.otherwise];
   const strange = [...new Set([card.caption, card.top, card.title, ...parts].flatMap(numbersIn))].filter((n) => !known.has(n) && !isDifference(n, known));
+  if (card.kind === "cover" && card.scene?.kind === "날짜") {
+    // the year is only on the calendar, and makes the day of the week
+    const years = [...post.matchAll(/(20\d\d)\s*년/g)].map((m) => Number(m[1]));
+    if (years.length && !years.includes(card.scene.year)) out.push(`본문과 다른 해예요: ${card.scene.year}년`);
+  }
   if (strange.length) out.push(`본문에 없는 숫자예요: ${strange.slice(0, 5).map((n) => n.toLocaleString("ko-KR")).join(" · ")}`);
   if (card.kind === "cover" && card.scene) {
     const hidden = [card.top && "위", card.big && !["계산", "날짜", "풀이"].includes(card.scene.kind) && "크게", card.bottom && card.scene.kind === "문답" && "아래"].filter(Boolean);
@@ -363,6 +381,10 @@ export function cardWarnings(card: Card, post: string): string[] {
     const most = Math.max(0, ...steps.map((s) => agree(s.step)));
     const off = most > 1 ? steps.filter((s) => agree(s.step) < most) : steps.length > 1 ? steps : [];
     if (off.length) out.push(`${card.kind === "bars" ? "막대 길이" : "선 높이"}와 적힌 숫자가 달라요: ${[...new Set(off.map((b) => b.name))].join(" · ")}`);
+  }
+  if (card.kind === "cover" && card.scene?.kind === "흐름") {
+    const turned = card.scene.points.filter((p) => (p.value < 0 ? saidDirection(p.label) >= 0 : p.value > 0 && saidDirection(p.label) < 0));
+    if (turned.length) out.push(`선의 오르내림과 적힌 글이 달라요: ${turned.map((p) => p.name).join(" · ")}`);
   }
   if (card.kind === "bars") {
     const turned = card.bars.filter((b) => (saidDirection(b.label) < 0 && b.from >= 0 && b.to > 0) || (saidDirection(b.label) > 0 && b.to <= 0 && b.from < 0));

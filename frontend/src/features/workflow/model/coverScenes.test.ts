@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { cardWarnings, cardWords, readCard, type Card } from "./blogCard";
-import { layoutCard, type Measure } from "./cardLayout";
-import { PLAIN_COVER, SCENES, looksFor, pickLook, readUsed } from "./coverScenes";
+import { cardWarnings, cardWords, isCardLine, readCard, type Card } from "./blogCard";
+import { fitting, layoutCard, type Measure } from "./cardLayout";
+import { PLAIN_COVER, SCENES, looksFor, pickLook, readUsed, type Kept, type SceneLook } from "./coverScenes";
 
 const measure: Measure = (t, _f, size) => Array.from(t).reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 0.9 : 0.5), 0) * size;
 type Cover = Extract<Card, { kind: "cover" }>;
@@ -46,7 +46,8 @@ describe("covers written by hand", () => {
   });
   it("never cuts words: too long is told", () => {
     const long = cover("목록", ["가나다 ".repeat(40), "나"]);
-    for (const scene of looksFor(long)) expect(layoutCard(long, { tone: 0, form: 0, scene }, measure).problem).not.toBeNull();
+    expect(fitting(long, measure)).toEqual([]);
+    for (const card of ALL) expect(fitting(card, measure)).toEqual(looksFor(card));
   });
   it("offers only looks that suit how much there is to say", () => {
     expect(looksFor(cover("문답", ["되나요? | 네"]))).toEqual(["대화", "문자"]);
@@ -95,21 +96,82 @@ describe("covers written by hand", () => {
   });
 });
 
+describe("found in review", () => {
+  const flow = (points: string[], more: string[] = []) => cover("흐름", points, more);
+  const texts = (card: Cover, scene: "화이트보드" | "퀴즈" | "붙임쪽지") => {
+    const l = layoutCard(card, { tone: 0, form: 0, scene }, measure);
+    return l.problem === null ? l.shapes.filter((s) => s.kind === "text") : [];
+  };
+  it("keeps the labels of a line apart", () => {
+    for (const values of [[1, 6, 8, 28], [27, 15, 13, 12], [1, 30, 2, 28], [5, 5, 5, 5], [10, 11, 12, 13]]) {
+      const card = flow(values.map((v, i) => `${2030 + i * 2}년 | ${v} | ${v}만 원`));
+      const boxes = texts(card, "화이트보드").filter((t) => t.text.endsWith("만 원"));
+      expect(boxes, String(values)).toHaveLength(4);
+      for (const a of boxes)
+        for (const b of boxes) {
+          const [wa, wb] = [a, b].map((t) => measure(t.text, t.font, t.size) / 2);
+          if (a !== b) expect(Math.abs(a.x - b.x) >= wa + wb || Math.abs(a.y - b.y) >= (a.size + b.size) / 2, `${values}: ${a.text} ${b.text}`).toBe(true);
+        }
+    }
+  });
+  it("reads a year with a month as one time", () => {
+    const at = (names: string[]) => names.map((n) => texts(flow(names.map((x, i) => `${x} | ${i + 1} | ${i + 1}%`)), "화이트보드").find((t) => t.text === n)!.x);
+    const [a, b, c] = at(["2026년 12월", "2027년 3월", "2027년 9월"]);
+    expect((c - b) / (b - a)).toBeCloseTo(2);
+    const [d, e, f] = at(["2027년 1분기", "2027년 2분기", "2027년 4분기"]);
+    expect((f - e) / (e - d)).toBeCloseTo(2);
+  });
+  it("tells of a line that goes another way than its words, and of heights the post doesn't have", () => {
+    expect(cardWarnings(flow(["1월 | 5 | 5%", "2월 | -10 | 10%", "3월 | 15 | 15%"]), "1 2 3 5 10 15")).toEqual(["선의 오르내림과 적힌 글이 달라요: 2월"]);
+    expect(cardWarnings(flow(["1월 | 5 | 조금", "2월 | 99 | 많이"]), "1 2")).toEqual(["본문에 없는 숫자예요: 5 · 99"]);
+  });
+  it("tells of another year than the post's, and of items beside a day", () => {
+    const day = cover("날짜", [], ["날짜: 2026-01-01"]);
+    expect(cardWarnings(day, "2027년 1월 1일부터")).toEqual(["본문과 다른 해예요: 2026년"]);
+    expect(cardWarnings(day, "1월 1일부터")).toEqual([]);
+    expect(cover("날짜", ["준비물 | 신분증"], ["날짜: 2027-01-01"]).sceneProblem).toContain("항목");
+  });
+  it("keeps the two notes apart, and the title on the quiz", () => {
+    const notes = layoutCard(cover("목록", ["신청은 | 가입자 신청은 300만", "네 | 2027년부터"]), { tone: 0, form: 0, scene: "붙임쪽지" }, measure);
+    const boxes = notes.problem === null ? notes.shapes.filter((s) => s.kind === "box") : [];
+    expect(boxes[0].x + boxes[0].w).toBeLessThan(boxes[1].x);
+    expect(texts(cover("OX", ["된다? | X"]), "퀴즈").map((t) => t.text).join(" ")).toContain("월세 공제");
+  });
+  it("reads 날짜 and 꼴 as names only on a cover with a 꼴", () => {
+    const old = readCard(["모양: 표지", "제목: 가", "아래: 신청 기간", "날짜: 1월 1일부터"]).card;
+    expect(old).toMatchObject({ bottom: "신청 기간 날짜: 1월 1일부터" });
+    expect(isCardLine("날짜: 2027년 1월", ["모양: 표지", "제목: 가"])).toBe(false);
+    expect(isCardLine("날짜: 2027-01-01", ["모양: 표지", "꼴: 날짜"])).toBe(true);
+  });
+  it("draws another kind of cover in a look of its own", () => {
+    const card = cover("목록", ["가", "나"]);
+    expect(layoutCard(card, { tone: 0, form: 0, scene: "대화" }, measure)).toEqual(layoutCard(card, { tone: 0, form: 0, scene: "공책" }, measure));
+  });
+});
+
 describe("which look", () => {
   const fits = ["공책", "수첩", "냉장고 메모"] as const;
+  const k = (now: SceneLook): Kept => ({ first: now, now });
   it("takes the one not used for the longest, and keeps it", () => {
-    expect(pickLook(9, fits, { 6: "공책", 7: "수첩", 8: "냉장고 메모" })).toBe("공책");
-    expect(pickLook(9, fits, { 7: "공책", 8: "수첩" })).toBe("냉장고 메모");
-    expect(pickLook(9, fits, { 8: "공책", 9: "공책" })).toBe("공책");
+    expect(pickLook(9, fits, { 6: k("공책"), 7: k("수첩"), 8: k("냉장고 메모") })).toEqual(k("공책"));
+    expect(pickLook(9, fits, { 7: k("공책"), 8: k("수첩") })).toEqual(k("냉장고 메모"));
+    expect(pickLook(9, fits, { 8: k("공책"), 9: k("공책") })).toEqual(k("공책"));
     expect(pickLook(9, [], {})).toBeNull();
   });
+  it("keeps what the owner picked while it fits", () => {
+    const mine: Kept = { first: "공책", now: PLAIN_COVER };
+    expect(pickLook(9, fits, { 9: mine })).toBe(mine);
+    expect(pickLook(9, fits, { 9: mine }, false)?.now).not.toBe(PLAIN_COVER);
+    expect(pickLook(9, ["수첩"], { 9: k("공책") })).toEqual(k("수첩"));
+  });
   it("goes through all of them before one comes again", () => {
-    const used: Record<string, string> = {};
+    const used: Record<string, Kept> = {};
     for (let run = 1; run <= 9; run++) used[run] = pickLook(run, fits, used)!;
-    for (let run = 1; run <= 7; run++) expect(new Set([used[run], used[run + 1], used[run + 2]]).size).toBe(3);
+    for (let run = 1; run <= 7; run++) expect(new Set([used[run].now, used[run + 1].now, used[run + 2].now]).size).toBe(3);
   });
   it("reads only what it wrote", () => {
-    expect(readUsed('{"3":"공책","4":"기본","5":"없는 것","x":"공책"}')).toEqual({ 3: "공책", 4: PLAIN_COVER });
+    const good = { 3: k("공책"), 4: { first: "수첩", now: PLAIN_COVER } };
+    expect(readUsed(JSON.stringify({ ...good, 5: { first: "없는 것", now: "공책" }, 6: null, 7: "공책", x: k("공책") }))).toEqual(good);
     for (const bad of [null, "", "[", "null", "3"]) expect(readUsed(bad)).toEqual({});
   });
 });

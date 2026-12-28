@@ -2,7 +2,7 @@
 
 import { TONES, type Bar, type Card, type Cell, type Look, type Tone } from "./blogCard";
 import { MIN_TEXT, TOO_LONG, TooLong, writer, type CardFont, type Measure, type Shape, type Writer } from "./cardWriter";
-import { HAND_LOOKS, drawScene, sceneFixed } from "./coverScenes";
+import { HAND_LOOKS, drawScene, looksFor, sceneFixed, type SceneLook } from "./coverScenes";
 
 export { MIN_TEXT, type CardFont, type Measure, type Shape };
 
@@ -72,21 +72,47 @@ function gridOf(cells: Cell[], w: Writer, width: number, sizes: [number, number,
   };
 }
 
-/** Where every shape of the card goes. A text that is too long gets smaller and wraps; when it still doesn't fit the card
- * is refused, never cut. */
-export function layoutCard(card: Card, look: Look, measure: Measure): Layout {
-  const tone = TONES[look.tone];
-  const scene = card.kind === "cover" && look.scene && card.scene ? look.scene : null;
-  // the other pictures of a post with a handwritten cover are in the same hand
-  const hand = card.kind !== "cover" && !!look.scene && HAND_LOOKS.has(look.scene);
-  // a cover has one size: all of it gets smaller together until it fits
-  for (const scale of scene ? [1, 0.9, 0.8, 0.7, 0.62] : card.kind === "cover" ? [1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4] : [1]) {
+/** The first of these scales at which it fits. A text that is too long gets smaller and wraps; when it still doesn't fit
+ * the card is refused, never cut. */
+function shrink(scales: number[], draw: (scale: number) => Layout): Layout {
+  for (const scale of scales) {
     try {
-      if (card.kind === "cover") return scene ? drawScene(scene, card, tone, measure, scale) : cover(card, tone, look.form, measure, scale);
-      return hand ? inHand(card, tone, measure) : sheet(card, tone, measure);
+      return draw(scale);
     } catch (e) {
       if (!(e instanceof TooLong)) throw e;
     }
+  }
+  return { problem: TOO_LONG };
+}
+
+type Cover = Extract<Card, { kind: "cover" }>;
+const byHand = (card: Cover, scene: SceneLook, tone: Tone, measure: Measure) =>
+  shrink([1, 0.9, 0.8, 0.7, 0.62], (scale) => drawScene(scene, card, tone, measure, scale));
+
+/** The handwritten looks the card fits in. */
+export function fitting(card: Card, measure: Measure): SceneLook[] {
+  return card.kind === "cover" ? looksFor(card).filter((l) => byHand(card, l, TONES[0], measure).problem === null) : [];
+}
+
+/** Whether the cover can be drawn without its scene. */
+export const fitsPlain = (card: Cover, measure: Measure) => layoutCard({ ...card, scene: undefined }, { tone: 0, form: 0 }, measure).problem === null;
+
+/** Where every shape of the card goes. A cover that doesn't fit in the look (it may be another kind of cover than the one the
+ * look was picked for) is drawn in the next one that can tell it. */
+export function layoutCard(card: Card, look: Look, measure: Measure): Layout {
+  const tone = TONES[look.tone];
+  if (card.kind !== "cover") {
+    // the other pictures of a post with a handwritten cover are in the same hand
+    const hand = !!look.scene && HAND_LOOKS.has(look.scene);
+    return shrink([1], () => (hand ? inHand(card, tone, measure) : sheet(card, tone, measure)));
+  }
+  // a cover has one size: all of it gets smaller together until it fits
+  const plain = () => shrink([1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4], (scale) => cover(card, tone, look.form, measure, scale));
+  const all = looksFor(card);
+  const hands = [...all.filter((l) => l === look.scene), ...all.filter((l) => l !== look.scene)].map((l) => () => byHand(card, l, tone, measure));
+  for (const draw of look.scene ? [...hands, plain] : [plain, ...hands]) {
+    const made = draw();
+    if (made.problem === null) return made;
   }
   return { problem: TOO_LONG };
 }
@@ -285,11 +311,14 @@ function table(head: string[], rows: string[][], tone: Tone, w: Writer, measure:
   return y;
 }
 
+/** The handwriting looks smaller than the app's letters of the same size. */
+const LARGER = 1.2;
+
 /** The card in handwriting; in the app's letters when it only fits in those (so whether it fits never depends on the cover). */
 function inHand(card: Exclude<Card, { kind: "cover" }>, tone: Tone, measure: Measure): Layout {
   try {
-    const made = sheet(card, tone, (t, _font, size) => measure(t, "hand", size));
-    if (made.problem === null) return { ...made, shapes: made.shapes.map((s) => (s.kind === "text" ? { ...s, font: "hand" as const } : s)) };
+    const made = sheet(card, tone, (t, _font, size) => measure(t, "hand", size * LARGER));
+    if (made.problem === null) return { ...made, shapes: made.shapes.map((s) => (s.kind === "text" ? { ...s, font: "hand" as const, size: s.size * LARGER } : s)) };
   } catch (e) {
     if (!(e instanceof TooLong)) throw e;
   }

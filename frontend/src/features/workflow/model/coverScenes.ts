@@ -314,9 +314,9 @@ const DRAW: Record<SceneLook, Draw> = {
     put(d, title, 70, 44, INK);
     const top = 44 + title.height + 26;
     const n = s.items.length;
-    const [w, h] = [n === 2 ? 540 : 476, n === 2 ? 470 : Math.min(420, (W - top - 60) / 1.95)];
+    const [w, h] = [476, n === 2 ? 470 : Math.min(420, (W - top - 60) / 1.95)];
     const last = W - 50 - h;
-    const spots = n === 2 ? [[70, top + 10], [W - w - 70, last]] : [[48, top], [W - w - 48, (top + last) / 2], [62, last]];
+    const spots = n === 2 ? [[48, top + 10], [W - w - 48, last]] : [[48, top], [W - w - 48, (top + last) / 2], [62, last]];
     if (last - top < h * 0.55) throw new TooLong();
     s.items.forEach((i, k) => {
       const [x, y] = spots[k];
@@ -444,7 +444,7 @@ const DRAW: Record<SceneLook, Draw> = {
     put(d, title, 90, 78, BLUE);
     if (small) put(d, small, 90, 78 + title.height + 6, "#40474d");
     // the times stand as far apart as they are, when they are numbers
-    const when = s.points.map((p) => Number(/\d+(\.\d+)?/.exec(p.name)?.[0] ?? NaN));
+    const when = s.points.map((p) => timeOf(p.name));
     const real = when.every((n, i) => !Number.isNaN(n) && (i === 0 || n > when[i - 1]));
     const [left, right] = [180, W - 180];
     const xs = s.points.map((_, i) => left + (right - left) * (real ? (when[i] - when[0]) / (when[when.length - 1] - when[0]) : i / (s.points.length - 1)));
@@ -460,18 +460,29 @@ const DRAW: Record<SceneLook, Draw> = {
     const ys = s.points.map((p) => (max === min ? (low + top) / 2 : low - ((p.value - min) / (max - min)) * (low - top)));
     line(d, stroke(90, base, W - 180), INK, 9);
     line(d, xs.map((x, i) => `${i ? "L" : "M"}${x} ${ys[i]}`).join(""), BLUE, 14);
-    s.points.forEach((_, i) => {
-      put(d, names[i], xs[i], base + 18, INK, "center");
+    names.forEach((n, i) => put(d, n, xs[i], base + 18, INK, "center"));
+    const taken: [number, number, number, number][] = [];
+    const heightAt = (x: number) => {
+      const i = Math.max(1, xs.findIndex((at) => at >= x));
+      return ys[i - 1] + ((ys[i] - ys[i - 1]) * (x - xs[i - 1])) / (xs[i] - xs[i - 1]);
+    };
+    /** Neither on the line, nor on another label, nor off the board. */
+    const free = ([l, t, r, b]: [number, number, number, number]) => {
+      if (l < 46 || r > W - 46 || t < top - 150 || b > base - 6) return false;
+      if (taken.some(([l2, t2, r2, b2]) => l < r2 + 14 && r > l2 - 14 && t < b2 && b > t2)) return false;
+      for (let x = Math.max(l, xs[0]); x <= Math.min(r, xs[xs.length - 1]); x += 6) if (heightAt(x) > t - 8 && heightAt(x) < b + 8) return false;
+      return true;
+    };
+    // the last one first: it is the largest and in red
+    for (const i of s.points.map((_, n) => n).reverse()) {
+      const [half, h] = [wide(d, labels[i]) / 2, labels[i].height];
+      const spots = [0, -0.4, 0.4, -0.8, 0.8, -1.1, 1.1].flatMap((to) => [ys[i] - h - 20, ys[i] + 20].map((y): [number, number] => [xs[i] + to * half, y]));
+      const spot = spots.find(([x, y]) => free([x - half, y, x + half, y + h]));
+      if (!spot) throw new TooLong();
+      taken.push([spot[0] - half, spot[1], spot[0] + half, spot[1] + h]);
       line(d, `M${xs[i] - 15} ${ys[i]}a15 15 0 1 1 30 0a15 15 0 1 1 -30 0Z`, RED, 4, RED);
-      const color = i === s.points.length - 1 ? RED : INK;
-      const half = wide(d, labels[i]) / 2;
-      /** How far to a side the label may reach before the line there is as high as it. */
-      const free = (j: number) => (s.points[j] && ys[j] < ys[i] ? (20 * Math.abs(xs[j] - xs[i])) / (ys[i] - ys[j]) : Infinity);
-      const [before, after] = [free(i - 1), free(i + 1)];
-      if (Math.min(before, after) < half && !(ys[i - 1] > ys[i]) && !(ys[i + 1] > ys[i])) return put(d, labels[i], xs[i], ys[i] + 22, color, "center");
-      const x = xs[i] - Math.max(0, half - after) + Math.max(0, half - before);
-      put(d, labels[i], Math.max(half + 50, Math.min(W - 50 - half, x)), ys[i] - labels[i].height - 22, color, "center");
-    });
+      put(d, labels[i], spot[0], spot[1], i === s.points.length - 1 ? RED : INK, "center");
+    }
     return "#bfc8cc";
   }),
 
@@ -516,7 +527,8 @@ const DRAW: Record<SceneLook, Draw> = {
     const q = s.items[0];
     turned(d, { deg: -1.4, x: W / 2, y: W / 2 }, () => {
       box(d, x, y, w, h, "#fffef8", { shade: true });
-      const head = say(d, QUIZ, "hand", 66, 500);
+      const { title } = d.card;
+      const head = say(d, title.includes("퀴즈") ? title : `${QUIZ}: ${title}`, "hand", 66, w - 130, 2);
       const ask = say(d, q.text, "hand", 86, w - 130, 4);
       const answers = [`① ${YES}`, `② ${NO}`].map((t) => say(d, t, "hand", 86, w - 200));
       const more = [q.fix, d.card.bottom].filter(Boolean).map((t) => say(d, t, "pen", 80, w - 130, 2));
@@ -649,6 +661,18 @@ const DRAW: Record<SceneLook, Draw> = {
   }),
 };
 
+/** When it is, in months or as the one number in it (NaN: can't tell). */
+function timeOf(name: string): number {
+  const year = /(\d{4})\s*년/.exec(name);
+  const [month, quarter] = [/(\d{1,2})\s*월/, /([1-4])\s*분기/].map((r) => Number(r.exec(name)?.[1] ?? NaN));
+  const day = Number(/(\d{1,2})\s*일/.exec(name)?.[1] ?? 1);
+  const inYear = !Number.isNaN(month) ? month + (day - 1) / 31 : !Number.isNaN(quarter) ? quarter * 3 - 2 : 1;
+  if (year) return Number(year[1]) * 12 + inYear;
+  if (!Number.isNaN(month)) return inYear;
+  const all = name.match(/\d+(\.\d+)?/g) ?? [];
+  return all.length === 1 ? Number(all[0]) : NaN;
+}
+
 const weekday = (s: { year: number; month: number; day: number }) => new Date(Date.UTC(s.year, s.month - 1, s.day)).getUTCDay();
 
 /** A light ground in the color. */
@@ -682,27 +706,39 @@ export function drawScene(look: SceneLook, card: Cover, tone: Tone, measure: Mea
 
 /** Kept for a run whose owner wants the plain cover. */
 export const PLAIN_COVER = "기본";
-const MAX_USED = 60;
+const MAX_USED = 500;
+
+/** The look a run's cover got from the app, and the one it has now (the owner may have picked another). */
+export interface Kept {
+  first: SceneLook;
+  now: SceneLook | typeof PLAIN_COVER;
+}
+export type Used = Readonly<Record<string, Kept>>;
 
 /** Run → its cover's look, as this browser kept it (anything may be there). */
-export function readUsed(kept: string | null): Record<string, string> {
+export function readUsed(kept: string | null): Used {
+  const known = (name: unknown): name is SceneLook => SCENES.some((l) => l.name === name);
   try {
     const all: unknown = JSON.parse(kept ?? "{}");
     if (!all || typeof all !== "object") return {};
-    const good = Object.entries(all).filter(([run, name]) => /^\d{1,12}$/.test(run) && typeof name === "string" && (name === PLAIN_COVER || SCENES.some((l) => l.name === name)));
-    return Object.fromEntries(good.sort(([a], [b]) => Number(b) - Number(a)).slice(0, MAX_USED)) as Record<string, string>;
+    const good = Object.entries(all as Record<string, Partial<Kept> | null>).flatMap(([run, k]): [string, Kept][] =>
+      /^\d{1,12}$/.test(run) && known(k?.first) && (known(k.now) || k.now === PLAIN_COVER) ? [[run, { first: k.first, now: k.now }]] : [],
+    );
+    return Object.fromEntries(good.sort(([a], [b]) => Number(b) - Number(a)).slice(0, MAX_USED));
   } catch {
     return {};
   }
 }
 
-/** Which look a run's cover gets: the one it had, else the one of these its earlier runs haven't used for the longest. `used`: run → look. */
-export function pickLook(run: number, fits: readonly SceneLook[], used: Readonly<Record<string, string>>): SceneLook | null {
+/** The look of a run's cover: the one it has, while that still fits, else the one of these its earlier runs haven't used for
+ * the longest (null: none fits). `plain`: whether the plain cover fits. */
+export function pickLook(run: number, fits: readonly SceneLook[], used: Used, plain = true): Kept | null {
+  const had = used[run];
+  if (had && fits.includes(had.first) && (had.now === PLAIN_COVER ? plain : fits.includes(had.now))) return had;
   if (!fits.length) return null;
-  const had = fits.find((l) => l === used[run]);
-  if (had) return had;
-  const last = (l: SceneLook) => Math.max(-1, ...Object.entries(used).flatMap(([r, name]) => (name === l && Number(r) < run ? [Number(r)] : [])));
+  const last = (l: SceneLook) => Math.max(-1, ...Object.entries(used).flatMap(([r, k]) => (k.now === l && Number(r) < run ? [Number(r)] : [])));
   const from = Number.isSafeInteger(run) && run > 0 ? run % fits.length : 0;
   const turned = [...fits.slice(from), ...fits.slice(0, from)]; // among those never used, not always the first
-  return turned.reduce((a, b) => (last(b) < last(a) ? b : a));
+  const first = turned.reduce((a, b) => (last(b) < last(a) ? b : a));
+  return { first, now: first };
 }

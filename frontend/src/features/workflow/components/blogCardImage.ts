@@ -27,7 +27,7 @@ export async function loadCardFonts(text: string, scenes = false): Promise<CardF
   const pen = document.createElement("canvas").getContext("2d");
   return {
     css,
-    ours: got.length > 0 && got.every((faces) => faces.length > 0),
+    ours: (!scenes || !!own) && got.length > 0 && got.every((faces) => faces.length > 0),
     measure: (t, font, size) => {
       if (!pen) return Infinity;
       pen.font = css(font, size);
