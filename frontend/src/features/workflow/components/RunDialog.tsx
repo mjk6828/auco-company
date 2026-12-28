@@ -4,12 +4,14 @@ import { useRef, useState } from "react";
 import { Modal } from "@/shared/ui";
 import { fieldLabel, guideOf, valueLength, valueLimit } from "../model/recipe";
 import type { FieldGuide } from "../types";
+import { AUTO_LABEL } from "./StartOther";
 
 /** ▶ 돌리기 with 채울 칸: fill each `{이름}` (the owner's own words, put into the orders as they are). */
 export function RunDialog({
   title,
   blanks,
   fields,
+  auto = null,
   onRun,
   onClose,
 }: {
@@ -17,10 +19,13 @@ export function RunDialog({
   blanks: string[];
   /** Each blank's 안내·예시 (the label and placeholder). */
   fields?: Record<string, FieldGuide>;
-  onRun: (inputs: Record<string, string>) => Promise<void>;
+  /** ⭐ what the recipe says about picking (null: it has no 🙋 step). */
+  auto?: boolean | null;
+  onRun: (inputs: Record<string, string>, autoPick?: boolean) => Promise<void>;
   onClose: () => void;
 }) {
   const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(blanks.map((b) => [b, ""])));
+  const [autoPick, setAutoPick] = useState(auto);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
@@ -33,7 +38,7 @@ export function RunDialog({
     sending.current = true;
     setBusy(true);
     try {
-      await onRun(values);
+      await onRun(values, autoPick === null || autoPick === auto ? undefined : autoPick);
     } catch (err) {
       setError((err as Error).message);
       sending.current = false;
@@ -71,6 +76,12 @@ export function RunDialog({
             </label>
           );
         })}
+        {autoPick !== null && (
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={autoPick} onChange={(e) => setAutoPick(e.target.checked)} />
+            {AUTO_LABEL}
+          </label>
+        )}
         {error && <p className="text-sm text-[#d14b4b]">{error}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn btn-ghost" onClick={onClose}>

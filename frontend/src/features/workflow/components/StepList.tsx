@@ -163,11 +163,11 @@ export function StepList({
                   <input
                     type="checkbox"
                     checked={n.confirm}
-                    onChange={(e) => onChange(setNode(draft, id, { confirm: e.target.checked, choose: false }), id)}
+                    onChange={(e) => onChange(setNode(draft, id, { confirm: e.target.checked, choose: false, auto_pick: false }), id)}
                   />
                   ✋ 이 단계 끝나면 내가 확인
                 </label>
-                {n.confirm && <ChooseBox node={n} onChange={(choose) => onChange(setNode(draft, id, { choose }), id)} />}
+                {n.confirm && <ChooseBox node={n} onChange={(patch) => onChange(setNode(draft, id, patch), id)} />}
                 <StepGrants
                   draft={draft}
                   nodeId={id}

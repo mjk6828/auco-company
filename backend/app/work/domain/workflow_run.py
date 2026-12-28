@@ -78,6 +78,7 @@ class Pick:
     text: str
     name: str
     own: bool = False
+    by_app: bool = False  # ⭐ the app took the first candidate (`Node.auto_pick`)
 
     @classmethod
     def written(cls, text: str) -> Pick:
@@ -117,9 +118,16 @@ class WorkflowRun:
 
     @classmethod
     def start(
-        cls, workflow: Workflow, inputs: Mapping[str, str], members: set[int], schedule_id: Optional[int] = None
+        cls,
+        workflow: Workflow,
+        inputs: Mapping[str, str],
+        members: set[int],
+        schedule_id: Optional[int] = None,
+        auto_pick: Optional[bool] = None,  # ⭐ for this run only (None: as the recipe says)
     ) -> WorkflowRun:
         nodes, values = workflow.filled(inputs, members)  # the values as cleaned and checked, not as sent
+        if auto_pick is not None:
+            nodes = tuple(replace(n, auto_pick=auto_pick) if n.choose else n for n in nodes)
         run = cls(
             office_id=workflow.office_id,
             workflow_id=workflow.id,

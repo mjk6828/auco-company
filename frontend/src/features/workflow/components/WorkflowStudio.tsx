@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useRef, useState } from "react";
 import type { Employee } from "@/features/staff";
 import type { Approval } from "@/features/work";
+import { useRunAlerts } from "../hooks/useRunAlerts";
 import { useRuns } from "../hooks/useRuns";
 import { useSchedules } from "../hooks/useSchedules";
 import { useWorkflows } from "../hooks/useWorkflows";
@@ -91,6 +92,7 @@ export function WorkflowStudio({
     setLeaving(undefined);
     setView(next);
   }
+  useRunAlerts(runs, (id) => (view?.kind === "run" && view.id === id ? undefined : go({ kind: "run", id }))); // unsaved work asks first
   const open = view?.kind === "workflow" ? (workflows.find((w) => w.id === view.id) ?? null) : null;
   const shown: View = view?.kind === "workflow" && !open && loaded ? null : view;
 

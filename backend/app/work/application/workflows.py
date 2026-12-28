@@ -58,6 +58,7 @@ class NodeView:
     y: int
     grants: list[str] = field(default_factory=list)  # 🔑 단계 허락 (bundle keys and remembered rules)
     choose: bool = False  # 🙋 the owner picks one thing from the result
+    auto_pick: bool = False  # ⭐ the app takes the first candidate instead
 
 
 @dataclass(frozen=True)
@@ -105,6 +106,7 @@ class WorkflowView:
 class PickView:
     name: str
     own: bool  # the owner's own words (else agent output: text only)
+    by_app: bool = False  # ⭐ the app took the first candidate
 
 
 @dataclass(frozen=True)
@@ -156,7 +158,10 @@ class RunDetail:
 
 
 def _node_views(nodes: tuple[Node, ...]) -> list[NodeView]:
-    return [NodeView(n.id, n.employee_id, n.prompt, n.confirm, n.x, n.y, list(n.grants), n.choose) for n in nodes]
+    return [
+        NodeView(n.id, n.employee_id, n.prompt, n.confirm, n.x, n.y, list(n.grants), n.choose, n.auto_pick)
+        for n in nodes
+    ]
 
 
 def _edge_views(edges: Iterable[Edge]) -> list[EdgeView]:
@@ -219,7 +224,7 @@ def run_view(r: WorkflowRun) -> RunView:
             )
             for i in r.choosing()
         ],
-        picks={k: PickView(p.name, p.own) for k, p in r.picked.items()},
+        picks={k: PickView(p.name, p.own, p.by_app) for k, p in r.picked.items()},
         again_of=r.again_of,
     )
 
@@ -264,6 +269,7 @@ class NodeIn:
     y: int = 0
     grants: Optional[tuple[str, ...]] = None  # 🔑 None: a saved step keeps its own (a new one has none)
     choose: Optional[bool] = None  # 🙋 None: as saved
+    auto_pick: Optional[bool] = None  # ⭐ None: as saved
 
 
 @dataclass(frozen=True)
@@ -315,8 +321,13 @@ def _picture(
     grants = lambda n: kept.get(n.id, ()) if n.grants is None else n.grants  # noqa: E731
     chose = {n.id for n in saved if n.choose}
     choose = lambda n: (n.id in chose and n.confirm) if n.choose is None else n.choose  # noqa: E731
+    auto = {n.id for n in saved if n.auto_pick}
+    auto_pick = lambda n: n.id in auto if n.auto_pick is None else n.auto_pick  # noqa: E731
     return (
-        [Node.of(n.id, n.employee_id, n.prompt, n.confirm, n.x, n.y, grants(n), choose(n)) for n in nodes],
+        [
+            Node.of(n.id, n.employee_id, n.prompt, n.confirm, n.x, n.y, grants(n), choose(n), auto_pick(n))
+            for n in nodes
+        ],
         [Edge.of(e.source, e.target, e.when, e.otherwise, e.again) for e in edges],
     )
 
@@ -532,6 +543,15 @@ class _Runs:
             run.node_failed(node_id, f"{who}의 업무가 실패했어요." + (f" ({reason})" if reason else ""))
         else:
             run.node_done(node_id)
+            self._pick_first(run, node_id, task)
+
+    def _pick_first(self, run: WorkflowRun, node_id: str, task: Task) -> None:
+        """⭐ 알아서 고르기: the report's first candidate. A report that offers none waits for the owner."""
+        if not run.node(node_id).auto_pick or run.states[node_id] is not NodeState.WAITING:
+            return
+        offered = candidates(task.result or "")
+        if offered:
+            run.hand_off(node_id, Pick(offered[0].text, offered[0].name, by_app=True))
 
     def _commit_and_advance(self, run: WorkflowRun, version: int) -> _Changes:
         if not self.runs.save(run, expect=version):
@@ -588,10 +608,16 @@ class StartRun(_Runs):
         super().__init__(runs, tasks, members, queue, bus)
         self.workflows = workflows
 
-    async def __call__(self, workflow_id: int, inputs: Mapping[str, str], schedule_id: Optional[int] = None) -> RunView:
+    async def __call__(
+        self,
+        workflow_id: int,
+        inputs: Mapping[str, str],
+        schedule_id: Optional[int] = None,
+        auto_pick: Optional[bool] = None,
+    ) -> RunView:
         wf = _load_workflow(self.workflows, workflow_id)
         present = {m.id for m in self.members.members_of(wf.office_id)}
-        run = self.runs.add(WorkflowRun.start(wf, inputs, present, schedule_id))
+        run = self.runs.add(WorkflowRun.start(wf, inputs, present, schedule_id, auto_pick))
         done = self._advance(run)
         await self._announce(_Changes(run=run, tasks=done.tasks))
         return run_view(run)

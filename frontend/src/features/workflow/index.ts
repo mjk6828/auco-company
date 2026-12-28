@@ -1,6 +1,7 @@
 export { workflowApi } from "./api";
 export { WorkflowBoard } from "./components/WorkflowBoard";
 export { WorkflowStudio } from "./components/WorkflowStudio";
+export { useRunAlerts } from "./hooks/useRunAlerts";
 export { useRuns } from "./hooks/useRuns";
 export { useWorkflows } from "./hooks/useWorkflows";
 export { MAX_BLANK_VALUE, blanksIn } from "./model/graph";

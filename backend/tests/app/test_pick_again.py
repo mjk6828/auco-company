@@ -59,7 +59,9 @@ def test_another_candidate_goes_on_as_a_new_run_without_the_research(api: Api):
     for r in (old["run"]["id"], new["id"]):
         assert [o["picked"] for o in detail(api, r)["pick_again"][0]["offers"]] == [True, True]
     third = again(api, new["id"], text="유가")
-    assert third["again_of"] == old["run"]["id"] and third["picks"] == {"a": {"name": "유가", "own": True}}
+    assert third["again_of"] == old["run"]["id"] and third["picks"] == {
+        "a": {"name": "유가", "own": True, "by_app": False}
+    }
     assert "유가" in prompts(api, third["id"])["초안"]
 
 

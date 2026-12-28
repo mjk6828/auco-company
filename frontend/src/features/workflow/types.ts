@@ -16,6 +16,8 @@ export interface WorkflowNode {
   /** 🙋 끝나면 내가 고르기: the owner picks one thing from the result, told to every step after (always with `confirm`).
    * Only the owner turns it on; ✨/💬 answers never carry it. */
   choose?: boolean;
+  /** ⭐ 알아서 고르기: the app goes on with the report's first candidate (only with `choose`). */
+  auto_pick?: boolean;
 }
 
 /** 🔑 one bundle the app defines (`GET /api/grant-kinds`, backend work/domain/grants.py). */
@@ -234,8 +236,8 @@ export interface WorkflowRun {
   choices?: PathChoice[];
   /** 🔀 steps waiting for a path. */
   choosing?: Choosing[];
-  /** 🙋 step → what the owner picked (`own`: their words, else agent output: text only). */
-  picks?: Record<string, { name: string; own: boolean }>;
+  /** 🙋 step → what was picked (`own`: the owner's words, else agent output: text only; `by_app`: ⭐ the first candidate). */
+  picks?: Record<string, { name: string; own: boolean; by_app?: boolean }>;
   /** 🙋 다른 후보로 또 하기: the run whose earlier steps' results this one took over. */
   again_of?: number | null;
 }

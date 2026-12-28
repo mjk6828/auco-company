@@ -177,7 +177,7 @@ export function RunView({
       ))}
       {Object.values(run.picks ?? {}).map((p, i) => (
         <p key={i} className="break-words rounded-2xl bg-[#f3efff] px-3 py-2 text-sm">
-          🙋 고른 것: <b>{p.name}</b>
+          {p.by_app ? "⭐ 앱이 고른 것" : "🙋 고른 것"}: <b>{p.name}</b>
           {p.own && <span className="text-ink-soft"> (직접 적음)</span>}
         </p>
       ))}

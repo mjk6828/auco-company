@@ -2,6 +2,7 @@
 
 import { UsageChip } from "@/features/usage";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { DivisionBoard } from "@/features/divisions";
 import { OfficeMemoDialog, theme } from "@/features/office";
@@ -9,7 +10,7 @@ import { Avatar, EmployeeDialog } from "@/features/staff";
 import { IssueBoard, needsOwner, useIssues } from "@/features/issues";
 import { SkillLibrary } from "@/features/skill";
 import { NotifyButton, useApprovalAlerts, useApprovals } from "@/features/work";
-import { WorkflowBoard, runIsRunning, runNeedsOwner, useRuns, useWorkflows } from "@/features/workflow";
+import { WorkflowBoard, runIsRunning, runNeedsOwner, useRunAlerts, useRuns, useWorkflows } from "@/features/workflow";
 import { useBubbles } from "../hooks/useBubbles";
 import { useDivisionOf } from "../hooks/useDivisionOf";
 import { useLessMotion } from "../hooks/useLessMotion";
@@ -37,6 +38,8 @@ export function OfficeView({ officeId }: { officeId: number }) {
   const [lessMotion, toggleMotion] = useLessMotion();
   const { issues, error: issuesError, changed: issueChanged } = useIssues(officeId);
   const { runs, changed: runChanged } = useRuns(officeId);
+  const router = useRouter();
+  useRunAlerts(runs, (id) => router.push(`/office/${officeId}/workflows?run=${id}`));
   const flows = useWorkflows(officeId);
   const [panel, setPanel] = useState<"board" | "workflows" | null>(null);
   const board = panel === "board";

@@ -62,7 +62,7 @@ class WorkflowRunRow(SQLModel, table=True):
     rating: Optional[str] = None
     rounds: str = Field(default="{}", sa_column_kwargs={"server_default": "{}"})  # JSON {"a>b": times ↩ taken}
     choices: str = Field(default="[]", sa_column_kwargs={"server_default": "[]"})  # JSON list of 🔀 picks
-    picks: str = Field(default="{}", sa_column_kwargs={"server_default": "{}"})  # JSON {step: 🙋 {text, name, own}}
+    picks: str = Field(default="{}", sa_column_kwargs={"server_default": "{}"})  # JSON {step: 🙋 Pick}
     again_of: Optional[int] = Field(default=None, index=True)  # 🙋 the run whose research this one goes on from
 
 
@@ -103,6 +103,8 @@ def _nodes_json(nodes: tuple[Node, ...]) -> str:
             d["grants"] = list(n.grants)
         if n.choose:
             d["choose"] = True
+        if n.auto_pick:
+            d["auto_pick"] = True
         out.append(d)
     return json.dumps(out, ensure_ascii=False)
 
@@ -136,6 +138,7 @@ def _nodes(raw: str) -> tuple[Node, ...]:
                 int(n["y"]),
                 _grants(n.get("grants")),
                 n.get("choose") is True,
+                n.get("choose") is True and n.get("auto_pick") is True,
             )
         )
     return tuple(out)
@@ -212,7 +215,10 @@ def _choices(raw: Optional[str]) -> list[dict[str, Any]]:
 def _picks(raw: Optional[str]) -> dict[str, Pick]:
     try:
         data = json.loads(raw or "{}")
-        return {str(k): Pick(str(v["text"]), str(v["name"]), v.get("own") is True) for k, v in data.items()}
+        return {
+            str(k): Pick(str(v["text"]), str(v["name"]), v.get("own") is True, v.get("by_app") is True)
+            for k, v in data.items()
+        }
     except (ValueError, KeyError, TypeError, AttributeError):
         return {}
 
@@ -351,7 +357,8 @@ def _write_run(r: WorkflowRunRow, x: WorkflowRun) -> None:
     r.deliverable, r.rating = x.deliverable, x.rating.value if x.rating else None
     r.rounds, r.choices = json.dumps(x.rounds), json.dumps(x.choices, ensure_ascii=False)
     r.picks = json.dumps(
-        {k: {"text": p.text, "name": p.name, "own": p.own} for k, p in x.picked.items()}, ensure_ascii=False
+        {k: {"text": p.text, "name": p.name, "own": p.own, "by_app": p.by_app} for k, p in x.picked.items()},
+        ensure_ascii=False,
     )
     r.again_of = x.again_of
     r.created_at, r.updated_at = x.created_at, x.updated_at
