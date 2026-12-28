@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { useNotifySetting } from "@/features/work";
 import { workflowApi } from "../api";
@@ -9,11 +10,22 @@ import { freshEnds, runNotice } from "../model/runAlerts";
 import type { RunStatus, WorkflowRun } from "../types";
 
 /** 🔔 on, and this tab not being looked at: a browser notification when a run is done, stops, or waits for the owner.
- * A click opens it. */
-export function useRunAlerts(runs: WorkflowRun[], open: (runId: number) => void) {
+ * A click opens it: with `open` while that screen is still the one shown, else on the recipe screen. */
+export function useRunAlerts(officeId: number, runs: WorkflowRun[], open?: (runId: number) => void) {
+  const router = useRouter();
+  const here = useRef(false); // false too while Next keeps this screen hidden
   const [notify] = useNotifySetting();
   const seen = useRef(new Map<number, RunStatus>());
-  const onOpen = useEffectEvent(open);
+  const onOpen = useEffectEvent((id: number) => {
+    if (open && here.current) open(id);
+    else router.push(`/office/${officeId}/workflows?run=${id}`);
+  });
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
 
   const show = useEffectEvent(async (run: WorkflowRun) => {
     let result: string | null = null;
@@ -42,5 +54,5 @@ export function useRunAlerts(runs: WorkflowRun[], open: (runId: number) => void)
 
 function noticeArgs(run: WorkflowRun, result: string | null): [string, NotificationOptions] {
   const { title, body } = runNotice(run, result);
-  return [title, { body, tag: `auco-run-${run.id}` }];
+  return [title, { body, tag: `auco-run-${run.id}-${run.status}` }];
 }

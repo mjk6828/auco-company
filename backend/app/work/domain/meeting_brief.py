@@ -394,8 +394,10 @@ def workflow_prompt(
         who = ", ".join(f"{_inline(p.name, 40)}({_inline(p.role, 40)})" for p in previous)
         parts[0] += f" 앞에서 {who}이(가) 한 일:\n" + "\n".join(reports)
     if picks:  # after the reports: this one is what the work is about
-        line = PICK_LINE_APP if all(p.by_app for p in picks) else PICK_LINE
-        parts.append(line + "\n" + "\n".join(block("pick", p.text, MAX_CANDIDATE) for p in picks))
+        for line, by_app in ((PICK_LINE, False), (PICK_LINE_APP, True)):  # who picked is never mixed up
+            blocks = [block("pick", p.text, MAX_CANDIDATE) for p in picks if p.by_app is by_app]
+            if blocks:
+                parts.append(line + "\n" + "\n".join(blocks))
     if feedback is not None:
         note = clip_result(feedback.result, MAX_FEEDBACK) or "(결과 없음)"
         parts.append(

@@ -40,5 +40,6 @@ describe("run alerts", () => {
     expect(autoPickOf([node({})])).toBeNull();
     expect(autoPickOf([node({ choose: true }), node({ id: "b" })])).toBe(false);
     expect(autoPickOf([node({ choose: true, auto_pick: true })])).toBe(true);
+    expect(autoPickOf([node({ choose: true, auto_pick: true }), node({ id: "b", choose: true })])).toBe(false); // it still stops once
   });
 });

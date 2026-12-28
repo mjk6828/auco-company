@@ -409,6 +409,8 @@ class WorkflowRun:
             if pick is None:
                 raise Invalid(PICK_ONE)
             self.picked[node_id] = pick
+            if not pick.by_app:  # the owner picks in this run: a ↩ back to here asks them again, ⭐ or not
+                self.nodes = tuple(replace(n, auto_pick=False) if n.id == node_id else n for n in self.nodes)
         elif pick is not None:
             raise Invalid("고르는 단계가 아니에요.")
         self._work_done(node_id)

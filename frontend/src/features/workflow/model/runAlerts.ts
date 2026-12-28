@@ -36,8 +36,8 @@ export function runNotice(r: WorkflowRun, result: string | null): { title: strin
   return { title: result && blogFields(result) ? "📝 글이 다 됐어요" : "🎁 결과물이 다 됐어요", body };
 }
 
-/** ⭐ whether the recipe picks by itself; null: it has no 🙋 step. */
+/** ⭐ whether the recipe picks by itself at every 🙋 step; null: it has none. */
 export function autoPickOf(nodes: WorkflowNode[]): boolean | null {
   const asks = nodes.filter((n) => n.choose);
-  return asks.length ? asks.some((n) => n.auto_pick) : null;
+  return asks.length ? asks.every((n) => n.auto_pick) : null;
 }

@@ -2,7 +2,6 @@
 
 import { UsageChip } from "@/features/usage";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { DivisionBoard } from "@/features/divisions";
 import { OfficeMemoDialog, theme } from "@/features/office";
@@ -38,8 +37,7 @@ export function OfficeView({ officeId }: { officeId: number }) {
   const [lessMotion, toggleMotion] = useLessMotion();
   const { issues, error: issuesError, changed: issueChanged } = useIssues(officeId);
   const { runs, changed: runChanged } = useRuns(officeId);
-  const router = useRouter();
-  useRunAlerts(runs, (id) => router.push(`/office/${officeId}/workflows?run=${id}`));
+  useRunAlerts(officeId, runs);
   const flows = useWorkflows(officeId);
   const [panel, setPanel] = useState<"board" | "workflows" | null>(null);
   const board = panel === "board";
