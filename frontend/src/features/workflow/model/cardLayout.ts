@@ -1,19 +1,12 @@
 /** 📊 where every shape of a 🎨 card goes (docs/specs/2026-12-27-data-cards.md): plain boxes and letters, the numbers first. */
 
 import { TONES, type Bar, type Card, type Cell, type Look, type Tone } from "./blogCard";
+import { MIN_TEXT, TOO_LONG, TooLong, writer, type CardFont, type Measure, type Shape, type Writer } from "./cardWriter";
+import { HAND_LOOKS, drawScene, sceneFixed } from "./coverScenes";
+
+export { MIN_TEXT, type CardFont, type Measure, type Shape };
 
 export const CARD_WIDTH = 1080;
-export const MIN_TEXT = 26;
-
-export type CardFont = "heavy" | "bold" | "body";
-/** The width of the text in px. */
-export type Measure = (text: string, font: CardFont, size: number) => number;
-type Align = "left" | "center" | "right";
-
-export type Shape =
-  | { kind: "box"; x: number; y: number; w: number; h: number; fill: string }
-  /** `y`: the middle of the line. */
-  | { kind: "text"; x: number; y: number; text: string; font: CardFont; size: number; color: string; align: Align };
 
 export type Layout = { height: number; back: string; shapes: Shape[]; problem: null } | { problem: string };
 
@@ -23,6 +16,8 @@ const NO = "하나라도 “아니요”라면";
 const FROM = "출처: ";
 const RANGE = "막대는 값의 범위를 나타내요.";
 export const FIXED_WORDS = `${YES}${NO}${FROM}${RANGE}0123456789–`;
+/** The app's words on the covers that look written by hand. */
+export const SCENE_WORDS = sceneFixed;
 
 export const INK = "#1d2733";
 export const SOFT = "#5c6872";
@@ -44,72 +39,6 @@ function moving(text: string, plain: string, dark = false): string {
   if (/^\s*▼/.test(text)) return dark ? DOWN_DARK : DOWN;
   return plain;
 }
-
-class TooLong extends Error {}
-const TOO_LONG = "글이 너무 길어 다 들어가지 않아요";
-
-/** The text in lines no wider than fits: at spaces, inside a word only when the word alone is too wide. */
-function wrap(text: string, fits: (s: string) => boolean): string[] {
-  const lines: string[] = [];
-  let line = "";
-  for (const word of text.split(" ")) {
-    if (line && fits(`${line} ${word}`)) {
-      line = `${line} ${word}`;
-      continue;
-    }
-    if (line) lines.push(line);
-    line = "";
-    for (const ch of fits(word) ? [word] : Array.from(word)) {
-      if (line && !fits(line + ch)) {
-        lines.push(line);
-        line = "";
-      }
-      line += ch;
-    }
-  }
-  return line ? [...lines, line] : lines;
-}
-
-/** `loose` in the same number of lines, but as even as can be: no last word alone on its line. */
-function even(loose: string[], text: string, width: number, wide: (s: string) => number): string[] {
-  if (loose.length < 2) return loose;
-  const word = Math.max(...text.split(" ").map(wide));
-  for (let w = Math.max(word, Math.ceil(width / 2)); w < width; w += 16) {
-    const lines = wrap(text, (t) => wide(t) <= w);
-    if (lines.length === loose.length) return lines;
-  }
-  return loose;
-}
-
-interface Fitted {
-  font: CardFont;
-  size: number;
-  lines: string[];
-  height: number;
-}
-
-/** Puts words and boxes into `shapes`. */
-function writer(shapes: Shape[], measure: Measure, scale: number) {
-  const fit = (text: string, font: CardFont, size: number, width: number, maxLines: number): Fitted => {
-    for (let s = Math.max(MIN_TEXT, Math.round((size * scale) / 2) * 2); s >= MIN_TEXT; s -= 2) {
-      const wide = (t: string) => measure(t, font, s);
-      const lines = wrap(text, (t) => wide(t) <= width);
-      // a word cut in two is the last resort: smaller letters first
-      const cut = text.split(" ").some((w) => wide(w) > width);
-      if (lines.length <= maxLines && !(cut && s > MIN_TEXT))
-        return { font, size: s, lines: font === "heavy" && !cut ? even(lines, text, width, wide) : lines, height: lines.length * s * 1.3 };
-    }
-    throw new TooLong();
-  };
-  /** Its top at `top`. */
-  const put = (f: Fitted, x: number, top: number, color: string, align: Align = "left") =>
-    f.lines.forEach((text, i) =>
-      shapes.push({ kind: "text", x, y: top + (i + 0.5) * f.size * 1.3, text, font: f.font, size: f.size, color, align }),
-    );
-  const box = (x: number, y: number, w: number, h: number, fill: string) => shapes.push({ kind: "box", x, y, w, h, fill });
-  return { fit, put, box };
-}
-type Writer = ReturnType<typeof writer>;
 
 /** Numbers side by side, four of them two by two. `sizes`: of the name, the value and the note. */
 function gridOf(cells: Cell[], w: Writer, width: number, sizes: [number, number, number]) {
@@ -147,10 +76,14 @@ function gridOf(cells: Cell[], w: Writer, width: number, sizes: [number, number,
  * is refused, never cut. */
 export function layoutCard(card: Card, look: Look, measure: Measure): Layout {
   const tone = TONES[look.tone];
+  const scene = card.kind === "cover" && look.scene && card.scene ? look.scene : null;
+  // the other pictures of a post with a handwritten cover are in the same hand
+  const hand = card.kind !== "cover" && !!look.scene && HAND_LOOKS.has(look.scene);
   // a cover has one size: all of it gets smaller together until it fits
-  for (const scale of card.kind === "cover" ? [1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4] : [1]) {
+  for (const scale of scene ? [1, 0.9, 0.8, 0.7, 0.62] : card.kind === "cover" ? [1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4] : [1]) {
     try {
-      return card.kind === "cover" ? cover(card, tone, look.form, measure, scale) : sheet(card, tone, measure);
+      if (card.kind === "cover") return scene ? drawScene(scene, card, tone, measure, scale) : cover(card, tone, look.form, measure, scale);
+      return hand ? inHand(card, tone, measure) : sheet(card, tone, measure);
     } catch (e) {
       if (!(e instanceof TooLong)) throw e;
     }
@@ -350,4 +283,15 @@ function table(head: string[], rows: string[][], tone: Tone, w: Writer, measure:
     y += h;
   });
   return y;
+}
+
+/** The card in handwriting; in the app's letters when it only fits in those (so whether it fits never depends on the cover). */
+function inHand(card: Exclude<Card, { kind: "cover" }>, tone: Tone, measure: Measure): Layout {
+  try {
+    const made = sheet(card, tone, (t, _font, size) => measure(t, "hand", size));
+    if (made.problem === null) return { ...made, shapes: made.shapes.map((s) => (s.kind === "text" ? { ...s, font: "hand" as const } : s)) };
+  } catch (e) {
+    if (!(e instanceof TooLong)) throw e;
+  }
+  return sheet(card, tone, measure);
 }
