@@ -32,7 +32,7 @@ export function ApprovalCard({
   name: string;
   /** The office folder, to tell paths inside it from paths outside. */
   workdir?: string;
-  /** Decided here, or found already closed (404/409): take the card away. `note`: allowed, but "이 단계에서는 늘 …"
+  /** Decided here, or found already closed (404/409): take the card away. `note`: allowed, but "늘 허용"
    * could not be remembered (why, from the server). The card goes away with the live update, so whoever lists the
    * cards keeps the note on screen until the owner has read it. */
   onDecided: (id: number, note?: string) => void;
@@ -61,8 +61,8 @@ export function ApprovalCard({
         onDecided(approval.id, answer.note || undefined);
         return;
       }
-      await workApi.decide(approval.id, allow, remember);
-      onDecided(approval.id);
+      const answer = await workApi.decide(approval.id, allow, remember);
+      onDecided(approval.id, answer.note || undefined);
     } catch (err) {
       if (err instanceof ApiError && (err.status === 404 || err.status === 409)) {
         onDecided(approval.id); // already answered, expired or the task ended: nothing left to decide

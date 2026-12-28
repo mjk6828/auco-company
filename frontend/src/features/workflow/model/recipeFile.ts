@@ -13,7 +13,7 @@ import { STEP_GAP, STEP_LEFT, STEP_TOP } from "./steps";
  * are read, 📤 발행 and ⏰ 예약 never are, and its 🔑 grants are only offers the owner turns on.
  */
 export const RECIPE_FILE_VERSION = 1;
-export const MAX_FILE_BYTES = 1_000_000; // over 8 steps of 40 long grants and full instructions
+export const MAX_FILE_BYTES = 10_000_000; // over 8 steps of 1,000 long grants and full instructions
 const MAX_WHO = 60; // a name or a role: only shown, and matched with this office's employees
 
 type Member = Pick<Employee, "id" | "name" | "role">;

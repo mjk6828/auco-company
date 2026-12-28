@@ -887,22 +887,21 @@ class DecideApproval:
                 raise Invalid(STEP_CHANGED)  # not a conflict: the card stays, nothing was decided
             grant = step_grants.check(shown)
         a.decide(allow, remember)
-        if remember:  # check before closing, so a full list never leaves a decision half done
-            self.allowlist.ensure_room(a.employee_id, a.rule)  # type: ignore[arg-type]
         if not self.approvals.close(a):
             raise Conflict("이미 처리된 승인 요청이에요.")
         # the decision is final from here: the waiting agent is told no matter what happens next
         self.waiter.wake(a.id)  # type: ignore[arg-type]
         text = "✅ 허용됨" if allow else "🚫 거절됨"
+        note = ""
         try:
             if remember:
                 await self.allowlist.allow(a.employee_id, a.rule)  # type: ignore[arg-type]
                 text = f"{text} (항상 허용: {a.rule})"
-        except DomainError as exc:  # e.g. the list filled up in between: allowed once, not remembered
+        except DomainError as exc:  # e.g. the list is full: allowed once, not remembered, and the owner is told
             log.warning("approval %s: could not remember %s: %s", a.id, a.rule, exc)
             text = f"{text} (항상 허용은 저장하지 못했어요)"
+            note = f"늘 허용 목록에는 기억하지 못했어요. {exc}"
             remember = False
-        note = ""
         if grant is not None:
             note = await self._remember_step(a, grant, remember_all)
             where = "모든 단계" if remember_all else "이 단계"
