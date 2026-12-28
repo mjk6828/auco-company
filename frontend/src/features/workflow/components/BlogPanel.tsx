@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FORMS, NO_CHOICE, TONES, cardWords, lookOf, readChoice, tonesFor, type Card, type Choice, type Look } from "../model/blogCard";
-import { CARD_WIDTH, layoutCard, type Layout } from "../model/cardLayout";
+import { CARD_WIDTH, fitsPlain, fitting, layoutCard, type Layout } from "../model/cardLayout";
+import { PLAIN_COVER, pickLook, readUsed, type Kept, type SceneLook, type Used } from "../model/coverScenes";
 import { blogPieces, charCount, fileName, type BlogFields, type BlogPiece } from "../model/exportResult";
 import { cardPng, drawCard, loadCardFonts, type CardFonts } from "./blogCardImage";
 import { FAILED, copyImage, copyRich, copyText, download } from "./clipboard";
@@ -18,8 +19,11 @@ type Step = { kind: "title"; text: string } | BlogPiece;
  * goes back and forth between two windows. */
 export function BlogPanel({ fields, fileTitle, date, run }: { fields: BlogFields; fileTitle: string; date: Date | null; /** The run's id: its pictures' look. */ run: number }) {
   const [choice, setChoice] = useState<Choice>(() => keptChoice(run));
-  const cards = useMemo(() => blogPieces(fields).pieces.some((p) => p.kind === "image"), [fields]);
-  const fonts = useCardFonts(cards ? fields.body : "");
+  /** ✍️ which run's cover was drawn in which look: the next one gets another. */
+  const [used, setUsed] = useState(keptUsed);
+  const written = useMemo(() => blogPieces(fields).pieces.flatMap((p) => (p.kind === "image" ? [p.card] : [])), [fields]);
+  const cards = written.length > 0;
+  const fonts = useCardFonts(cards ? fields.body : "", written.some((c) => c.kind === "cover" && c.scene));
   /** The cards that become pictures (whether one fits doesn't depend on the look). */
   const drawn = useMemo(
     () =>
@@ -30,7 +34,17 @@ export function BlogPanel({ fields, fileTitle, date, run }: { fields: BlogFields
   );
   /** What the agent says the post is about, on its cover (null: no cover). */
   const word = drawn.find((c) => c.kind === "cover")?.art ?? null;
-  const look = useMemo(() => lookOf(run, word ?? "기본", choice), [run, word, choice]);
+  const cover = drawn.find((c): c is Extract<Card, { kind: "cover" }> => c.kind === "cover" && !!c.scene);
+  /** What the cover can be: the handwritten looks it fits in, then the plain one. */
+  const fits = useMemo(() => (fonts && cover ? fitting(cover, fonts.measure) : []), [cover, fonts]);
+  const plain = useMemo(() => !!fonts && !!cover && fitsPlain(cover, fonts.measure), [cover, fonts]);
+  const kept = useMemo(() => pickLook(run, fits, used, plain), [run, fits, used, plain]);
+  const { first = null, now = null } = kept ?? {};
+  const scene: SceneLook | null = now === PLAIN_COVER ? null : now;
+  const look: Look = useMemo(() => ({ ...lookOf(run, word ?? "기본", choice), scene }), [run, word, choice, scene]);
+  useEffect(() => {
+    if (first && now) keepUsed({ ...keptUsed(), [run]: { first, now } });
+  }, [run, first, now]);
   const { pieces, tags, problems } = useMemo(
     () => blogPieces(fields, (card) => fonts && layoutCard(card, look, fonts.measure).problem, drawn.length ? TONES[look.tone].deep : undefined),
     [fields, fonts, look, drawn],
@@ -81,6 +95,17 @@ export function BlogPanel({ fields, fileTitle, date, run }: { fields: BlogFields
     setNote(null);
   }
 
+  function nextCover() {
+    if (!kept) return change({ form: (look.form + 1) % FORMS.length });
+    const all = [...fits, ...(plain ? [PLAIN_COVER as typeof PLAIN_COVER] : [])];
+    wear({ ...kept, now: all[(all.indexOf(kept.now) + 1) % all.length] });
+    change({});
+  }
+
+  function wear(next: Kept) {
+    setUsed({ ...keptUsed(), [run]: next });
+  }
+
   function nextTone() {
     const tones = tonesFor(word ?? "기본");
     change({ tone: tones[(tones.indexOf(look.tone) + 1) % tones.length] });
@@ -121,12 +146,19 @@ export function BlogPanel({ fields, fileTitle, date, run }: { fields: BlogFields
             🎨 다른 색 ({TONES[look.tone].name})
           </button>
           {word && (
-            <button type="button" className="btn btn-ghost !px-2 !py-0.5 text-xs" onClick={() => change({ form: (look.form + 1) % FORMS.length })}>
-              📐 다른 표지 ({FORMS[look.form]})
+            <button type="button" className="btn btn-ghost !px-2 !py-0.5 text-xs" onClick={nextCover}>
+              📐 다른 표지 ({scene ?? (kept ? "기본 표지" : FORMS[look.form])})
             </button>
           )}
-          {(choice.tone !== null || choice.form !== null) && (
-            <button type="button" className="btn btn-ghost !px-2 !py-0.5 text-xs" onClick={() => change(NO_CHOICE)}>
+          {(choice.tone !== null || choice.form !== null || first !== now) && (
+            <button
+              type="button"
+              className="btn btn-ghost !px-2 !py-0.5 text-xs"
+              onClick={() => {
+                if (first) wear({ first, now: first });
+                change(NO_CHOICE);
+              }}
+            >
               ↩ 처음 모양으로
             </button>
           )}
@@ -155,6 +187,9 @@ export function BlogPanel({ fields, fileTitle, date, run }: { fields: BlogFields
                 </button>
               </CopyRow>
               {fonts && <Picture card={s.card} look={look} fonts={fonts} />}
+              {fonts && s.card.kind === "cover" && s.card.scene && !fitting(s.card, fonts.measure).length && (
+                <p className="px-2 text-xs text-[#a86a10]">👀 이 글이 다 들어가는 손글씨 모양이 없어 기본 표지로 그렸어요. 항목은 그림에 보이지 않아요.</p>
+              )}
               {s.warnings.map((w) => (
                 <p key={w} className="break-words px-2 text-xs text-[#a86a10]">
                   👀 {w}
@@ -214,17 +249,35 @@ function keepChoice(run: number, choice: Choice) {
   }
 }
 
+const USED_KEY = "auco:cover-looks";
+
+function keptUsed(): Used {
+  try {
+    return readUsed(localStorage.getItem(USED_KEY));
+  } catch {
+    return {};
+  }
+}
+
+function keepUsed(used: Used) {
+  try {
+    localStorage.setItem(USED_KEY, JSON.stringify(used));
+  } catch {
+    // the next post may get the same look
+  }
+}
+
 /** `text`: all the letters the pictures may need ("" no pictures). */
-function useCardFonts(text: string): CardFonts | null {
+function useCardFonts(text: string, scenes: boolean): CardFonts | null {
   const [fonts, setFonts] = useState<CardFonts | null>(null);
   useEffect(() => {
     if (!text) return;
     let live = true;
-    loadCardFonts(text).then((f) => live && setFonts(f));
+    loadCardFonts(text, scenes).then((f) => live && setFonts(f));
     return () => {
       live = false;
     };
-  }, [text]);
+  }, [text, scenes]);
   return fonts;
 }
 

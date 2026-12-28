@@ -94,7 +94,7 @@ function cardAt(lines: string[], at: number): { lines: string[]; next: number } 
     if (BARE_FENCE.test(line)) return done(i, i + 1);
     if (FENCE.test(line) || HEADING.test(line) || RULE.test(line)) return done(i, i);
     if (!line.trim()) blank = i;
-    else if (blank >= 0 && !isCardLine(line)) return done(blank, blank);
+    else if (blank >= 0 && !isCardLine(line, lines.slice(at + 1, blank))) return done(blank, blank);
     else blank = -1;
   }
   return done(lines.length, lines.length);
