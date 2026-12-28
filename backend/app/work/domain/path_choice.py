@@ -28,7 +28,7 @@ SYSTEM = (
     "may take after this step; each <path> block has the path's number, its condition in the owner's words, and "
     "where it goes ('next' goes on to that step, 'back to redo' sends the work back to that earlier step to be done "
     "again).\n"
-    "A <pick> block, if there is one, is the one thing the owner chose from the result: judge the conditions by it, "
+    "A <pick> block, if there is one, is the one thing chosen from the result: judge the conditions by it, "
     "not by the other things the result offered.\n"
     "- choice: the number of the ONE path whose condition the result clearly meets. 0 if none clearly does or you "
     "can't tell.\n"

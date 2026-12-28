@@ -48,8 +48,12 @@ export const workflowApi = {
     req<Workflow>(`/api/workflows/${id}`, { method: "PUT", body: json({ ...draft, version }) }),
   remove: (id: number) => req<void>(`/api/workflows/${id}`, { method: "DELETE" }),
   /** ▶ 실행: the first nodes are queued right away. */
-  start: (id: number, inputs: Record<string, string>) =>
-    req<WorkflowRun>(`/api/workflows/${id}/runs`, { method: "POST", body: json({ inputs }) }),
+  start: (id: number, inputs: Record<string, string>, autoPick?: boolean) =>
+    req<WorkflowRun>(`/api/workflows/${id}/runs`, {
+      method: "POST",
+      // ⭐ / 🙋 for this run only; left out: as the recipe says
+      body: json(autoPick === undefined ? { inputs } : { inputs, auto_pick: autoPick }),
+    }),
   runs: (officeId: number) => req<WorkflowRun[]>(`/api/offices/${officeId}/runs`),
   /** 🎁 결과물 보관함: finished results by title, newest first, a page at a time. */
   results: (officeId: number, q: string, before?: number) => {

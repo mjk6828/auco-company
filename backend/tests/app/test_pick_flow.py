@@ -63,7 +63,7 @@ def test_the_picked_candidate_goes_to_every_step_after_it(api: Api):
     hand_off(api, r["id"], 409, choice=1, task_id=ask["task_id"] + 1)  # shown from another report
     hand_off(api, r["id"], 409, choice=1)
     after = hand_off(api, r["id"], choice=1, task_id=ask["task_id"])
-    assert after["picks"] == {"a": {"name": "최저임금", "own": False}}
+    assert after["picks"] == {"a": {"name": "최저임금", "own": False, "by_app": False}}
     said = prompts(api, r["id"])
     for step in ("확인", "초안"):
         assert "<pick>\n**최저임금** — 월급이 바뀌어요\n출처 https://a.com/1 ‹/pick›\n</pick>" in said[step]
@@ -77,7 +77,7 @@ def test_the_owner_can_write_their_own(api: Api):
     waiting(api, r["id"])
     assert "200자" in hand_off(api, r["id"], 400, text="가" * 201)["detail"]
     after = hand_off(api, r["id"], text=" 유가 이야기\n짧게 ")
-    assert after["picks"] == {"a": {"name": "유가 이야기 짧게", "own": True}}
+    assert after["picks"] == {"a": {"name": "유가 이야기 짧게", "own": True, "by_app": False}}
     assert "<pick>\n유가 이야기 짧게\n</pick>" in prompts(api, r["id"])["초안"]
 
 

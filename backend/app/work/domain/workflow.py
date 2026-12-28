@@ -60,6 +60,7 @@ class Node:
     y: int = 0
     grants: tuple[str, ...] = ()  # 🔑 단계 허락: what this step may do without asking (`grants.py`)
     choose: bool = False  # 🙋 the owner picks one thing from the result; it goes to every step after (always with ✋)
+    auto_pick: bool = False  # ⭐ 알아서 고르기: the app takes the report's first candidate (only with `choose`)
 
     @classmethod
     def of(  # noqa: PLR0913
@@ -72,6 +73,7 @@ class Node:
         y: int = 0,
         grants: Iterable[str] = (),
         choose: bool = False,
+        auto_pick: bool = False,
     ) -> Node:
         if not _NODE_ID.fullmatch(id):
             raise Invalid("노드 이름이 올바르지 않아요.")
@@ -80,7 +82,8 @@ class Node:
             raise Invalid(f"노드의 할 일은 {MAX_PROMPT}자까지 적을 수 있어요.")
         if not (0 <= x <= MAX_POSITION and 0 <= y <= MAX_POSITION):
             raise Invalid("노드 위치가 캔버스 밖이에요.")
-        return cls(id, employee_id, text, confirm or choose, x, y, step_grants.checked(grants), choose)
+        allowed = step_grants.checked(grants)
+        return cls(id, employee_id, text, confirm or choose, x, y, allowed, choose, choose and auto_pick)
 
 
 @dataclass(frozen=True)
@@ -366,7 +369,8 @@ class Workflow:
             self.nodes = old
             raise
         # not x, y; 🔑 grants count: a step allowed to do more is a changed step
-        picture = lambda ns: [(n.id, n.employee_id, n.prompt, n.confirm, n.choose, set(n.grants)) for n in ns]  # noqa: E731
+        same = lambda n: (n.id, n.employee_id, n.prompt, n.confirm, n.choose, n.auto_pick, set(n.grants))  # noqa: E731
+        picture = lambda ns: [same(n) for n in ns]  # noqa: E731
         moved = picture(old) != picture(nodes) or set(self.edges) != set(edges)
         self.title, self.edges = title, edges
         if moved:  # 🤖 trust was earned by the old steps

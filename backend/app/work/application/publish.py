@@ -338,6 +338,9 @@ class ReactToRuns:
             return  # started before 🤖 was on (a rating announces old runs again): those wait for 📤 올리기
         if run.again_of is not None:
             return  # 🙋 다른 후보로 또 하기: the same branch as the first one, so the owner decides
+        trusted = {n.id for n in wf.nodes if n.auto_pick}
+        if any(p.by_app and i not in trusted for i, p in run.picked.items()):
+            return  # ⭐ for that run only: 🤖 was earned with the owner picking, so they look at this one
         if run.id in self._started or self.publish.publications.list_by_run(run.id):
             return
         self._started.add(run.id)

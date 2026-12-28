@@ -2,9 +2,10 @@
 
 import { useRecipeUsage } from "@/features/usage";
 import { useSearchParams } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Employee } from "@/features/staff";
 import type { Approval } from "@/features/work";
+import { useRunAlerts } from "../hooks/useRunAlerts";
 import { useRuns } from "../hooks/useRuns";
 import { useSchedules } from "../hooks/useSchedules";
 import { useWorkflows } from "../hooks/useWorkflows";
@@ -91,6 +92,13 @@ export function WorkflowStudio({
     setLeaving(undefined);
     setView(next);
   }
+  useRunAlerts(officeId, runs, (id) => (view?.kind === "run" && view.id === id ? undefined : go({ kind: "run", id }))); // unsaved work asks first
+  // Next keeps this screen while another is shown: coming back by a link that names a view opens that view
+  const arrive = useEffectEvent(() => {
+    const next = viewFrom(params);
+    if (next && !(view?.kind === next.kind && "id" in view && "id" in next && view.id === next.id)) go(next);
+  });
+  useEffect(() => arrive(), [params]);
   const open = view?.kind === "workflow" ? (workflows.find((w) => w.id === view.id) ?? null) : null;
   const shown: View = view?.kind === "workflow" && !open && loaded ? null : view;
 

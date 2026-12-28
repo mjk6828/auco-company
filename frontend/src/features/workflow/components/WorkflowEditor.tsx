@@ -36,7 +36,9 @@ import { EdgeInspector } from "./EdgeInspector";
 import { NodeInspector } from "./NodeInspector";
 import { PublishSettings } from "./Publish";
 import { RecipeExportDialog } from "./RecipeExportDialog";
+import { autoPickOf } from "../model/runAlerts";
 import { RunDialog } from "./RunDialog";
+import { StartOther } from "./StartOther";
 import { ScheduleDialog } from "./ScheduleDialog";
 import { StepList } from "./StepList";
 import { TalkBar } from "./TalkBar";
@@ -288,9 +290,11 @@ export function WorkflowEditor({
       onRemoved(workflow.id);
     });
 
-  async function start(inputs: Record<string, string>) {
+  const auto = autoPickOf(draft.nodes);
+
+  async function start(inputs: Record<string, string>, autoPick?: boolean) {
     if (!workflow) return;
-    const run = await workflowApi.start(workflow.id, inputs);
+    const run = await workflowApi.start(workflow.id, inputs, autoPick);
     setRunning(false);
     onStarted(run);
   }
@@ -418,6 +422,9 @@ export function WorkflowEditor({
             >
               ▶ 돌리기
             </button>
+          )}
+          {workflow && auto !== null && blanks.length === 0 && (
+            <StartOther auto={auto} disabled={busy || cannotRun !== null} onStart={() => act(() => start({}, !auto))} />
           )}
           {workflow && (
             <button
@@ -728,7 +735,7 @@ export function WorkflowEditor({
       )}
       {exporting && workflow && <RecipeExportDialog workflow={workflow} employees={employees} onClose={() => setExporting(false)} />}
       {running && workflow && (
-        <RunDialog title={workflow.title} blanks={blanks} fields={workflow.fields} onRun={start} onClose={() => setRunning(false)} />
+        <RunDialog title={workflow.title} blanks={blanks} fields={workflow.fields} auto={auto} onRun={start} onClose={() => setRunning(false)} />
       )}
     </div>
   );

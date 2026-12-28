@@ -56,6 +56,7 @@ class NodeBody(BaseModel):
     # approval card makes only (the domain checks every one)
     grants: Optional[list[str]] = Field(default=None, max_length=MAX_GRANTS_IN)
     choose: Optional[bool] = None  # 🙋 the owner picks one thing from the result, left out: as saved
+    auto_pick: Optional[bool] = None  # ⭐ the app takes the first candidate, left out: as saved
 
 
 class EdgeBody(BaseModel):
@@ -123,6 +124,7 @@ class RunBody(BaseModel):
     inputs: dict[str, Annotated[str, Field(max_length=MAX_VALUE_IN)]] = Field(
         default_factory=dict, max_length=MAX_INPUTS_IN
     )
+    auto_pick: Optional[bool] = None  # ⭐ / 🙋 for this run only, left out: as the recipe says
 
 
 def _look(body: WorkflowBody) -> LookIn:
@@ -145,6 +147,7 @@ def _picture(body: WorkflowBody) -> tuple[list[NodeIn], list[EdgeIn]]:
                 n.y,
                 None if n.grants is None else tuple(n.grants),
                 n.choose,
+                n.auto_pick,
             )
             for n in body.nodes
         ],
@@ -275,7 +278,7 @@ def build_router(
     @r.post("/workflows/{workflow_id}/runs", status_code=201)
     async def run_(workflow_id: int, body: RunBody) -> dict[str, Any]:
         """▶ 실행: the first nodes are queued right away."""
-        return asdict(await start(workflow_id, body.inputs))
+        return asdict(await start(workflow_id, body.inputs, auto_pick=body.auto_pick))
 
     @r.get("/offices/{office_id}/runs")
     def runs_(office_id: int) -> list[dict[str, Any]]:

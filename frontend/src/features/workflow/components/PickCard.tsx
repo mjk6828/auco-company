@@ -7,18 +7,37 @@ import type { ToPick, WorkflowNode } from "../types";
 const MAX_OWN = 200;
 
 /** 🙋 The editor's switch under ✋: the owner picks one thing from this step's result. */
-export function ChooseBox({ node, onChange }: { node: WorkflowNode; onChange: (choose: boolean) => void }) {
+export function ChooseBox({
+  node,
+  onChange,
+}: {
+  node: WorkflowNode;
+  onChange: (patch: Pick<WorkflowNode, "choose" | "auto_pick">) => void;
+}) {
   return (
-    <label className="ml-6 flex items-start gap-2 text-sm">
-      <input type="checkbox" className="mt-1" checked={!!node.choose} onChange={(e) => onChange(e.target.checked)} />
-      <span>
-        🙋 끝나면 내가 하나 고르기
-        <span className="block text-[11px] text-ink-soft">
-          고른 것을 그 뒤 모든 단계에 알려 줘요(마지막 단계에서는 쓸 곳이 없어요). 버튼으로 고르려면 지시에 &quot;끝에 ## 후보를 두고 1. 이름 — 이유로 적어
-          주세요&quot;를 넣어요. 후보가 없으면 직접 적어요.
+    <>
+      <label className="ml-6 flex items-start gap-2 text-sm">
+        <input type="checkbox" className="mt-1" checked={!!node.choose} onChange={(e) => onChange({ choose: e.target.checked, auto_pick: false })} />
+        <span>
+          🙋 끝나면 하나 고르기
+          <span className="block text-[11px] text-ink-soft">
+            고른 것을 그 뒤 모든 단계에 알려 줘요(마지막 단계에서는 쓸 곳이 없어요). 버튼으로 고르려면 지시에 &quot;끝에 ## 후보를 두고 1. 이름 — 이유로 적어
+            주세요&quot;를 넣어요. 후보가 없으면 직접 적어요.
+          </span>
         </span>
-      </span>
-    </label>
+      </label>
+      {node.choose && (
+        <label className="ml-12 flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-1" checked={!!node.auto_pick} onChange={(e) => onChange({ auto_pick: e.target.checked })} />
+          <span>
+            ⭐ 앱이 알아서 고르기
+            <span className="block text-[11px] text-ink-soft">
+              첫 번째 후보로 바로 이어 해요. 지시에 &quot;가장 좋은 것부터 적어 주세요&quot;를 넣어 두면 좋아요. 후보가 없으면 멈추고 물어봐요.
+            </span>
+          </span>
+        </label>
+      )}
+    </>
   );
 }
 

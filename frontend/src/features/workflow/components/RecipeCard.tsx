@@ -12,7 +12,9 @@ import { statusLook } from "../model/run";
 import { daysLabel, missingBlanks, nextOf, whenLabel } from "../model/schedule";
 import type { Schedule, Workflow, WorkflowRun } from "../types";
 import { RecipePublishing } from "./Publish";
+import { autoPickOf } from "../model/runAlerts";
 import { RunDialog } from "./RunDialog";
+import { StartOther } from "./StartOther";
 
 const MAX_FACES = 4;
 
@@ -77,13 +79,15 @@ export function RecipeCard({
     .sort((a, b) => Date.parse(b.last_at!) - Date.parse(a.last_at!))[0];
   const short = schedules.find((s) => s.enabled && missingBlanks(s, w.blanks).length > 0);
 
-  async function start(inputs: Record<string, string>) {
+  const auto = autoPickOf(w.nodes);
+
+  async function start(inputs: Record<string, string>, autoPick?: boolean) {
     if (sending.current) return;
     sending.current = true;
     setBusy(true);
     setError(null);
     try {
-      const run = await workflowApi.start(w.id, inputs);
+      const run = await workflowApi.start(w.id, inputs, autoPick);
       setFilling(false);
       onStarted(run);
     } finally {
@@ -169,6 +173,9 @@ export function RecipeCard({
         >
           ▶ 돌리기
         </button>
+        {auto !== null && w.blanks.length === 0 && (
+          <StartOther auto={auto} disabled={busy || cannot !== null} onStart={() => start({}, !auto).catch((e: Error) => setError(e.message))} />
+        )}
         <Go to={schedule} className="btn btn-ghost !py-1.5 text-sm" title="정한 요일·시각에 자동으로 돌려요">
           ⏰ 예약
         </Go>
@@ -177,7 +184,7 @@ export function RecipeCard({
       {error && <p className="text-sm text-[#d14b4b]">{error}</p>}
 
       {filling && (
-        <RunDialog title={w.title} blanks={w.blanks} fields={w.fields} onRun={start} onClose={() => setFilling(false)} />
+        <RunDialog title={w.title} blanks={w.blanks} fields={w.fields} auto={auto} onRun={start} onClose={() => setFilling(false)} />
       )}
     </div>
   );
