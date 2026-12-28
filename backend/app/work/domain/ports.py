@@ -311,11 +311,9 @@ class ApprovalWaiter(Protocol):
 class ToolAllowlist(Protocol):
     """What work needs from staff: remember an "always allow" rule for an employee."""
 
-    def ensure_room(self, employee_id: int, rule: str) -> None:
-        """Raise Conflict/Invalid if this rule could not be added (list full, bad rule)."""
+    async def allow(self, employee_id: int, rule: str) -> None:
+        """Raise a DomainError if this rule can't be added (list full, bad rule)."""
         ...
-
-    async def allow(self, employee_id: int, rule: str) -> None: ...
 
 
 class RunTokens(Protocol):

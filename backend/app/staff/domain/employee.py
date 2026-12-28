@@ -12,7 +12,7 @@ from .role_card import DEFAULT_EMOJI, role_emoji, role_name
 
 MAX_DESKS = 8
 MAX_ROUTINE = 4000
-MAX_ALLOWED_TOOLS = 50
+MAX_ALLOWED_TOOLS = 1000  # not a limit to run into: all of them go on one command line, so not endless
 MAX_SKILLS = 8
 MAX_RULE = 500
 _RULE_SHAPE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\([^()]+\))?")

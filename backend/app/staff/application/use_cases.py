@@ -177,11 +177,6 @@ class AllowTool:
     def __init__(self, repo: EmployeeRepository, bus: EventBus) -> None:
         self.repo, self.bus = repo, bus
 
-    def check(self, employee_id: int, rule: str) -> None:
-        """Would `rule` be accepted? Raises the same errors as the call, changes nothing."""
-        emp = _load(self.repo, employee_id)
-        emp.allow_tool(rule)
-
     async def __call__(self, employee_id: int, rule: str) -> None:
         emp = _load(self.repo, employee_id)
         emp.allow_tool(rule)

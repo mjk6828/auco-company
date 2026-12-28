@@ -139,16 +139,33 @@ def test_remember_is_refused_for_risky_commands_and_nothing_changes(api: Api):
     assert api.employee(office["id"], emp["id"])["allowed_tools"] == []
 
 
-def test_full_allow_list_refuses_remember_without_closing_the_request(api: Api):
+def test_full_allow_list_allows_once_and_says_why_it_is_not_remembered(api: Api):
+    """Refusing it (409) looked like "already decided" to the screen: the card went, the employee kept waiting."""
+    from app.staff.domain.employee import MAX_ALLOWED_TOOLS
+
     office, emp, task = running(api)
-    rules = [f"Bash(echo {i})" for i in range(50)]
+    rules = [f"Bash(echo {i})" for i in range(MAX_ALLOWED_TOOLS)]
     api.call("PATCH", f"/api/employees/{emp['id']}", json={"allowed_tools": rules})
     answer = ask(api, task["id"], "npm test")
     [a] = wait_pending(api, office["id"])
-    api.call("POST", f"/api/approvals/{a['id']}/decision", 409, json={"allow": True, "remember": True})
-    assert len(pending(api, office["id"])) == 1 and not answer.done()
-    api.call("POST", f"/api/approvals/{a['id']}/decision", json={"allow": True})
+    decided = api.call("POST", f"/api/approvals/{a['id']}/decision", json={"allow": True, "remember": True})
+    assert (
+        decided["status"] == "approved" and "기억하지 못했어요" in decided["note"] and "지워 주세요" in decided["note"]
+    )
     assert answer.result(timeout=5).allow
+    assert pending(api, office["id"]) == []
+    assert api.employee(office["id"], emp["id"])["allowed_tools"] == rules
+
+
+def test_more_than_fifty_sites_are_remembered(api: Api):
+    office, emp, task = running(api)
+    rules = [f"WebFetch(domain:site{i}.com)" for i in range(50)]
+    api.call("PATCH", f"/api/employees/{emp['id']}", json={"allowed_tools": rules})
+    answer = ask(api, task["id"], "npm test")
+    [a] = wait_pending(api, office["id"])
+    decided = api.call("POST", f"/api/approvals/{a['id']}/decision", json={"allow": True, "remember": True})
+    assert decided["note"] == "" and answer.result(timeout=5).allow
+    assert api.employee(office["id"], emp["id"])["allowed_tools"] == [*rules, "Bash(npm test)"]
 
 
 def test_owner_can_remove_allowed_tools(api: Api):
@@ -324,12 +341,12 @@ def test_remember_failing_after_the_decision_still_answers_the_agent(api: Api, m
     async def full(self, employee_id, rule):  # type: ignore[no-untyped-def]
         raise Conflict("가득 찼어요")
 
-    monkeypatch.setattr(AllowTool, "__call__", full)  # the list filled up between the check and the save
+    monkeypatch.setattr(AllowTool, "__call__", full)
     office, emp, task = running(api)
     answer = ask(api, task["id"], "npm test")
     [a] = wait_pending(api, office["id"])
     decided = api.call("POST", f"/api/approvals/{a['id']}/decision", json={"allow": True, "remember": True})
-    assert decided["status"] == "approved"
+    assert decided["status"] == "approved" and "가득 찼어요" in decided["note"]
     assert answer.result(timeout=5).allow  # not left hanging until the expiry
     assert "✅ 허용됨 (항상 허용은 저장하지 못했어요)" in api.logs(task["id"])
     assert pending(api, office["id"]) == []

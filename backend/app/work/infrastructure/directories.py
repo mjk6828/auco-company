@@ -57,9 +57,6 @@ class ToolAllowlistAdapter:
     def __init__(self, allow_tool: AllowTool) -> None:
         self.allow_tool = allow_tool
 
-    def ensure_room(self, employee_id: int, rule: str) -> None:
-        self.allow_tool.check(employee_id, rule)
-
     async def allow(self, employee_id: int, rule: str) -> None:
         await self.allow_tool(employee_id, rule)
 

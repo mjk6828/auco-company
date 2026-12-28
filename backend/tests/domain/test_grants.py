@@ -192,10 +192,10 @@ def test_anything_else_is_refused(bad: str):
         grants.check(bad)
 
 
-def test_a_step_has_at_most_forty_and_each_once():
-    many = [f"Bash(echo {i})" for i in range(41)]
-    assert len(Node.of("a", 1, "일", grants=many[:40]).grants) == 40
-    with pytest.raises(Invalid, match="40개"):
+def test_a_step_has_a_limit_and_each_once():
+    many = [f"Bash(echo {i})" for i in range(grants.MAX_GRANTS + 1)]
+    assert len(Node.of("a", 1, "일", grants=many[:-1]).grants) == grants.MAX_GRANTS
+    with pytest.raises(Invalid, match="1000개"):
         Node.of("a", 1, "일", grants=many)
     assert Node.of("a", 1, "일", grants=["@mkdir", "@mkdir", "WebSearch"]).grants == ("@mkdir", "WebSearch")
     with pytest.raises(Invalid):
